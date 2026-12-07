@@ -69,12 +69,31 @@ def secret():
     every test green against a door that works only in tests.
     `test_an_unset_api_key_refuses` asserts the behaviour my mistake found.
     """
+    import os
+
+    from cryptography.fernet import Fernet
+
     before = (settings.PAYROLL_INBOUND_WEBHOOK_SECRET, settings.RESEND_API_KEY)
     settings.PAYROLL_INBOUND_WEBHOOK_SECRET = fx.TEST_SECRET
     settings.RESEND_API_KEY = "test"
+    # ⚠️ **THE AT-REST KEY, BECAUSE THE DOOR REFUSES WITHOUT IT.** Attachment
+    # bytes are encrypted before they reach storage; with no key there is
+    # nothing safe to write, so the message is refused rather than stored in
+    # clear. Six tests here went `refused_storage_unavailable` when encryption
+    # landed and the code was right every time —
+    # `test_no_at_rest_key_refuses_rather_than_storing_plaintext` asserts that
+    # behaviour deliberately.
+    key_before = os.environ.get("CREDENTIAL_ENCRYPTION_KEY")
+    os.environ["CREDENTIAL_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
+    inbound_storage.reset_key_cache()
     yield
     (settings.PAYROLL_INBOUND_WEBHOOK_SECRET,
      settings.RESEND_API_KEY) = before
+    if key_before is None:
+        os.environ.pop("CREDENTIAL_ENCRYPTION_KEY", None)
+    else:
+        os.environ["CREDENTIAL_ENCRYPTION_KEY"] = key_before
+    inbound_storage.reset_key_cache()
 
 
 @pytest.fixture(autouse=True)
@@ -143,6 +162,9 @@ def clean_rows():
     def wipe():
         db = SessionLocal()
         try:
+            from app.models.payroll_inbound import PayrollInboundAttachment
+            db.query(PayrollInboundAttachment).filter(
+                PayrollInboundAttachment.tenant_id == TESTCO_ID).delete()
             db.query(InboundPayrollMessage).filter(
                 InboundPayrollMessage.tenant_id == TESTCO_ID).delete()
             db.query(InboundPayrollMessage).filter(
@@ -590,9 +612,26 @@ def test_an_unknown_attachment_is_refused_with_its_hash_recorded(
     assert rec["recognised_as"] is None
     assert rec["sha256"] and len(rec["sha256"]) == 64
     assert rec["size"] == len(letter)
-    # ⚠️ NOT STORED. An unrecognised file is not copied into our storage.
-    assert rec["storage_key"] is None
+    # ⚠️ **[CHANGED 2026-12-07 — IT IS NOW KEPT FOR FOURTEEN DAYS.]** This
+    # asserted `storage_key is None`: Phase 1 downloaded an unrecognised file,
+    # hashed it, and threw the bytes away. James's retention rule is "refused
+    # or unparseable → kept 14 days so it can be retried or checked", and a
+    # file we could not identify is exactly that case. "Payentry sent
+    # something odd on Monday" is unanswerable from a hash alone.
+    assert rec["storage_key"] is not None
     assert [f["kind"] for f in row.findings] == ["attachment_not_recognised"]
+
+    # ...and it is held on the RETRY clock, not the import one.
+    from app.models.payroll_inbound import PayrollInboundAttachment
+    db = _session()
+    try:
+        att = (db.query(PayrollInboundAttachment)
+               .filter(PayrollInboundAttachment.message_id == row.id).one())
+        assert att.state == "held_for_retry"
+        assert att.expires_at is not None
+        assert (att.expires_at - att.held_since).days == 14
+    finally:
+        db.close()
 
 
 def test_a_wrong_type_is_refused_WITHOUT_downloading_it(client, switch):
@@ -704,7 +743,28 @@ def test_each_real_format_report_is_accepted_and_its_bytes_copied(
     # reported `stored: 168` over an empty table because the reply counted
     # what had been ADDED rather than what persisted.
     assert rec["storage_key"] in store.objects
-    assert store.objects[rec["storage_key"]] == content
+
+    # ⚠️ **WHAT REACHED THE BUCKET IS CIPHERTEXT, AND THAT IS ASSERTED BEFORE
+    # THE ROUND TRIP.** Comparing only `fetch(key) == content` would pass just
+    # as well if nothing were encrypted at all, so the negative comes first:
+    # the raw object is not the file.
+    raw = store.objects[rec["storage_key"]]
+    assert raw != content, "the bucket is holding plaintext"
+    assert content[:8] not in raw, "the file's own header reached the bucket"
+    assert inbound_storage.fetch(rec["storage_key"]) == content
+
+    # Accepted and recognised means waiting for the parser — never swept.
+    from app.models.payroll_inbound import PayrollInboundAttachment
+    db = _session()
+    try:
+        att = (db.query(PayrollInboundAttachment)
+               .filter(PayrollInboundAttachment.message_id == row.id).one())
+        assert att.state == "held_for_import"
+        assert att.expires_at is None, "a file waiting to be parsed must have "\
+            "no expiry — the sweep's query is bounded by expires_at IS NOT NULL"
+        assert att.sha256 == rec["sha256"]
+    finally:
+        db.close()
 
     # ⚠️ AND THE REASON SAYS WHAT HAS *NOT* HAPPENED. Phase 1 is the door.
     assert "nothing has been filed into a week yet" in row.reason

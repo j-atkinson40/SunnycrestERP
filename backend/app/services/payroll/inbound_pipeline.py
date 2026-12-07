@@ -34,6 +34,7 @@ from app.services.payroll import (
     export_sniff,
     inbound,
     inbound_resend,
+    inbound_retention,
     inbound_storage,
 )
 
@@ -281,20 +282,35 @@ def handle(db: Session, received: Received) -> object:
             findings.append({"kind": "attachment_not_recognised",
                              "detail": detected.why or
                              f"{v.filename} is not one of Payentry's reports."})
-            stored.append(v)
-            continue
 
-        # ── copy the bytes into our own storage ──────────────────────────
+        # ── take custody of the bytes ────────────────────────────────────
+        #
+        # ⚠️ **AN UNRECOGNISED FILE IS NOW KEPT TOO, FOR FOURTEEN DAYS, AND
+        # PHASE 1 DISCARDED IT.** James's rule of 2026-12-07 is "refused or
+        # unparseable → kept 14 days so it can be retried or checked". A file
+        # we downloaded and could not identify is exactly that case, and
+        # "Payentry sent something odd on Monday" is unanswerable if the only
+        # thing kept was its hash. `hold` decides the state from
+        # `recognised_as` alone: recognised waits for the parser with no
+        # expiry, unrecognised gets the fourteen days.
         try:
             v.storage_key = inbound_storage.store(
                 tenant_id=tenant_id, message_id=row.id, filename=v.filename,
                 content=content, content_type=v.content_type)
-        except inbound_storage.StorageUnavailable as exc:
+            inbound_retention.hold(
+                db, tenant_id=tenant_id, message_id=row.id,
+                filename=v.filename, content_type=v.content_type,
+                content=content, sha256=v.sha256,
+                recognised_as=v.recognised_as, storage_key=v.storage_key)
+        except (inbound_storage.StorageUnavailable,
+                inbound_storage.PayrollBytesEncryptionError) as exc:
+            # ⚠️ Encryption failure lands here too, deliberately. A key we
+            # cannot use means bytes we cannot hold safely, and the answer is
+            # the same refusal rather than a plaintext fallback.
             row.outcome = "refused_storage_unavailable"
             row.reason = (
                 "The attachment could not be copied into our own storage, so "
                 f"the message was not accepted: {exc}")
-            v.recognised_as = v.recognised_as  # kept: it WAS recognised
             stored.append(v)
             row.attachments = [x.as_dict() for x in stored] + [
                 x.as_dict() for _, x in verdicts if x not in stored]
@@ -303,7 +319,8 @@ def handle(db: Session, received: Received) -> object:
             return row
 
         stored.append(v)
-        recognised.append(v)
+        if v.recognised_as is not None:
+            recognised.append(v)
 
     # Attachments that never made it to the fetch are still recorded.
     rejected = [v for _, v in verdicts if v not in stored]

@@ -21,9 +21,13 @@ from app.models.payroll_report import (
 from app.models.payroll_inbound import (
     ACCEPTING_OUTCOMES,
     OUTCOMES,
+    RELEASE_REASONS,
+    RETENTION_STATES,
+    RETRY_RETENTION_DAYS,
     SOURCES,
     InboundPayrollMessage,
     PayrollInboundAddress,
+    PayrollInboundAttachment,
 )
 from app.models.user_two_step import UserRecoveryCode, UserTwoStep
 from app.models.period_lock import PeriodLock
@@ -531,6 +535,10 @@ __all__ = [
     "SOURCES",
     "InboundPayrollMessage",
     "PayrollInboundAddress",
+    "PayrollInboundAttachment",
+    "RELEASE_REASONS",
+    "RETENTION_STATES",
+    "RETRY_RETENTION_DAYS",
     "PayrollVacation",
     "PayrollVacationEntitlement",
     "PayrollVacationPayment",

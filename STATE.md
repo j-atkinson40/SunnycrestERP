@@ -2,6 +2,57 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-07 — PAYROLL FILE RETENTION: one rule, three states, head `r242`
+
+  **James, 2026-12-07 — every payroll file, uploaded or emailed. Keep a file
+  only as long as it is needed:**
+
+      accepted, not yet parsed   kept until parsed. NEVER swept.
+      parsed and verified        bytes deleted. Hash, rows and record kept.
+      refused or unparseable     kept 14 days for retry, then deleted + logged.
+
+  ⚠️ **THE MIDDLE STATE IS THE ONE THAT HAD TO BE SAID OUT LOUD.** Phase 1 is
+  the door and has no parser, so between arriving and being read EVERY accepted
+  file is waiting. A sweep written as "anything older than fourteen days" would
+  have deleted the first real Payentry emails and reported a clean run.
+  `held_for_import` rows carry NO `expires_at`, enforced by a CHECK constraint,
+  and the sweep's query is bounded by `expires_at IS NOT NULL` — so a waiting
+  file is outside the query's domain rather than excluded by a condition a
+  later edit could invert.
+
+  **This supersedes the Phase 1 conflict, and both sides of it were right.**
+  Ruling 3 said copy the bytes in; `PayrollRegisterImport` said the register
+  PDF is deliberately not stored. Hold-until-parsed-then-delete satisfies both.
+  That docstring now carries the single rule with its original wording
+  preserved.
+
+  ⚠️ **`CREDENTIAL_ENCRYPTION_KEY` IS NOW A DEPLOY PREREQUISITE FOR INBOUND
+  PAYROLL EMAIL.** Attachment bytes are Fernet-encrypted before they reach
+  storage and the door REFUSES what it cannot encrypt rather than writing a
+  register to a bucket in clear. An environment without the key records every
+  arriving message as `refused_storage_unavailable`. Documented in
+  `.env.example`; **must be set on Railway before Payentry is pointed at the
+  address.**
+
+  ⚠️ **REFUSED UPLOADS STILL HOLD NO BYTES, AND THAT IS A DECISION, NOT AN
+  OMISSION.** The ruling covers uploaded files too, but the upload path has
+  never retained bytes — it parses in the request and keeps rows. Making
+  refused uploads retain for 14 days would CREATE a copy of the most sensitive
+  file a tenant has where none exists, to enable a retry the person can already
+  do from the file on their own machine. Reported, not built.
+
+  **Unrecognised EMAIL attachments are now kept 14 days** where Phase 1 threw
+  them away — "Payentry sent something odd on Monday" is unanswerable from a
+  hash alone.
+
+  **Sweep**: `PAYROLL_ATTACHMENT_RETENTION`, daily 03:20 ET, through
+  `_run_global`, in `JOB_REGISTRY`. Logs tenant, message, filename, hash and
+  days held per deletion.
+
+  **`release_parsed` has no production caller yet** — Phase 2's entrance, with
+  a test asserting it stays uncalled so the day one appears is deliberate.
+
+
   ## 2026-12-07 — PAYROLL 6 PHASE 1 SHIPPED: Payentry's reports can arrive by email
 
   **Migration head is now `r241_payroll_inbound_email`** (`r239_vacation` →
