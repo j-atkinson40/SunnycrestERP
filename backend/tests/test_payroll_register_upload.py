@@ -548,3 +548,80 @@ def test_an_unauthenticated_upload_is_refused(client, register_bytes):
     r = client.post(UPLOAD, headers=HEADERS,
                     files={"file": ("r.pdf", register_bytes, "application/pdf")})
     assert r.status_code in (401, 403), f"{r.status_code}: {r.text[:200]}"
+
+
+# ── the detector, which this route never called until 2026-12-07 ─────────────
+#
+# ⚠️ **WHAT WAS ACTUALLY WRONG was not "no detector" but WHICH COMPONENT
+# ANSWERED.** `import_register` raised `RegisterParseError` for anything it
+# could not read, so a wrong file already produced a 422 and
+# `test_a_file_that_is_not_a_register_is_refused_with_422` above was already
+# green. The parser was acting as the detector, and its sentence is about
+# PARSING ("could not be read as a readable Payroll Register") where the
+# reader needs one about ROUTING ("that is the hours report; it goes on the
+# week's card"). So these tests assert the SENTENCE and the CODE, not the
+# status — the status never changed, which is exactly why this gap survived.
+
+def test_the_hours_report_sent_here_is_named_as_the_hours_report(
+        client, token, switch):
+    from tests.fixtures.payroll.build_hours_pdf import build as build_hours
+
+    r = _upload(client, token, build_hours(), filename="hours.pdf")
+    assert r.status_code == 422, r.text[:300]
+    detail = r.json()["detail"]
+    assert detail["code"] == "register_not_recognised", detail
+    assert "Employee Hours" in detail["message"]
+    # It must say where the file DOES go. A refusal that names only what is
+    # wrong leaves her holding a file and no next step.
+    assert "week" in detail["message"].lower()
+    assert "hours.pdf" in detail["message"]
+
+
+def test_the_punch_workbook_sent_here_is_named_as_the_punch_workbook(
+        client, token, switch):
+    from tests.fixtures.payroll.build_punch_xls import build as build_punch
+
+    r = _upload(client, token, build_punch(), filename="punch.xls")
+    assert r.status_code == 422, r.text[:300]
+    detail = r.json()["detail"]
+    assert detail["code"] == "register_not_recognised", detail
+    assert "Punch Location" in detail["message"]
+
+
+def test_an_unreadable_pdf_is_refused_by_the_detector_not_the_parser(
+        client, token, switch):
+    """⚠️ THE CODE IS THE EVIDENCE OF WHICH COMPONENT ANSWERED.
+
+    `register_not_recognised` can only come from the detector branch;
+    `RegisterParseError` reaches the client as a bare string detail with no
+    code at all. Asserting the code is how this test distinguishes the two,
+    where asserting 422 cannot.
+    """
+    r = _upload(client, token, b"%PDF-1.4\nnot a register\n",
+                filename="wrong.pdf")
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert isinstance(detail, dict) and detail["code"] == (
+        "register_not_recognised"), detail
+
+
+def test_a_real_register_still_imports_after_the_detector_was_added(
+        client, token, register_bytes, switch):
+    """The control. A guard that refuses everything also passes every refusal
+    test in this section, so the accepted case is asserted beside them."""
+    r = _upload(client, token, register_bytes)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["checks_inserted"] > 0
+
+
+def test_the_switch_is_still_answered_before_the_bytes_are_identified(
+        client, token, switch_off):
+    """⚠️ ORDER MATTERS AND IS ASSERTED. Identifying a report is already
+    interpreting the file; a tenant that may not hold payroll data must be
+    refused before that happens. With the detector placed first, this returns
+    `register_not_recognised` for a switched-off tenant and the switch's own
+    refusal would never be reached."""
+    from tests.fixtures.payroll.build_hours_pdf import build as build_hours
+
+    r = _upload(client, token, build_hours(), filename="hours.pdf")
+    assert r.status_code == 403, f"{r.status_code}: {r.text[:200]}"

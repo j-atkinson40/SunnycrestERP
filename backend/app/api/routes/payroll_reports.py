@@ -955,6 +955,37 @@ async def upload_register(
     company = db.query(Company).filter(Company.id == current_user.company_id).first()
     assert_payroll_data_enabled(company)
 
+    # ⚠️ **THE DETECTOR, WHICH THIS ENDPOINT NEVER CALLED — added 2026-12-07.**
+    # `/weeks/upload` has routed on the bytes since 2026-11-23; this route went
+    # straight to `import_register` and let the PARSER be the detector. That is
+    # not merely inconsistent, it produces the worse sentence: a punch
+    # workbook sent here came back as "could not be read as a readable Payroll
+    # Register", which is true of a spreadsheet and tells a person nothing
+    # about which card takes it.
+    #
+    # ⚠️ AFTER THE SWITCH, NOT BEFORE. The switch asks "may this tenant hold
+    # payroll data at all" and must be answered before any byte of a register
+    # is interpreted — identifying the report is already interpretation.
+    detected = export_sniff.detect(content, filename=file.filename)
+    if detected.kind != export_sniff.PAYROLL_REGISTER_PDF:
+        # The sentence NAMES WHAT WAS EXPECTED, and where the other two
+        # reports go, because this card is reached from the setup page where
+        # all three could plausibly be dropped.
+        message = detected.why or (
+            f"{file.filename or 'That file'} is not a Payentry Payroll "
+            "Register.")
+        if detected.kind == export_sniff.EMPLOYEE_HOURS_PDF:
+            message = (
+                f"{file.filename or 'That file'} is the Employee Hours "
+                "report, not the Payroll Register. Hours load from the "
+                "week's upload card.")
+        elif detected.kind == export_sniff.PUNCH_LOCATION_WORKBOOK:
+            message = (
+                f"{file.filename or 'That file'} is the Punch Location "
+                "workbook. It goes with the week's hours, not here.")
+        raise HTTPException(422, {"code": "register_not_recognised",
+                                  "message": message})
+
     try:
         result = import_register(
             db,
