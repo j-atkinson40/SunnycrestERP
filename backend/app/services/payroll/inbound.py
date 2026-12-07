@@ -463,6 +463,7 @@ __all__ = [
     "prefilter_attachment",
     "recent_for_tenant",
     "record_message",
+    "record_upload_refusal",
     "resolve_token",
     "rotate_address",
     "sender_matches",
@@ -471,3 +472,84 @@ __all__ = [
     "token_from_address",
     "export_sniff",
 ]
+
+
+# ────────────────────────────────────────────── the refused-upload record
+#
+# ⚠️ **THE GAP THIS CLOSES HAS NOTHING TO DO WITH EMAIL.** Measured 2026-12-07:
+# `app/middleware/` holds only `integrity_monitor.py`, there is no
+# request-audit middleware, and every refusal in `upload_export` and
+# `upload_register` raises before `audit_service.log_action` is reached. So a
+# refused upload left NO TRACE OF ANY KIND, and "Susan says the upload was
+# rejected" was unanswerable.
+
+def record_upload_refusal(
+    *,
+    tenant_id: str,
+    user_id: str | None,
+    filename: str,
+    content: bytes | None,
+    reason: str,
+    recognised_as: str | None = None,
+) -> str | None:
+    """Record a refused upload, in its OWN transaction, and never raise.
+
+    ⚠️ **ITS OWN SESSION, DELIBERATELY.** The refusal is raised as an
+    `HTTPException` from the middle of a request whose transaction is about to
+    be discarded; a row written on that session would be rolled back with it.
+    An audit record of a failure has to outlive the failure.
+
+    ⚠️ **AND IT SWALLOWS ITS OWN ERRORS, WHICH IS THE ONE PLACE THAT IS
+    RIGHT.** This runs on a path that is already returning a refusal to the
+    caller. If recording fails, the caller must still get the refusal it was
+    given — turning a clear 422 into a 500 because the audit write failed
+    would replace a useful answer with a useless one. The failure is logged.
+    """
+    import logging
+
+    from app.database import SessionLocal
+
+    log = logging.getLogger(__name__)
+    db = SessionLocal()
+    try:
+        attachment = AttachmentVerdict(
+            filename=filename or "",
+            content_type="",
+            size=len(content) if content is not None else None,
+            acceptable_type=False,
+            too_large=False,
+        )
+        if content:
+            from app.services.payroll import inbound_storage
+
+            attachment.sha256 = inbound_storage.sha256(content)
+        attachment.recognised_as = recognised_as
+
+        row = record_message(
+            db,
+            tenant_id=tenant_id,
+            address=None,
+            decision=Decision(
+                outcome="refused_upload",
+                reason=reason,
+                attachments=[attachment.as_dict()],
+            ),
+            source="upload",
+            # ⚠️ No provider and no message id: this did not come from one.
+            # `provider` is NOT NULL with a default of `resend`, so it is set
+            # explicitly rather than left to imply a provider that was not
+            # involved.
+            provider="upload",
+            provider_message_id=None,
+            from_address="",
+            to_address="",
+            subject=filename or None,
+        )
+        db.commit()
+        return row.id
+    except Exception as exc:                                   # noqa: BLE001
+        db.rollback()
+        log.exception("could not record a refused payroll upload: %s", exc)
+        return None
+    finally:
+        db.close()

@@ -28,6 +28,8 @@ Spec: docs/specs/payroll-reports.md
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import date
 from decimal import Decimal
 
@@ -58,6 +60,9 @@ from app.models.user import User
 from app.services.payroll import service as payroll_service
 from app.services.payroll import week_focus
 from app.services.payroll import export_sniff
+from app.services.payroll import inbound
+
+logger = logging.getLogger(__name__)
 from app.services.payroll.column_mapping import UnverifiedMapping, available_mappings
 from app.services.payroll.parsers import ExportParseError, ExportPayload
 from app.services.payroll.hours_import import (
@@ -262,7 +267,93 @@ def _has_rule_set(db: Session, tenant_id: str) -> bool:
         PayrollRuleSet.tenant_id == tenant_id).first() is not None
 
 
+def _refusal_sentence(exc: HTTPException) -> str:
+    """The sentence a refusal gave the caller, as one string.
+
+    Detail is a dict for the coded refusals and a bare string for the older
+    ones, and the record must read the same either way.
+    """
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code = detail.get("code") or ""
+        message = detail.get("message") or ""
+        return f"{code}: {message}".strip(": ").strip() or str(detail)
+    return str(detail)
+
+
+def _records_upload_refusals(handler):
+    """Record every refusal this handler raises, then re-raise it unchanged.
+
+    ⚠️ **A DECORATOR RATHER THAN A `try` AROUND EACH BODY, AND THAT IS ABOUT
+    COVERAGE, NOT TIDINESS.** Both upload handlers refuse from a dozen places
+    — size, empty, the data switch (raised inside `assert_payroll_data_enabled`,
+    two call frames down), the detector, each parser's own refusal, the locked
+    week. Wrapping the ENTRY POINT catches all of them including the ones a
+    future commit adds, where a hand-placed `try` catches the ones somebody
+    remembered.
+
+    ⚠️ `functools.wraps` sets `__wrapped__`, which `inspect.signature` follows,
+    so FastAPI still sees the real parameter list and still injects `file`,
+    `current_user` and the rest. Without that the route would take no
+    arguments at all and every upload would 422 on a missing field.
+    """
+    import functools
+
+    @functools.wraps(handler)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await handler(*args, **kwargs)
+        except HTTPException as exc:
+            upload = kwargs.get("file")
+            user = kwargs.get("current_user")
+            content, name = None, ""
+            if upload is not None:
+                name = getattr(upload, "filename", "") or ""
+                try:
+                    # ⚠️ The handler has already consumed the stream, so it is
+                    # rewound to hash the bytes that were actually refused.
+                    await upload.seek(0)
+                    content = await upload.read()
+                except Exception:                              # noqa: BLE001
+                    content = None
+            if user is not None:
+                # ⚠️ **GUARDED HERE AS WELL AS INSIDE THE RECORDER, AND A TEST
+                # FOUND THAT IT HAD TO BE.** `record_upload_refusal` catches
+                # its own failures, but a failure to REACH it — an import
+                # error, a session factory that raises — happens at this call
+                # site and would turn a clear 422 into a 500. The caller is
+                # already being refused; the audit must never be able to
+                # replace a useful answer with a useless one.
+                try:
+                    _record_refused_upload(exc, user=user, filename=name,
+                                           content=content)
+                except Exception:                              # noqa: BLE001
+                    logger.exception(
+                        "could not record a refused payroll upload")
+            raise
+
+    return wrapper
+
+
+def _record_refused_upload(exc: HTTPException, *, user: User, filename: str,
+                           content: bytes | None) -> None:
+    """Leave a trace of a refused upload. ⚠️ Never changes the refusal.
+
+    Measured 2026-12-07: there is no request-audit middleware, and every
+    refusal in both upload routes raises before `audit_service.log_action`, so
+    a rejected upload left nothing behind at all.
+    """
+    inbound.record_upload_refusal(
+        tenant_id=user.company_id,
+        user_id=user.id,
+        filename=filename or "",
+        content=content,
+        reason=f"HTTP {exc.status_code} — {_refusal_sentence(exc)}",
+    )
+
+
 @router.post("/weeks/upload", status_code=201)
+@_records_upload_refusals
 async def upload_export(
     file: UploadFile = File(...),
     week_number: int = Form(...),
@@ -907,6 +998,7 @@ MAX_REGISTER_BYTES = 25 * 1024 * 1024
 
 
 @router.post("/register/upload")
+@_records_upload_refusals
 async def upload_register(
     file: UploadFile = File(...),
     # ⚠️ `payroll.upload`, NOT admin — changed 2026-11-13, same reasoning as
