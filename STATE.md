@@ -2,6 +2,65 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-07 — PAYROLL 6 PHASE 1 SHIPPED: Payentry's reports can arrive by email
+
+  **Migration head is now `r241_payroll_inbound_email`** (`r239_vacation` →
+  `r240_register_import_file_hash` → `r241_payroll_inbound_email`). Computed by
+  AST-parsing every `backend/alembic/versions/*.py` as git has it, not with
+  `alembic heads` — per the 2026-11-03 revert, that command reads the filesystem
+  including untracked files and once confirmed a head that did not exist in git.
+
+  **Branch `payroll-6-inbound-door`, off `add049c6` (main after #54 merged).**
+
+  Six commits: the detector names the report rather than the container ·
+  `/register/upload` calls it · r240 gives the register import a file hash ·
+  r241 + the inbound door · a refused upload leaves a record · card 5.
+
+  ⚠️ **THE DETECTOR WAS NOT MERELY INCOMPLETE, IT WAS WRONG ABOUT ONE CASE.**
+  `export_sniff.detect` returned `employee_hours_pdf` for every file starting
+  `%PDF-`. The Payroll Register is also a PDF, so a register was detected as
+  Employee Hours — a confident wrong answer about the most sensitive file the
+  tenant has. Identity now comes from the parsers' own markers, imported rather
+  than copied, each evidenced both by a shipped parser and by the anonymised
+  fixture. ⚠️ **Not re-measured against a real export in this session** —
+  `test_payroll_real_files_local.py::test_the_detector_names_each_real_report`
+  closes that and is a SKIP until somebody sets the env vars.
+
+  ⚠️ **A REFUSED UPLOAD NOW LEAVES A RECORD, AND THE GAP WAS MEASURED.**
+  `app/middleware/` holds only `integrity_monitor.py`, and every refusal in both
+  upload routes raises before `audit_service.log_action`. Nothing was recorded
+  anywhere. Refusals land in `inbound_payroll_messages` with `source='upload'`,
+  written on their own session so they survive the discarded transaction.
+
+  ⚠️ **AN UNRESOLVED CONFLICT WITH A SHIPPED DECISION, REPORTED NOT RESOLVED.**
+  James's ruling 3 of 2026-12-07 says copy every attachment's bytes into our own
+  storage on arrival. `PayrollRegisterImport`'s docstring records the opposite
+  decision for the register specifically — *"keeping the source document would
+  be a second copy of the most sensitive file the tenant has"*. Phase 1 stores
+  the bytes and NOTHING DELETES THEM YET. `inbound_storage`'s docstring states
+  both and proposes discard-after-parse for Phase 2. **Needs a ruling before
+  Phase 2 retains anything permanently.**
+
+  **Phase 1 is the door and imports nothing.** The `duplicate` outcome is in the
+  enum and unreachable; a test asserts it is never emitted so that stays a
+  recorded fact rather than an untested gap.
+
+  **Two rules settled by James 2026-12-07 and NOT YET BUILT (Phase 3):**
+  `hours_expected_by` = Monday 09:00 (when Payentry's email should have arrived)
+  and `payentry_cutoff` = Wednesday 17:00 (the entry deadline). Two facts, not
+  one stated twice. Both status `assumed`. The note says both in one line when a
+  week has no hours after the expected time.
+
+  **DNS not yet added.** Receiving needs an MX record on `in.getbridgeable.com`
+  and a Resend webhook; neither exists. Until then no mail can arrive, and the
+  allow-list is empty by default, which accepts nothing.
+
+  ⚠️ **13 pre-existing payroll test failures on main, unchanged by this branch.**
+  Measured by running the same selection at `add049c6` and on the branch: the
+  failure sets are byte-identical. They fail in a local dev environment; CI was
+  green on #54, so this is not a claim about CI.
+
+
   ## ⚠️ 2026-11-06 — RULE IN FORCE: no new Sunnycrest user on any role until that role has an area list
 
   **James's ruling 4 of 2026-11-06. Payroll is the ONLY role open for invites.** Until Phase B sets a role's `limited_to_areas`, a user on that role reaches everything that requires only being signed in — measured as **1,012 of 1,918** tenant method+path pairs, 532 of them writes. So onboarding someone onto `office`, `driver`, `production`, `dispatcher` or `director` today hands them the whole surface, and it is the onboarding rather than the role that would cause it.
