@@ -152,12 +152,12 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "register-backfill-walkthrough.spec.ts",
     "what": "Card 2's reply on the upload that inserts NOTHING: every check a duplicate, and the rate count the only number that says the backfill worked. The page had no walk at all until #53's rates_written reached no surface.",
-    "verified_on": "2026-11-23",
-    "verified_at_commit": "f8290b803fdbf0504cff6c9a613e0f0f449d11f6",
+    "verified_on": "2026-12-07",
+    "verified_at_commit": "b6bf66c72d0217b3fddb60a1e61523f9b2623a27",
     "fingerprints": {
       "src/lib/payroll/focus-api.ts": "74c5397b5ea382a6aa3a04ec6437f8fc39955b7cc3bda7902b47b4de29180f68",
-      "src/lib/payroll/setup-api.ts": "61c4158fea9f13ec925a7ec624213246ca9306e90251f5c763adafec5554b890",
-      "src/pages/payroll/payroll-setup.tsx": "fbea83f9ef803ee3ad71d487db6a41b2a0ff425a9d68c538698f90bb7b2a4b13",
+      "src/lib/payroll/setup-api.ts": "e28c119af8a01d92239f062f48fb8479b0158a93dba76bc8b46574d8cccf10d0",
+      "src/pages/payroll/payroll-setup.tsx": "0e882ba1c98f2765775f1677091a8441cc1626cc76e0409fe17505a81d89a7d2",
       "tests/local/register-backfill-walkthrough.spec.ts": "99edf39e1de1995259172b20b8c3a2feddf5cb8e3742f51f05ad45e2684735a6"
     }
   }
