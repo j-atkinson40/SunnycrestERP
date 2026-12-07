@@ -886,3 +886,10 @@ tests/test_payroll_refused_upload_leaves_a_record.py
 # at frozen dates chosen to be awkward, so the seventh instance fails here —
 # once, naming the calendar — rather than in whichever suite acquires it next.
 tests/test_calendar_dependent_suites.py
+
+# Payroll attachment retention (2026-12-07) — the three states, on a frozen
+# clock. ⚠️ `test_a_waiting_file_survives_day_fifteen` is the one that matters:
+# Phase 1 has no parser, so every accepted email is waiting, and a sweep
+# written on age alone would delete the first real Payentry reports and report
+# a clean run doing it.
+tests/test_payroll_attachment_retention.py

@@ -17,6 +17,7 @@ import uuid
 from datetime import datetime, timezone
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
@@ -168,5 +169,98 @@ class InboundPayrollMessage(Base):
     #: Worth telling a person, but not the outcome — chiefly "Payentry sent a
     #: link, not a file".
     findings: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now)
+
+
+#: ⚠️ THREE STATES, AND THE MIDDLE ONE IS THE POINT. See
+#: `r242_payroll_inbound_attachment_retention`.
+RETENTION_STATES: tuple[str, ...] = (
+    "held_for_import",   # accepted, waiting for the parser. NEVER swept.
+    "held_for_retry",    # refused or unparseable. 14 days, then gone.
+    "released",          # the bytes are gone; the row says when and why.
+)
+
+RELEASE_REASONS: tuple[str, ...] = (
+    "parsed", "expired", "superseded", "tenant_deleted")
+
+#: How long a refused or unparseable file is kept so a person can look at it.
+#: ⚠️ James, 2026-12-07. It applies ONLY to `held_for_retry`; a file waiting to
+#: be parsed has no expiry at all and the schema refuses to give it one.
+RETRY_RETENTION_DAYS = 14
+
+
+class PayrollInboundAttachment(Base):
+    """One attachment whose BYTES we are holding, and for how long.
+
+    ⚠️ **A ROW EXISTS ONLY WHILE BYTES DO (or did).** An attachment refused on
+    type or size is never downloaded, so it has no row — the message's own
+    `attachments` JSON still records that it arrived. This table is about
+    custody, not about what was received.
+
+    ⚠️ **AND IT OUTLIVES THE BYTES ON PURPOSE.** After a release the row keeps
+    the hash, the name, what it was recognised as, and when and why the file
+    went. That is what makes "we have read this file before" answerable once
+    the file is gone.
+    """
+
+    __tablename__ = "payroll_inbound_attachments"
+    __table_args__ = (
+        CheckConstraint(
+            "state IN (%s)" % ", ".join(f"'{s}'" for s in RETENTION_STATES),
+            name="ck_payroll_inbound_attachment_state"),
+        CheckConstraint(
+            "release_reason IS NULL OR release_reason IN (%s)"
+            % ", ".join(f"'{r}'" for r in RELEASE_REASONS),
+            name="ck_payroll_inbound_attachment_release_reason"),
+        # ⚠️ The waiting file's protection, in the schema rather than in the
+        # sweep: it may not carry an expiry, so no edit to the sweep's WHERE
+        # clause can bring it into range.
+        CheckConstraint(
+            "(state <> 'held_for_import') OR (expires_at IS NULL)",
+            name="ck_payroll_inbound_attachment_import_never_expires"),
+        CheckConstraint(
+            "(state <> 'released') OR "
+            "(released_at IS NOT NULL AND release_reason IS NOT NULL "
+            " AND storage_key IS NULL)",
+            name="ck_payroll_inbound_attachment_released_is_complete"),
+        Index("ix_payroll_inbound_attachment_tenant_sha",
+              "tenant_id", "sha256"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    message_id: Mapped[str] = mapped_column(
+        String(36),
+        ForeignKey("inbound_payroll_messages.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False, index=True)
+    filename: Mapped[str] = mapped_column(String(500), nullable=False,
+                                          default="")
+    content_type: Mapped[str | None] = mapped_column(String(255),
+                                                     nullable=True)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    #: ⚠️ Of the PLAINTEXT, and kept after the bytes go.
+    sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    recognised_as: Mapped[str | None] = mapped_column(String(40),
+                                                      nullable=True)
+    #: NULLED on release — a key that no longer resolves must not be
+    #: mistakable for one that does.
+    storage_key: Mapped[str | None] = mapped_column(String(1024),
+                                                    nullable=True)
+    encryption: Mapped[str] = mapped_column(String(32), nullable=False,
+                                            default="fernet")
+    state: Mapped[str] = mapped_column(String(32), nullable=False)
+    held_since: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=_now)
+    #: NULL for `held_for_import`. See the class docstring.
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    released_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    release_reason: Mapped[str | None] = mapped_column(String(32),
+                                                       nullable=True)
+    import_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_now)

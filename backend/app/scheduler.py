@@ -486,6 +486,29 @@ def job_price_version_activation():
     _run_global("PRICE_VERSION_ACTIVATION", activate_scheduled_versions)
 
 
+def job_payroll_attachment_retention():
+    """Daily: delete payroll attachment bytes past their 14-day retry window.
+
+    ⚠️ **IT CANNOT TOUCH A FILE WAITING TO BE PARSED, AND NOT BECAUSE IT
+    CHECKS.** James's rule of 2026-12-07 has three states, and the middle one
+    — accepted but not yet read — has NO expiry at all, enforced by a CHECK
+    constraint in `r242`. The sweep's query is bounded by `expires_at IS NOT
+    NULL`, so a waiting file is outside its domain rather than excluded by a
+    condition a later edit could invert. Phase 1 has no parser, so every
+    accepted file is waiting: a sweep written on age alone would delete the
+    first real Payentry emails and report a clean run doing it.
+
+    Each deletion is logged with the tenant, the message, the filename, the
+    hash and how many days it was held — a count alone cannot answer "which
+    file went".
+    """
+    from app.services.payroll.inbound_retention import (
+        run_payroll_attachment_retention_sweep,
+    )
+    _run_global("PAYROLL_ATTACHMENT_RETENTION",
+                run_payroll_attachment_retention_sweep)
+
+
 def job_credential_probe():
     """Daily: one authenticated no-op per configured external credential.
 
@@ -751,6 +774,7 @@ JOB_REGISTRY: dict[str, callable] = {
     "onboarding_pattern": job_onboarding_pattern,
     "profile_update": job_profile_update,
     "price_version_activation": job_price_version_activation,
+    "payroll_attachment_retention": job_payroll_attachment_retention,
     "platform_health_recalculate": job_platform_health_recalculate,
     "platform_incident_dispatcher": job_platform_incident_dispatcher,
     # "safety_program_generation" retired Phase 8d.1 — see comment above
@@ -957,6 +981,19 @@ def register_all_jobs():
         CronTrigger(hour=0, minute=1, timezone=BUSINESS_TZ),
         id="price_version_activation",
         name="price_version_activation",
+        replace_existing=True,
+        misfire_grace_time=3600,
+    )
+
+    # DAILY at 03:20 ET — payroll attachment retention sweep.
+    # ⚠️ Off the 11pm agent block on purpose: those jobs read payroll data,
+    # and a sweep deleting files while they run would be two things touching
+    # the same tenant for unrelated reasons at the same hour.
+    scheduler.add_job(
+        job_payroll_attachment_retention,
+        CronTrigger(hour=3, minute=20, timezone=BUSINESS_TZ),
+        id="payroll_attachment_retention",
+        name="payroll_attachment_retention",
         replace_existing=True,
         misfire_grace_time=3600,
     )

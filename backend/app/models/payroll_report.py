@@ -504,10 +504,31 @@ class PayrollRegisterImport(Base):
     and these are exactly the findings that need a person, so they have to
     outlive the request that produced them.
 
-    The PDF itself is NOT stored. It carries names, pay rates, child support
-    and garnishment lines; the parsed rows are what the reports need, and
-    keeping the source document would be a second copy of the most sensitive
-    file the tenant has.
+    ⚠️ **[SUPERSEDED 2026-12-07 BY THE ONE RETENTION RULE — and the original
+    was right, which is why it is kept.]** It read:
+
+        "The PDF itself is NOT stored. It carries names, pay rates, child
+         support and garnishment lines; the parsed rows are what the reports
+         need, and keeping the source document would be a second copy of the
+         most sensitive file the tenant has."
+
+    That remains true of an UPLOAD, which parses inside the request and keeps
+    only rows. It stopped being the whole rule when Payentry's reports began
+    arriving by email, because a file that arrives on its own has to be held
+    somewhere between arriving and being read.
+
+    **One rule now, for every payroll file, uploaded or emailed — James,
+    2026-12-07. Keep a file only as long as it is needed:**
+
+        accepted, not yet parsed   kept until parsed. NEVER swept.
+        parsed and verified        bytes deleted. Hash, rows and record kept.
+        refused or unparseable     kept 14 days for retry, then deleted + logged.
+
+    An upload is the shortest case of that rule rather than an exception to
+    it: needed for the length of one request, then gone. The register PDF is
+    still not stored by this path, and the reason is now the rule rather than
+    a decision local to this table. Bytes held under the rule are encrypted at
+    rest. See `app/services/payroll/inbound_retention.py`.
     """
 
     __tablename__ = "payroll_register_imports"
