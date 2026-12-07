@@ -2,6 +2,52 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-07 — THE UNKNOWN-EMPLOYEE RULE: a new hire no longer blocks a week
+
+  **James, 2026-12-07.** Payroll 3's identity check blocked a week on ANY
+  unknown employee id, to catch the collision that turned a real id into
+  12008. Right about the danger, wrong about the population: a new person's
+  FIRST week of hours necessarily arrives before they have ever been paid, so
+  they are in no register.
+
+  ⚠️ **MEASURED ON THE REAL WEEK-44 EXPORT: ONE PERSON WITH NO HOURS HELD 24
+  OTHER PEOPLE'S.** Mariesa Leopardi (#38) is listed in Payentry with no hours
+  and appears in zero checks across a year of registers. The whole week was
+  refused, with payroll due Wednesday.
+
+      mis-read   one id under two names · a name with a digit · id out of
+                 range                                → still refuses the file
+      new person unknown id, plausible name, hours    → week imports, THEIR
+                                                        lines held, Focus asks
+      name only  unknown id, no hours                 → listed once, no question
+
+  ⚠️ **"HELD" IS NOT NEW MACHINERY.** `_write_week` has always written a
+  `payroll_week_line` only for people on the roster, and its comment said that
+  branch was "unreachable in practice". The caller changed; that line is now
+  the hold. Its own caveat — "a claim about today's callers, not about the
+  function" — is why it survived intact.
+
+  **`POST /weeks/{week_id}/new-people/{emp_id}`** answers the question: roster
+  row plus the week line that was never written, from the same stored lines.
+  `payroll.upload`, not admin — this is part of reading Monday's hours.
+
+  **Walked on the real files, three ways:**
+  · 38 unknown → week imports, 18 week lines, 708.61 hours, she is listed
+  · 37 removed from roster AND register → "Davis, Patrick (#37, 41.36 hours)",
+    17 week lines, his held
+  · answered with a hire date and a union job → 41.36 released, 18 lines,
+    `union_join_date` recorded, question gone
+
+  **Who is #38:** in Payentry, never paid, no hours this week. ⚠️ The payroll
+  data cannot distinguish a new hire who has not worked yet from somebody set
+  up and never started — which is exactly why she is listed rather than asked
+  about.
+
+  **Range rules are ASSUMED**: `NEW_ID_HEADROOM = 50` above the top of the
+  roster, `ABSOLUTE_ID_CEILING = 999` when nothing is known. Derived from the
+  real data (ids 1–37 across a year); James has stated no numbering rule.
+
+
   ## 2026-12-07 — PAYROLL 6 PHASE 2: an email becomes a week, and the file goes
 
   **Walked end to end with week 44's REAL exports.** 170 lines, 25 people

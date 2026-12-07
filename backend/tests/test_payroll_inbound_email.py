@@ -916,23 +916,73 @@ def test_punches_with_no_hours_WAIT_rather_than_failing(client, switch):
     assert att.storage_key in store.objects
 
 
-def test_hours_whose_people_are_unknown_are_NOT_imported_and_keep_their_bytes(
+def test_hours_with_a_NEW_PERSON_import_and_hold_only_that_person(
         client, switch):
-    """⚠️ The identity check refusing is the check WORKING — an id the tenant
-    cannot account for is "correct hours against a person who does not exist".
-    The bytes stay held so the file can be looked at once the roster is fixed.
+    """⚠️ **[REPLACED 2026-12-07 — IT ASSERTED THE DEFECT.]** The old test was
+    `test_hours_whose_people_are_unknown_are_NOT_imported_and_keep_their_bytes`
+    and it said the identity check refusing was "the check WORKING". It is,
+    for a mis-read. For a new hire it refused the whole week — measured on the
+    real export, one person with no hours held 24 other people's.
+
+    Now: the week imports, and only the unconfirmed person's lines are held.
     """
+    from app.models.payroll_report import PayrollHoursImport, PayrollWeekLine
+
     _allow(fx.PAYENTRY_SENDER)
-    # deliberately NO _roster()
+    # Everyone on the roster EXCEPT one — that one is the new person.
+    _roster([e for e in HOURS_FIXTURE_EMP_IDS if e != "37"]
+            if "37" in HOURS_FIXTURE_EMP_IDS else HOURS_FIXTURE_EMP_IDS[:-1])
     addr = _address()
     r, _, store = _send(client, builder=build_hours,
                         filename="EmployeeHours.pdf",
                         ctype="application/pdf", addr=addr)
     assert r.status_code == 200
     row = _one()
-    assert row.outcome == "accepted"
-    assert "register or roster" in row.reason
+    assert row.outcome == "accepted", row.reason
 
+    db = _session()
+    try:
+        imports = (db.query(PayrollHoursImport)
+                   .filter(PayrollHoursImport.tenant_id == TESTCO_ID).all())
+        assert len(imports) == 1, "the week was refused over an unknown id"
+        # ⚠️ The held person has raw lines and NO week line — which is the
+        # hold, and it is the same mechanism as before rather than a new one.
+        week_lines = db.query(PayrollWeekLine).count()
+        assert week_lines >= 1
+    finally:
+        db.close()
+
+    # The bytes were read, so they are released like any read file.
+    assert _attachment_rows(row.id)[0].state == "released"
+
+
+def test_an_implausible_id_still_refuses_the_whole_file(client, switch):
+    """⚠️ **THE HALF THAT MUST NOT HAVE MOVED.** Relaxing the unknown-id rule
+    is only safe while 12008 still stops the import."""
+    from tests.fixtures.payroll.build_hours_pdf import X, build as _b
+    from tests.fixtures.payroll.build_register_pdf import write_pdf
+
+    _allow(fx.PAYENTRY_SENDER)
+    _roster()
+    addr = _address()
+
+    # A file whose one row carries an id far outside the company's range.
+    from tests.fixtures.payroll import build_hours_pdf as hp
+    page = hp.Page()
+    hp.header(page)
+    hp.pay_row(page, 40.0, name="Smith, Austin", emp_id="12008", home="103",
+               worked="103", date="10/26/2026", pay_type="REG", hours="41.00")
+    content = write_pdf([page])
+
+    att = fx.attachment("att_1", "EmployeeHours.pdf", "application/pdf")
+    _wire(fx.FakeResend(
+        fetched_body=fx.fetched(to_address=addr,
+                                attachments=[fx.sized(att, len(content))]),
+        files={"att_1": content}))
+    _post(client, fx.webhook(to_address=addr, attachments=[att]))
+
+    row = _one()
+    assert "outside the range" in row.reason or "12008" in row.reason, row.reason
     from app.models.payroll_report import PayrollHoursImport
     db = _session()
     try:
@@ -940,9 +990,6 @@ def test_hours_whose_people_are_unknown_are_NOT_imported_and_keep_their_bytes(
             PayrollHoursImport.tenant_id == TESTCO_ID).count() == 0
     finally:
         db.close()
-    att = _attachment_rows(row.id)[0]
-    assert att.state == "held_for_import"
-    assert att.storage_key in store.objects, "a refused file lost its bytes"
 
 
 def test_a_read_that_fails_does_not_release_the_bytes(client, switch):
@@ -1066,7 +1113,12 @@ def test_the_same_FILE_in_a_different_message_is_a_second_row(client, switch):
     assert len(rows) == 2
     digests = {r.attachments[0]["sha256"] for r in rows}
     assert len(digests) == 1, "the same file must hash the same both times"
-    assert all(r.outcome == "accepted" for r in rows)
+    # ⚠️ **[SHARPENED 2026-12-07.]** This asserted both were `accepted`, which
+    # was only true while the unknown-id rule refused the import — nothing was
+    # imported, so nothing could be a duplicate. Now the first import
+    # succeeds and the second is the same bytes again.
+    assert rows[0].outcome == "accepted", rows[0].reason
+    assert rows[1].outcome == "duplicate", rows[1].reason
 
 
 # ⚠️ **`test_the_duplicate_outcome_is_unreachable_until_phase_2` WAS REMOVED

@@ -893,3 +893,10 @@ tests/test_calendar_dependent_suites.py
 # written on age alone would delete the first real Payentry reports and report
 # a clean run doing it.
 tests/test_payroll_attachment_retention.py
+
+# The unknown-employee rule (2026-12-07) — a new hire's first week of hours
+# arrives before they have ever been paid, so Payroll 3's "any unknown id
+# blocks" refused the whole week. ⚠️ `test_12008_still_refuses_the_whole_file`
+# is the half that must not have moved: relaxing the rule is only safe while
+# the mis-read it was built for still stops the import.
+tests/test_payroll_unknown_employee.py

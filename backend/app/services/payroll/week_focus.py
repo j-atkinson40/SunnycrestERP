@@ -306,6 +306,8 @@ def timecard_pane(db: Session, week: PayrollWeek, emp_id: str) -> dict:
 
 def week_focus(db: Session, week: PayrollWeek) -> dict:
     """The weekly payroll Focus: the dues summary and what is outstanding."""
+    from app.services.payroll import new_person
+
     dues = union_dues_pane(db, week)
     decisions = {
         d.finding_key: d
@@ -449,6 +451,13 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             "members_paying": dues["members_paying"],
             "members_total": dues["members_total"],
         },
+        # ⚠️ **THE NEW-PERSON QUESTION, DERIVED LIVE RATHER THAN READ FROM THE
+        # IMPORT'S FINDING.** A finding is a sentence written once at import
+        # time; this is the current answer, so somebody added by any route
+        # simply stops appearing. Reading the finding would leave the question
+        # on screen after it had been answered.
+        "new_people": new_person.pending_for_week(
+            db, tenant_id=week.tenant_id, week_end_date=week.week_end_date),
         "decisions": [
             {
                 "finding_key": k,

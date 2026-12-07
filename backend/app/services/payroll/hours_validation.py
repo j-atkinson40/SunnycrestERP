@@ -53,14 +53,21 @@ class Finding:
     detail: str
     #: True when this must stop the import rather than be noted beside it.
     blocking: bool = False
+    #: ⚠️ **STRUCTURED, BESIDE THE SENTENCE, NEVER INSTEAD OF IT.** The
+    #: new-person finding has to be rendered as a question with a name, an id
+    #: and an hours figure the Focus can act on — and parsing those back out
+    #: of the prose would make the sentence's wording load-bearing. The
+    #: sentence stays the thing a person reads; this is what a surface uses.
+    data: dict | None = None
 
 
 @dataclass
 class ValidationReport:
     findings: list[Finding] = field(default_factory=list)
 
-    def add(self, kind: str, detail: str, *, blocking: bool = False) -> None:
-        self.findings.append(Finding(kind, detail, blocking))
+    def add(self, kind: str, detail: str, *, blocking: bool = False,
+            detail_data: dict | None = None) -> None:
+        self.findings.append(Finding(kind, detail, blocking, detail_data))
 
     @property
     def blocking(self) -> list[Finding]:
@@ -121,6 +128,48 @@ def validate_week_window(result, *, expected_week_end: date) -> ValidationReport
     return report
 
 
+#: ⚠️ **HOW FAR ABOVE THE HIGHEST KNOWN ID A NEW HIRE MAY PLAUSIBLY SIT.**
+#: Payentry numbers people sequentially, so a genuine new employee lands just
+#: past the top of the roster. 12008 — the misparse this whole check exists
+#: for — does not. Status ASSUMED: James has not stated a numbering rule and
+#: this is derived from the real data (ids 1-37 across a year).
+NEW_ID_HEADROOM = 50
+
+#: Used only when the tenant has no known ids at all, where there is no top to
+#: measure from. ⚠️ ASSUMED, and deliberately generous: refusing a tenant's
+#: FIRST import because nothing is known yet would make the check impossible
+#: to get past.
+ABSOLUTE_ID_CEILING = 999
+
+
+def id_is_plausible(emp_id: str, known_emp_ids: set[str]) -> bool:
+    """Could this be a real employee number, or is it a mis-read?
+
+    ⚠️ **THE 12008 TEST.** A corrupted id arrives with correct hours, a correct
+    date and a correct pay type — the only thing wrong with it is that no such
+    employee exists. Once an unknown id can no longer block the week, this is
+    what still separates a new hire from a column collision.
+    """
+    if not emp_id.isdigit():
+        return False
+    value = int(emp_id)
+    if value <= 0:
+        return False
+    known = [int(e) for e in known_emp_ids if e.isdigit()]
+    ceiling = (max(known) + NEW_ID_HEADROOM) if known else ABSOLUTE_ID_CEILING
+    return value <= ceiling
+
+
+def name_is_plausible(name: str) -> bool:
+    """A person's name carries no digits.
+
+    ⚠️ The collision that produced 12008 put part of a NUMBER into the name
+    column. A name with a digit in it is evidence of exactly that, and is the
+    cheapest signal that a row was mis-read.
+    """
+    return bool(name) and not any(ch.isdigit() for ch in name)
+
+
 def validate_identity(result, *, known_emp_ids: set[str],
                       source: str = "register or roster") -> ValidationReport:
     """Check 2 — every id is real and every id means one person.
@@ -130,22 +179,87 @@ def validate_identity(result, *, known_emp_ids: set[str],
     and a correct pay type; the only thing wrong with it was that no such
     employee exists. Arithmetic cannot see that. A roster can.
 
-    ⚠️ **BLOCKING, per James's ruling of 2026-11-10.** An unknown id stops the
-    import. Importing the recognised rows and warning about the rest would
-    file a partial week whose totals look plausible.
+    ⚠️ **[REFINED 2026-12-07 — IT WAS BLOCKING ON EVERY UNKNOWN ID AND THAT
+    BLOCKED NEW HIRES.]** James's ruling of 2026-11-10 made any unknown id stop
+    the import, and the reasoning was right about the danger it named. But a
+    new employee's FIRST week of hours necessarily arrives before they have
+    ever been paid, so they are in no register — and the week would be refused
+    outright, with payroll due Wednesday. Measured on the real week-44 export:
+    one person, Mariesa Leopardi (#38), held the entire week.
+
+    So the rule now distinguishes a MIS-READ from a NEW PERSON, and only the
+    first still blocks:
+
+        blocking    one id under two names        — an id must mean one person
+        blocking    a name containing a digit     — a column collision
+        blocking    an id outside plausible range — 12008
+        reported    unknown id WITH hours         — a new person to confirm
+        reported    unknown id with NO hours      — listed once, no question
+
+    ⚠️ **AND THE NON-BLOCKING CASES ARE NOT "IMPORTED ANYWAY".** The week
+    imports; those people's lines are HELD — `_write_week` writes no
+    `payroll_week_line` for anybody off the roster — so no figure counts a
+    person nobody has confirmed. Answering the Focus question admits them and
+    releases their lines.
     """
     report = ValidationReport()
     unknown = sorted(result.emp_ids - known_emp_ids, key=lambda e: (len(e), e))
-    if unknown:
-        report.add("unknown_emp_id",
-                   f"employee id(s) {unknown} are in the hours file but not in "
-                   f"the {source}. This is what a mis-read id looks like: "
-                   f"correct hours against a person who does not exist.",
-                   blocking=True)
-    for emp_id, names in sorted(result.ambiguous_names.items()):
+
+    names = getattr(result, "names_by_emp", {}) or {}
+    hours_by_emp = result.hours_by_emp() if hasattr(result, "hours_by_emp") \
+        else {}
+
+    def _one_name(emp_id: str) -> str:
+        got = names.get(emp_id)
+        if isinstance(got, (set, frozenset, list, tuple)):
+            return sorted(got)[0] if got else ""
+        return got or ""
+
+    new_people: list[dict] = []
+    listed_only: list[dict] = []
+    for emp_id in unknown:
+        name = _one_name(emp_id)
+        if not id_is_plausible(emp_id, known_emp_ids):
+            report.add(
+                "implausible_emp_id",
+                f"employee id {emp_id!r} is outside the range this company "
+                f"uses, so it reads as a mis-read number rather than a new "
+                f"person. This is the 12008 case.", blocking=True)
+            continue
+        if not name_is_plausible(name):
+            report.add(
+                "implausible_name",
+                f"employee id {emp_id} carries the name {name!r}, which has a "
+                f"digit in it. A name is not a number; this row was mis-read.",
+                blocking=True)
+            continue
+        worked = sum(hours_by_emp.get(emp_id, {}).values()) if hours_by_emp \
+            else 0
+        if worked:
+            new_people.append({"emp_id": emp_id, "name": name,
+                               "hours": str(worked)})
+        else:
+            listed_only.append({"emp_id": emp_id, "name": name})
+
+    if new_people:
+        # ⚠️ REPORTED, NOT BLOCKING. Their lines are held until somebody says
+        # who they are; the rest of the week is correct without them.
+        who = ", ".join(f"{p['name']} (#{p['emp_id']}, {p['hours']} hours)"
+                        for p in new_people)
+        report.add("new_person", f"{who} worked this week and is not on the "
+                   f"roster. Their hours are held until they are added.",
+                   detail_data={"people": new_people})
+    if listed_only:
+        who = ", ".join(f"{p['name']} (#{p['emp_id']})" for p in listed_only)
+        report.add("in_payentry_no_hours",
+                   f"{who} is in Payentry with no hours and is not on the "
+                   f"roster. Nothing is held and nothing is needed.",
+                   detail_data={"people": listed_only})
+
+    for emp_id, names_seen in sorted(result.ambiguous_names.items()):
         report.add("one_id_two_names",
-                   f"employee id {emp_id} appears under {sorted(names)}; an id "
-                   f"must mean one person", blocking=True)
+                   f"employee id {emp_id} appears under {sorted(names_seen)}; "
+                   f"an id must mean one person", blocking=True)
     return report
 
 
