@@ -121,7 +121,53 @@ def storage_key(*, tenant_id: str, message_id: str, digest: str,
             f"{digest[:16]}-{secrets.token_hex(8)}{ext}")
 
 
+#: ⚠️ **A DEV-ONLY STORE, AND IT REFUSES TO EXIST ANYWHERE ELSE.** R2 is the
+#: only store this door uses in staging or production. But nobody can exercise
+#: inbound email on a laptop without one, and a door that cannot be run end to
+#: end locally is a door whose first real test is a live Payentry email. So
+#: `PAYROLL_INBOUND_STORAGE=filesystem` writes under a local directory —
+#: and `_assert_dev_only` raises if `ENVIRONMENT` is anything but dev or test,
+#: so the setting cannot be carried into a deployed environment by an inherited
+#: variable. (CLAUDE.md §11, the expired-premise shape: a flag set once for a
+#: good reason, riding into contexts nobody re-examined.)
+_FILESYSTEM = "filesystem"
+
+
+def _assert_dev_only() -> None:
+    from app.config import settings
+
+    env = (settings.ENVIRONMENT or "dev").lower()
+    if env not in ("dev", "test", "local"):
+        raise StorageUnavailable(
+            "PAYROLL_INBOUND_STORAGE=filesystem is a local development store "
+            f"and must not be used in {env!r}. Payroll attachments belong in "
+            "R2 anywhere a real tenant can reach.")
+
+
+def _filesystem_root():
+    import os
+    import pathlib
+
+    root = pathlib.Path(
+        os.environ.get("PAYROLL_INBOUND_STORAGE_DIR")
+        or "/tmp/bridgeable-payroll-inbound")
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _use_filesystem() -> bool:
+    import os
+
+    return (os.environ.get("PAYROLL_INBOUND_STORAGE") or "").lower() == (
+        _FILESYSTEM)
+
+
 def _default_put(key: str, content: bytes, content_type: str) -> None:
+    if _use_filesystem():
+        _assert_dev_only()
+        path = _filesystem_root() / key.replace("/", "__")
+        path.write_bytes(content)
+        return
     from app.services import legacy_r2_client
 
     # ⚠️ The return value is a PUBLIC URL and is deliberately dropped.
@@ -129,24 +175,47 @@ def _default_put(key: str, content: bytes, content_type: str) -> None:
 
 
 def _default_get(key: str) -> bytes:
+    if _use_filesystem():
+        _assert_dev_only()
+        return (_filesystem_root() / key.replace("/", "__")).read_bytes()
     from app.services import legacy_r2_client
 
     return legacy_r2_client.download_bytes(key)
 
 
+def _default_delete(key: str) -> None:
+    if _use_filesystem():
+        _assert_dev_only()
+        (_filesystem_root() / key.replace("/", "__")).unlink(missing_ok=True)
+        return
+    from app.services import legacy_r2_client
+
+    legacy_r2_client.delete_object(key)
+
+
 _put: Callable[[str, bytes, str], None] = _default_put
 _get: Callable[[str], bytes] = _default_get
+_delete: Callable[[str], None] = _default_delete
 
 
-def set_backend(put, get) -> None:
-    """Test seam — see `inbound_resend.set_transport` for the same reasoning."""
-    global _put, _get
-    _put, _get = put, get
+def set_backend(put, get, delete) -> None:
+    """Test seam — see `inbound_resend.set_transport` for the same reasoning.
+
+    ⚠️ **`delete` IS REQUIRED, AND IT WAS NOT UNTIL A TEST CAUGHT IT.** The
+    seam originally covered `put` and `get` only, while `discard` went
+    straight to the R2 client — so a suite could swap storage, release an
+    attachment, see the row say `released`, and never notice the object was
+    still there. A seam covering two of three operations is a seam that lies
+    about what it is standing in for. Required rather than optional so no
+    caller can keep the hole by omission.
+    """
+    global _put, _get, _delete
+    _put, _get, _delete = put, get, delete
 
 
 def reset_backend() -> None:
-    global _put, _get
-    _put, _get = _default_put, _default_get
+    global _put, _get, _delete
+    _put, _get, _delete = _default_put, _default_get, _default_delete
 
 
 def store(*, tenant_id: str, message_id: str, filename: str,
@@ -198,10 +267,8 @@ def discard(key: str) -> None:
     deleting; a crash between the two leaves an object-less key, and the next
     run must finish the job rather than raise on it.
     """
-    from app.services import legacy_r2_client
-
     try:
-        legacy_r2_client.delete_object(key)
+        _delete(key)
     except Exception as exc:                                   # noqa: BLE001
         # Deleting something that is not there is success.
         logger.info("discarding %s: %s", key, exc)

@@ -1225,6 +1225,92 @@ describe("card 5 · inbound email", () => {
     )
   })
 
+  it("says what the import did, and that the file was deleted after reading", async () => {
+    // ⚠️ Phase 2. "Accepted" alone does not tell Susan whether Monday's email
+    // became a week, and an empty storage field reads as "we lost it" unless
+    // the card says the deletion was the rule working.
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m5",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "email",
+          from: "reports@payentry.com",
+          subject: "Employee Hours",
+          outcome: "accepted",
+          reason: "EmployeeHours.pdf: Week ending Oct 31: 168 lines for 25 people.",
+          verdicts: { spf: "pass", dkim: "pass", dmarc: "pass" },
+          attachments: [
+            {
+              name: "EmployeeHours.pdf",
+              content_type: "application/pdf",
+              size: 12345,
+              sha256: "a".repeat(64),
+              recognised_as: "employee_hours_pdf",
+              storage_key: null,
+              import: {
+                imported: true,
+                duplicate: false,
+                detail: "Week ending Oct 31: 168 lines for 25 people.",
+                import_id: "imp-1",
+                week_end_date: "2026-10-31",
+              },
+            },
+          ],
+          findings: [],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+    const row = await screen.findByTestId("inbound-row-m5")
+    expect(row).toHaveTextContent(/168 lines for 25 people/)
+    expect(row).toHaveTextContent(/file deleted after reading/)
+    expect(row).toHaveTextContent(/fingerprint is kept/)
+  })
+
+  it("a file still waiting to be read does not claim to have been deleted", async () => {
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m6",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "email",
+          from: "reports@payentry.com",
+          subject: "Punch Location",
+          outcome: "accepted",
+          reason: "Punch.xls: held; the week's hours have not arrived yet.",
+          verdicts: { spf: "pass", dkim: "pass", dmarc: "pass" },
+          attachments: [
+            {
+              name: "Punch.xls",
+              content_type: "application/vnd.ms-excel",
+              size: 999,
+              sha256: "b".repeat(64),
+              recognised_as: "punch_location_workbook",
+              storage_key: "payroll-inbound/t/m/x.xls",
+              import: {
+                imported: false,
+                duplicate: false,
+                detail: "held; the week's hours have not arrived yet.",
+                import_id: null,
+                week_end_date: null,
+              },
+            },
+          ],
+          findings: [],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+    const row = await screen.findByTestId("inbound-row-m6")
+    expect(row).toHaveTextContent(/hours have not arrived yet/)
+    // ⚠️ THE CONTROL. A card that said "deleted" on every row would satisfy
+    // the test above and be wrong here.
+    expect(row).not.toHaveTextContent(/file deleted after reading/)
+  })
+
   it("marks an upload refusal as an upload, not as email", async () => {
     setupApi.getInboundSettings.mockResolvedValue({
       ...INBOUND_WITH_ADDRESS,

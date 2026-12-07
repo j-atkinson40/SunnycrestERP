@@ -228,7 +228,17 @@ export interface InboundMessageRow {
     size: number | null
     sha256: string | null
     recognised_as: string | null
+    /** ⚠️ `null` once the file has been read and its bytes released — which
+     *  is the retention rule working, not a missing value. */
     storage_key: string | null
+    /** Present once Phase 2 has tried to read the file. */
+    import?: {
+      imported: boolean
+      duplicate: boolean
+      detail: string
+      import_id: string | null
+      week_end_date: string | null
+    }
   }[]
   findings: { kind: string; detail: string }[]
 }

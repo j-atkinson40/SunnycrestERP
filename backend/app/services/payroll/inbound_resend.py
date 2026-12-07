@@ -28,7 +28,22 @@ from typing import Any, Callable
 
 logger = logging.getLogger(__name__)
 
-_API_BASE = "https://api.resend.com"
+def _api_base() -> str:
+    """Where the provider lives.
+
+    ⚠️ **OVERRIDABLE, AND THE REASON IS A WALK RATHER THAN A TEST.** Unit
+    tests swap `_transport` in-process; a local walk-through drives a REAL
+    uvicorn and cannot reach into it, so the one way to exercise the whole
+    door end to end — signature, fetch, decode, detect, import — is to point
+    the fetch at a local stub.
+
+    ⚠️ It is read from the environment and defaults to the real host, so an
+    unset variable is production behaviour. Anyone able to set it already
+    holds `RESEND_API_KEY`, which is the thing that would actually matter.
+    """
+    import os
+
+    return os.environ.get("RESEND_API_BASE") or "https://api.resend.com"
 
 #: Seconds. ⚠️ A BOUND, because the webhook has to answer Resend quickly and a
 #: hung provider call would turn into a Svix retry storm against a door that is
@@ -45,7 +60,7 @@ def _default_transport(method: str, path: str, *,
     """One HTTP call to Resend. The only place a request leaves this process."""
     import httpx
 
-    url = f"{_API_BASE}{path}"
+    url = f"{_api_base()}{path}"
     with httpx.Client(timeout=_TIMEOUT) as client:
         r = client.request(method, url,
                            headers={"Authorization": f"Bearer {api_key}"})

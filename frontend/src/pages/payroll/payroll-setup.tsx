@@ -1079,14 +1079,35 @@ function InboundEmailCard({ enabled }: { enabled: boolean | null }) {
                       <p className="mt-1 text-body-sm text-content-base">{m.reason}</p>
                     )}
                     {m.attachments.length > 0 && (
-                      <p className="mt-1 text-body-sm text-content-muted">
-                        {m.attachments
-                          .map(
-                            (a) =>
-                              `${a.name}${a.recognised_as ? ` — ${a.recognised_as.replace(/_/g, " ")}` : " — not recognised"}`,
-                          )
-                          .join(", ")}
-                      </p>
+                      <ul className="mt-1 space-y-0.5">
+                        {m.attachments.map((a, i) => (
+                          <li key={i} className="text-body-sm text-content-muted">
+                            {a.name}
+                            {a.recognised_as
+                              ? ` — ${a.recognised_as.replace(/_/g, " ")}`
+                              : " — not recognised"}
+                            {/* ⚠️ What the import DID, in the server's own
+                                words. Card 5 is where somebody checks whether
+                                Monday's email actually became a week. */}
+                            {a.import?.detail && (
+                              <>
+                                {" · "}
+                                <span className="text-content-base">
+                                  {a.import.detail}
+                                </span>
+                              </>
+                            )}
+                            {/* ⚠️ Said explicitly, because an empty field
+                                reads as "we lost it". The bytes going is the
+                                retention rule working. */}
+                            {a.import?.imported && a.storage_key === null && (
+                              <span className="text-content-subtle">
+                                {" · file deleted after reading; its fingerprint is kept"}
+                              </span>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
                     )}
                   </li>
                 ))}

@@ -153,12 +153,23 @@ the seed. It says so when the finding is already answered.
     "walk": "register-backfill-walkthrough.spec.ts",
     "what": "Card 2's reply on the upload that inserts NOTHING: every check a duplicate, and the rate count the only number that says the backfill worked. The page had no walk at all until #53's rates_written reached no surface.",
     "verified_on": "2026-12-07",
-    "verified_at_commit": "b6bf66c72d0217b3fddb60a1e61523f9b2623a27",
+    "verified_at_commit": "5f5f3c967c38f96ca0ac3bfa68e63e8ee8786c99",
     "fingerprints": {
       "src/lib/payroll/focus-api.ts": "74c5397b5ea382a6aa3a04ec6437f8fc39955b7cc3bda7902b47b4de29180f68",
-      "src/lib/payroll/setup-api.ts": "e28c119af8a01d92239f062f48fb8479b0158a93dba76bc8b46574d8cccf10d0",
-      "src/pages/payroll/payroll-setup.tsx": "0e882ba1c98f2765775f1677091a8441cc1626cc76e0409fe17505a81d89a7d2",
+      "src/lib/payroll/setup-api.ts": "a0bfaf2439a596cf4ed8e5a6e04af140acb854087b04a09b5c2173210bdbee07",
+      "src/pages/payroll/payroll-setup.tsx": "ae53627753e4b80723a02992961c96bf7a1adf73cbb7776408aba9d238db6eb8",
       "tests/local/register-backfill-walkthrough.spec.ts": "99edf39e1de1995259172b20b8c3a2feddf5cb8e3742f51f05ad45e2684735a6"
+    }
+  },
+  {
+    "walk": "payroll-inbound-walkthrough.spec.ts",
+    "what": "Payentry's email becomes a week: a Svix-signed webhook carrying week 44's REAL exports (never committed) -> card 5 says accepted and what it imported -> the week is on the payroll page -> the files are released and their fingerprints kept. 170 lines, 25 people, 708.61 hours - the same figure the upload path's golden asserts, which is the point.",
+    "verified_on": "2026-12-07",
+    "verified_at_commit": "5f5f3c967c38f96ca0ac3bfa68e63e8ee8786c99",
+    "fingerprints": {
+      "src/lib/payroll/setup-api.ts": "a0bfaf2439a596cf4ed8e5a6e04af140acb854087b04a09b5c2173210bdbee07",
+      "src/pages/payroll/payroll-setup.tsx": "ae53627753e4b80723a02992961c96bf7a1adf73cbb7776408aba9d238db6eb8",
+      "tests/local/payroll-inbound-walkthrough.spec.ts": "a58b3c40f77edac0c8c4061c3d29c17837b7012a3a777f885f35d0c3378eb703"
     }
   }
 ]
