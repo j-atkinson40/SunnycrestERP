@@ -363,6 +363,22 @@ async def upload_export(
     # matters is the one where it is wrong.
     detected = export_sniff.detect(content, filename=file.filename)
 
+    # ⚠️ **THE REGISTER IS NEW IN THIS LIST, 2026-12-07, AND LEAVING IT OUT
+    # WOULD HAVE BEEN WORSE THAN THE DEFECT IT REPLACED.** `detect` used to
+    # answer `employee_hours_pdf` for every PDF; now it names the register as
+    # itself. Without this branch a register would fall past the hours reader
+    # into the LEGACY DELIMITED-TEXT path below and be refused by the
+    # unverified-mapping guard — a 422 about a CSV column mapping, on a PDF.
+    # The sentence has to send her to the card that does take it.
+    if detected.kind == export_sniff.PAYROLL_REGISTER_PDF:
+        raise HTTPException(422, {
+            "code": "register_not_hours",
+            "message": (
+                f"{file.filename or 'That file'} is the Payroll Register, not "
+                "the Employee Hours report. The register loads from the "
+                "payroll setup page; this card takes the week's hours."
+            )})
+
     if detected.kind in (export_sniff.PUNCH_LOCATION_WORKBOOK,
                          export_sniff.UNKNOWN):
         # A plain sentence that NAMES WHAT WAS EXPECTED. "Unsupported file
