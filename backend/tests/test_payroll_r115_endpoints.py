@@ -7,11 +7,33 @@ only way to assert that is to put deduction lines in and read the form out.
 So these seed `payroll_checks` + `payroll_check_lines` the way the register
 importer does, and let `rows_for_month` find them.
 
-⚠️ **AND THE STAGE IS DRIVEN BY THE CLOCK, WHICH THESE TESTS CANNOT MOVE.**
-`GET /r115` stamps the stage with `date.today()`. Rather than monkeypatch the
-route, the month under test is chosen RELATIVE to today — a month safely in
-the past is always `ready`, and the current month is `filling` until its last
-check lands. The pure stage logic is driven across every day of a cycle in
+⚠️ **[CORRECTED 2026-12-07 — THE CLOCK CAN BE MOVED, AND DERIVING THE MONTH
+INSTEAD IS WHAT BROKE THIS SUITE.]** The original reasoning is preserved below
+because it was sound about the constraint and was overtaken by removing the
+constraint, not by being shown wrong:
+
+    "AND THE STAGE IS DRIVEN BY THE CLOCK, WHICH THESE TESTS CANNOT MOVE.
+     `GET /r115` stamps the stage with `date.today()`. Rather than monkeypatch
+     the route, the month under test is chosen RELATIVE to today — a month
+     safely in the past is always `ready`, and the current month is `filling`
+     until its last check lands."
+
+Deriving the month made the STAGE stable and the CONTENTS variable, and the
+expected totals below are literals that assume five check dates. October 2026
+has five; November 2026 has four. So on 2026-11-23 CI was green with
+`PAST_MONTH` = October, and on 2026-12-07 the same unchanged code was red with
+`PAST_MONTH` = November and a real total of 8000.00 against a literal
+10000.00 — a suite that passes for eight months of the year and fails for
+four, with nothing in it mentioning the calendar.
+
+⚠️ **SO THE MONTH IS PINNED AND THE CLOCK IS FROZEN, which is the pair.**
+Pinning alone would leave the stage drifting as the real date advances past
+the pinned month; freezing alone would leave the contents varying. Both, and
+`test_the_pinned_month_still_has_the_five_check_dates_the_literals_assume`
+fails loudly if `check_dates_in` ever stops agreeing — the literals are only
+correct for a five-check month and must not drift into being wrong quietly.
+
+The pure stage logic is driven across every day of a cycle in
 `test_payroll_r115_schedule.py`; this file asserts the endpoint carries what
 that module produced, which is the division of labour that keeps both honest.
 """
@@ -23,6 +45,7 @@ from decimal import Decimal as D
 
 import pytest
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 from sqlalchemy import text
 
 from app.main import app
@@ -38,16 +61,61 @@ HEADERS = {"X-Company-Slug": "testco"}
 BASE = "/api/v1/payroll-reports"
 SETTINGS = "/api/v1/payroll-reports/settings/union-form"
 
-#: A month comfortably in the past, so its last check date has certainly
-#: passed whenever this suite runs. Derived from today rather than fixed, so
-#: the suite does not quietly start asserting a future month in 2027.
-_TODAY = date.today()
-PAST_YEAR, PAST_MONTH = ((_TODAY.year - 1, 12) if _TODAY.month == 1
-                         else (_TODAY.year, _TODAY.month - 1))
+#: ⚠️ **PINNED, NOT DERIVED — see the module docstring.** October 2026 has
+#: FIVE check dates (1st, 8th, 15th, 22nd, 29th), which is the arithmetic every
+#: literal in this file assumes. A derived month has four of them in eight
+#: months of the year.
+PAST_YEAR, PAST_MONTH = 2026, 10
+
+#: What the literals assume. Asserted, not trusted.
+EXPECTED_CHECK_DATES = 5
+
+#: ⚠️ **FROZEN, AND AFTER THE PINNED MONTH'S LAST CHECK.** `GET /r115` stamps
+#: the stage from `date.today()`, so a pinned month with a live clock would
+#: read `ready` today and something else in 2027. 2026-11-20 is comfortably
+#: past 2026-10-29 and comfortably before the next month's cycle closes.
+FROZEN_TODAY = "2026-11-20"
 
 
 def _check_dates(year: int, month: int) -> list[date]:
     return r115_schedule.check_dates_in(year, month)
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock():
+    """⚠️ **EVERY TEST IN THIS FILE RUNS AT `FROZEN_TODAY`.**
+
+    Autouse rather than per-test, because the defect was a test that read the
+    real date WITHOUT MENTIONING IT — so opting in per test would leave the
+    next one added to this file exposed in exactly the way these six were.
+    """
+    # ⚠️ **`tick=True`, AND A TEST FOUND OUT WHY.** A hard freeze gives every
+    # row created inside it the SAME timestamp, so
+    # `test_copies_come_back_NEWEST_FIRST` — which creates three copies in
+    # sequence and asserts `made_at desc` ordering — failed on a frozen clock
+    # while passing on a live one. The DATE is what these tests need pinned;
+    # the sub-second ordering has to keep moving. `tick=True` starts at
+    # FROZEN_TODAY and advances with real elapsed time, so the date holds for
+    # any plausible run length and timestamps stay monotonic.
+    with freeze_time(FROZEN_TODAY, tick=True):
+        yield
+
+
+def test_the_pinned_month_still_has_the_five_check_dates_the_literals_assume():
+    """⚠️ **A POSITIVE CONTROL ON THE PINNING.**
+
+    Every expected total in this file is `2 members x 5 checks x <amount>`.
+    If `check_dates_in` ever returns a different count for the pinned month,
+    those literals become wrong — and they would go wrong as plausible
+    numbers, which is the condition that let the derived month hide for eight
+    months. This fails first and names the cause.
+    """
+    dates = _check_dates(PAST_YEAR, PAST_MONTH)
+    assert len(dates) == EXPECTED_CHECK_DATES, dates
+    assert all(d.year == PAST_YEAR and d.month == PAST_MONTH for d in dates)
+    # And the frozen clock really is past the last of them, or the stage this
+    # suite asserts (`ready`) would not be reachable.
+    assert date.fromisoformat(FROZEN_TODAY) > max(dates)
 
 
 @pytest.fixture(scope="module")

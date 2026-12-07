@@ -862,3 +862,11 @@ tests/test_payroll_punch_ingestion.py
 # a rate is in force from that week's Sunday) runs in CI; the real-register
 # goldens skip without the export.
 tests/test_payroll_rate_writer.py
+
+# The calendar-dependent suites (2026-12-07) — six tests across three files
+# went red with NO code change between 2026-11-23 and 2026-12-07, because two
+# suites derived "last month" and one forbade a string that is a prefix of the
+# correct answer for a week crossing a month. This drives the same code paths
+# at frozen dates chosen to be awkward, so the seventh instance fails here —
+# once, naming the calendar — rather than in whichever suite acquires it next.
+tests/test_calendar_dependent_suites.py
