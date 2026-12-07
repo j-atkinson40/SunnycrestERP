@@ -548,3 +548,204 @@ def test_an_unauthenticated_upload_is_refused(client, register_bytes):
     r = client.post(UPLOAD, headers=HEADERS,
                     files={"file": ("r.pdf", register_bytes, "application/pdf")})
     assert r.status_code in (401, 403), f"{r.status_code}: {r.text[:200]}"
+
+
+# ── the detector, which this route never called until 2026-12-07 ─────────────
+#
+# ⚠️ **WHAT WAS ACTUALLY WRONG was not "no detector" but WHICH COMPONENT
+# ANSWERED.** `import_register` raised `RegisterParseError` for anything it
+# could not read, so a wrong file already produced a 422 and
+# `test_a_file_that_is_not_a_register_is_refused_with_422` above was already
+# green. The parser was acting as the detector, and its sentence is about
+# PARSING ("could not be read as a readable Payroll Register") where the
+# reader needs one about ROUTING ("that is the hours report; it goes on the
+# week's card"). So these tests assert the SENTENCE and the CODE, not the
+# status — the status never changed, which is exactly why this gap survived.
+
+def test_the_hours_report_sent_here_is_named_as_the_hours_report(
+        client, token, switch):
+    from tests.fixtures.payroll.build_hours_pdf import build as build_hours
+
+    r = _upload(client, token, build_hours(), filename="hours.pdf")
+    assert r.status_code == 422, r.text[:300]
+    detail = r.json()["detail"]
+    assert detail["code"] == "register_not_recognised", detail
+    assert "Employee Hours" in detail["message"]
+    # It must say where the file DOES go. A refusal that names only what is
+    # wrong leaves her holding a file and no next step.
+    assert "week" in detail["message"].lower()
+    assert "hours.pdf" in detail["message"]
+
+
+def test_the_punch_workbook_sent_here_is_named_as_the_punch_workbook(
+        client, token, switch):
+    from tests.fixtures.payroll.build_punch_xls import build as build_punch
+
+    r = _upload(client, token, build_punch(), filename="punch.xls")
+    assert r.status_code == 422, r.text[:300]
+    detail = r.json()["detail"]
+    assert detail["code"] == "register_not_recognised", detail
+    assert "Punch Location" in detail["message"]
+
+
+def test_an_unreadable_pdf_is_refused_by_the_detector_not_the_parser(
+        client, token, switch):
+    """⚠️ THE CODE IS THE EVIDENCE OF WHICH COMPONENT ANSWERED.
+
+    `register_not_recognised` can only come from the detector branch;
+    `RegisterParseError` reaches the client as a bare string detail with no
+    code at all. Asserting the code is how this test distinguishes the two,
+    where asserting 422 cannot.
+    """
+    r = _upload(client, token, b"%PDF-1.4\nnot a register\n",
+                filename="wrong.pdf")
+    assert r.status_code == 422
+    detail = r.json()["detail"]
+    assert isinstance(detail, dict) and detail["code"] == (
+        "register_not_recognised"), detail
+
+
+def test_a_real_register_still_imports_after_the_detector_was_added(
+        client, token, register_bytes, switch):
+    """The control. A guard that refuses everything also passes every refusal
+    test in this section, so the accepted case is asserted beside them."""
+    r = _upload(client, token, register_bytes)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["checks_inserted"] > 0
+
+
+def test_the_switch_is_still_answered_before_the_bytes_are_identified(
+        client, token, switch_off):
+    """⚠️ ORDER MATTERS AND IS ASSERTED. Identifying a report is already
+    interpreting the file; a tenant that may not hold payroll data must be
+    refused before that happens. With the detector placed first, this returns
+    `register_not_recognised` for a switched-off tenant and the switch's own
+    refusal would never be reached."""
+    from tests.fixtures.payroll.build_hours_pdf import build as build_hours
+
+    r = _upload(client, token, build_hours(), filename="hours.pdf")
+    assert r.status_code == 403, f"{r.status_code}: {r.text[:200]}"
+
+
+# ── the FILE-level duplicate, which this path could not report — r240 ───────
+
+def test_a_first_upload_is_not_a_duplicate_of_anything(
+        client, token, register_bytes, switch):
+    r = _upload(client, token, register_bytes)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["duplicate_of"] is None
+
+
+def test_the_same_file_again_names_the_earlier_import(
+        client, token, register_bytes, switch):
+    """⚠️ **THE CHECK COUNT COULD NOT ANSWER THIS.**
+    `checks_duplicate` is already non-zero on a re-upload, but it is about
+    CHECKS: it is equally non-zero for a different file covering an
+    overlapping date range. Only the digest can say "these are the same
+    bytes".
+    """
+    first = _upload(client, token, register_bytes).json()
+    second = _upload(client, token, register_bytes).json()
+    assert second["duplicate_of"] == first["import_id"]
+    # ...and it is still a different import row. The file being a duplicate
+    # does not make the act of importing one.
+    assert second["import_id"] != first["import_id"]
+
+
+def test_a_duplicate_file_is_still_imported_and_still_writes_rates(
+        client, token, register_bytes, switch):
+    """⚠️ **THE PATH A SHORT-CIRCUIT WOULD HAVE SILENTLY DELETED.**
+
+    Re-uploading the same register is how `rates_written` puts pay rates onto
+    checks that were loaded before the rate writer existed — James does it
+    deliberately, and the response reports that count precisely because such
+    an upload inserts zero checks. A `duplicate_of` that skipped the import
+    would have removed a working feature while every refusal test above
+    stayed green.
+    """
+    _upload(client, token, register_bytes)
+    second = _upload(client, token, register_bytes).json()
+
+    assert second["duplicate_of"] is not None
+    # It did the work: the file was parsed, every check was seen again, and
+    # none was inserted.
+    assert second["checks_parsed"] > 0
+    assert second["checks_duplicate"] == second["checks_parsed"]
+    assert second["checks_inserted"] == 0
+
+    # ⚠️ **THE RATE WRITER RAN, WHICH IS NOT THE SAME AS "WROTE SOMETHING",
+    # AND THE COUNTS HERE ARE ALL ZERO.** Two wrong versions of this
+    # assertion preceded this one: `rates_written > 0` (wrong because on a
+    # fresh tenant the FIRST upload writes everything) and `unchanged > 0`
+    # (wrong because this fixture tenant has no roster rows at all, so no
+    # rate is ever written for any of its three people).
+    #
+    # What IS evidence the writer examined this tenant's checks is
+    # `no_roster_row`: it names the employee ids it found on checks and could
+    # not match to a roster. A skipped import would report no rates block at
+    # all.
+    assert "rates" in second["report"], second["report"].keys()
+    rates = second["report"]["rates"]
+    assert set(rates) >= {"written", "corrected", "unchanged", "no_roster_row"}
+    assert rates["no_roster_row"], rates
+
+
+def test_a_different_register_file_is_not_a_duplicate(
+        client, token, register_bytes, switch):
+    """A control. A `duplicate_of` that were always non-null after the first
+    upload would satisfy the test above and be wrong."""
+    _upload(client, token, register_bytes)
+    # Same report, one byte of trailing whitespace different — a different
+    # file by digest, and still a readable register.
+    other = register_bytes + b"\n"
+    r = _upload(client, token, other, filename="register-again.pdf")
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["duplicate_of"] is None, r.json()
+
+
+def test_the_digest_is_stored_on_the_row_not_only_returned(
+        client, token, register_bytes, switch):
+    """A finding that lives only in a response body is one nobody can audit
+    later — the same rule the import `report` already follows.
+
+    ⚠️ Read back from the DATABASE, not from the response. The hours upload
+    once reported a successful punch load over an empty table because the
+    reply counted what the service had ADDED rather than what persisted.
+    """
+    from app.database import SessionLocal
+    from app.models.payroll_report import PayrollRegisterImport
+
+    import_id = _upload(client, token, register_bytes).json()["import_id"]
+    db = SessionLocal()
+    try:
+        row = (db.query(PayrollRegisterImport)
+               .filter(PayrollRegisterImport.id == import_id).first())
+        assert row is not None
+        assert row.file_sha256 and len(row.file_sha256) == 64
+    finally:
+        db.close()
+
+
+def test_one_tenant_s_file_is_not_another_tenant_s_duplicate(
+        client, token, register_bytes, switch):
+    """⚠️ THE INDEX IS (tenant_id, file_sha256) FOR THIS REASON. A digest-only
+    lookup would let one tenant's import answer another tenant's question —
+    and on a register that is a cross-tenant disclosure of the fact of a
+    payroll run."""
+    from app.models.payroll_report import PayrollRegisterImport
+    from app.services.payroll.hours_import import file_sha256
+
+    _upload(client, token, register_bytes)
+    digest = file_sha256(register_bytes)
+
+    from app.database import SessionLocal
+    s = SessionLocal()
+    try:
+        tenants = {r.tenant_id for r in
+                   s.query(PayrollRegisterImport)
+                   .filter(PayrollRegisterImport.file_sha256 == digest).all()}
+        # Every row carrying this digest belongs to the one tenant that
+        # uploaded it. If a second tenant appears here the scoping is wrong.
+        assert len(tenants) == 1, tenants
+    finally:
+        s.close()

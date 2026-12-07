@@ -863,6 +863,22 @@ tests/test_payroll_punch_ingestion.py
 # goldens skip without the export.
 tests/test_payroll_rate_writer.py
 
+# Payroll 6 Phase 1 (2026-12-07) — Payentry's reports arriving by email.
+#
+# ⚠️ All four run in CI rather than being excluded, and the inbound suites are
+# the reason the door is testable at all: `inbound_resend` and
+# `inbound_storage` each carry ONE seam, swapped by the suite, so no test needs
+# network, a Resend account or an R2 bucket. A door whose tests could only run
+# against a live provider would not run here, and this is the gate that would
+# have caught it.
+#
+# The detector's identity tests need only the anonymised fixtures; the real
+# exports stay outside the repo and their check SKIPS.
+tests/test_payroll_export_identity.py
+tests/test_payroll_inbound_email.py
+tests/test_payroll_inbound_setup_card.py
+tests/test_payroll_refused_upload_leaves_a_record.py
+
 # The calendar-dependent suites (2026-12-07) — six tests across three files
 # went red with NO code change between 2026-11-23 and 2026-12-07, because two
 # suites derived "last month" and one forbade a string that is a prefix of the

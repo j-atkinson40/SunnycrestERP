@@ -56,6 +56,10 @@ import {
   type RosterStatus,
   getUnionFormSettings,
   setUnionFormSettings,
+  getInboundSettings,
+  issueInboundAddress,
+  setInboundAllowedSenders,
+  type InboundSettings,
 } from "@/lib/payroll/setup-api"
 
 /** `null` = loading, `false` = could not load. Three states, never two — a
@@ -790,6 +794,321 @@ function RosterCard({ enabled }: { enabled: boolean | null }) {
  * unchanged and an empty one as a clear, so saving the due date alone must
  * not carry three empty strings along with it — that would wipe the local.
  */
+/** Outcomes that mean the message got in. Everything else is a refusal and is
+ *  surfaced at the TOP of the card rather than buried in the list — a refusal
+ *  nobody reads is a refusal nobody acts on. */
+const INBOUND_OK = new Set(["accepted", "duplicate"])
+
+/** Plain words for each outcome. ⚠️ The server's `reason` carries the specifics
+ *  and is always shown; this is only the short label beside it, so a code the
+ *  client has never heard of degrades to the code itself rather than to
+ *  "unknown error". */
+const OUTCOME_WORDS: Record<string, string> = {
+  accepted: "Accepted",
+  duplicate: "Already had this file",
+  refused_unknown_address: "Sent to an address we never issued",
+  refused_address_retired: "Sent to the old address",
+  refused_switch_off: "Payroll data is off",
+  refused_no_allowed_senders: "No allowed senders set",
+  refused_sender_not_allowed: "Sender not allowed",
+  refused_authentication: "Failed the sender checks",
+  refused_attachment_type: "Not a PDF, CSV or XLS",
+  refused_attachment_too_large: "Too large",
+  refused_unrecognised_attachment: "Not one of Payentry's reports",
+  refused_no_attachment: "Nothing attached",
+  refused_storage_unavailable: "We could not store the file",
+  refused_upload: "An upload was refused",
+}
+
+function InboundEmailCard({ enabled }: { enabled: boolean | null }) {
+  const [loaded, setLoaded] = useState<Loaded<InboundSettings>>(null)
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null)
+  const [copied, setCopied] = useState(false)
+  const [draft, setDraft] = useState<string | null>(null)
+
+  useEffect(() => {
+    let live = true
+    getInboundSettings()
+      .then((v) => live && setLoaded(v))
+      .catch(() => live && setLoaded(false))
+    return () => {
+      live = false
+    }
+  }, [])
+
+  async function act(fn: () => Promise<InboundSettings>, ok: string) {
+    setBusy(true)
+    setSaid(null)
+    try {
+      setLoaded(await fn())
+      setSaid({ ok: true, text: ok })
+    } catch (err) {
+      setSaid({ ok: false, text: failureText(err) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function copy() {
+    if (!loaded || !loaded.address) return
+    try {
+      await navigator.clipboard.writeText(loaded.address)
+      setCopied(true)
+      window.setTimeout(() => setCopied(false), 2000)
+    } catch {
+      // ⚠️ SAID, NOT SWALLOWED. Clipboard access can be denied, and a Copy
+      // button that silently does nothing leaves a person believing they hold
+      // the address. The address is on screen and selectable either way.
+      setSaid({
+        ok: false,
+        text: "The browser would not give us the clipboard. Select the address and copy it.",
+      })
+    }
+  }
+
+  const senders = draft === null ? (loaded ? loaded.allowed_senders.join("\n") : "") : draft
+  const problems = loaded
+    ? loaded.messages.filter((m) => !INBOUND_OK.has(m.outcome))
+    : []
+  const findings = loaded ? loaded.messages.flatMap((m) => m.findings) : []
+
+  return (
+    <section
+      aria-label="Inbound payroll email"
+      data-testid="setup-inbound"
+      className={CARD}
+    >
+      <h2 className="text-h4 text-content-strong">
+        5 · Let Payentry email the reports
+      </h2>
+      <p className="mt-2 text-body-sm text-content-muted">
+        Payentry sends to this address and the week files itself. The upload
+        cards stay available — email is another way a file arrives, not a
+        replacement.
+      </p>
+
+      {/* ⚠️ `=== false`, NOT `!enabled`. `null` means loading OR unreadable,
+          and `!null` is true — so the first version of this card announced
+          "payroll data is off for this company" whenever the switch could not
+          be read. That is the exact guess the `enabled` comment below the
+          cards warns against, and a vitest case caught it. */}
+      {enabled === false && (
+        <p className="mt-3 text-body text-content-base" data-testid="inbound-blocked">
+          Payroll data is off for this company, so nothing emailed here would be
+          accepted. Turn it on above first.
+        </p>
+      )}
+
+      {loaded === null && (
+        <p className="mt-3 text-body text-content-muted">Reading the settings…</p>
+      )}
+      {loaded === false && (
+        <p className="mt-3 text-body text-content-base" data-testid="inbound-unreadable">
+          The inbound email settings could not be read. Nothing has been
+          changed.
+        </p>
+      )}
+
+      {loaded && (
+        <div className="mt-4 space-y-5">
+          {/* ── refusals and findings, at the top, in plain words ── */}
+          {(problems.length > 0 || findings.length > 0) && (
+            <div
+              data-testid="inbound-attention"
+              className="rounded-lg border border-border-strong bg-surface-sunken p-3"
+            >
+              <p className="text-body-sm text-content-strong">
+                {problems.length > 0
+                  ? `${problems.length} message${problems.length === 1 ? "" : "s"} did not get in.`
+                  : "Something worth knowing about a message that did get in."}
+              </p>
+              <ul className="mt-2 space-y-1">
+                {problems.slice(0, 5).map((m) => (
+                  <li key={m.id} className="text-body-sm text-content-base">
+                    {OUTCOME_WORDS[m.outcome] ?? m.outcome} — {m.reason}
+                  </li>
+                ))}
+                {findings.slice(0, 5).map((f, i) => (
+                  <li key={`f${i}`} className="text-body-sm text-content-base">
+                    {f.detail}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          {/* ── the address ── */}
+          <div>
+            <span className="text-body-sm text-content-base">
+              The address to put in Payentry
+            </span>
+            {loaded.address ? (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <code
+                  data-testid="inbound-address"
+                  className="select-all rounded-lg border border-border-subtle bg-surface-sunken px-2 py-1 text-body-sm text-content-strong"
+                >
+                  {loaded.address}
+                </code>
+                <button type="button" className={BUTTON} onClick={copy}>
+                  {copied ? "Copied" : "Copy"}
+                </button>
+                <Confirm
+                  testId="inbound-replace"
+                  trigger="Make a new address"
+                  confirmLabel="Replace the address"
+                  consequence="The address above stops working the moment this is done. Anything Payentry sends to it afterwards will be refused and recorded as sent to the old address, and you will have to paste the new one into Payentry's scheduled reports."
+                  busy={busy}
+                  onConfirm={() =>
+                    act(
+                      () => issueInboundAddress(true),
+                      "A new address was issued. Paste it into Payentry; the old one no longer works.",
+                    )
+                  }
+                />
+              </div>
+            ) : (
+              <div className="mt-1 flex flex-wrap items-center gap-2">
+                <p className="text-body text-content-base" data-testid="inbound-no-address">
+                  No address yet.
+                </p>
+                <button
+                  type="button"
+                  className={BUTTON}
+                  disabled={busy}
+                  data-testid="inbound-create"
+                  onClick={() =>
+                    act(
+                      () => issueInboundAddress(false),
+                      "The address is ready. Copy it into Payentry's scheduled reports.",
+                    )
+                  }
+                >
+                  Create the address
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* ── the allow-list ── */}
+          <div>
+            <label className="block">
+              <span className="text-body-sm text-content-base">
+                Allowed senders — one per line
+              </span>
+              <textarea
+                value={senders}
+                disabled={busy}
+                rows={3}
+                spellCheck={false}
+                data-testid="inbound-senders"
+                placeholder="reports@payentry.com"
+                onChange={(e) => setDraft(e.target.value)}
+                className="mt-1 w-full rounded-lg border border-border-subtle bg-surface-sunken px-2 py-1 font-mono text-body-sm text-content-strong"
+              />
+            </label>
+            <p className="mt-1 text-body-sm text-content-muted">
+              {loaded.allowed_senders.length === 0
+                ? "Empty, so nothing is accepted. Add Payentry's sending address — a whole domain is written @payentry.com."
+                : "Only these senders are accepted. A whole domain is written @payentry.com."}
+            </p>
+            {draft !== null && (
+              <button
+                type="button"
+                className={`${BUTTON} mt-2`}
+                disabled={busy}
+                data-testid="inbound-save-senders"
+                onClick={() =>
+                  act(async () => {
+                    const next = await setInboundAllowedSenders(
+                      draft.split("\n").map((l) => l.trim()).filter(Boolean),
+                    )
+                    setDraft(null)
+                    return next
+                  }, "Saved.")
+                }
+              >
+                Save the senders
+              </button>
+            )}
+          </div>
+
+          {/* ── what we take ── */}
+          <p className="text-body-sm text-content-muted" data-testid="inbound-limits">
+            PDF, CSV and XLS up to{" "}
+            {Math.round(loaded.max_attachment_bytes / (1024 * 1024))} MB each.
+            {loaded.max_attachment_bytes_provenance.status === "assumed" && (
+              <>
+                {" "}
+                That limit is a declared setting, not a measured one — it has
+                not been checked against Payentry's real files or the provider's
+                own ceiling.
+              </>
+            )}
+          </p>
+
+          {/* ── the last 20 ── */}
+          <div>
+            <span className="text-body-sm text-content-base">
+              The last {loaded.messages.length === 0 ? 20 : loaded.messages.length} messages
+            </span>
+            {loaded.messages.length === 0 ? (
+              <p className="mt-1 text-body text-content-muted" data-testid="inbound-log-empty">
+                Nothing has arrived yet. This fills in once Payentry sends to
+                the address above.
+              </p>
+            ) : (
+              <ul className="mt-2 space-y-2" data-testid="inbound-log">
+                {loaded.messages.map((m) => (
+                  <li
+                    key={m.id}
+                    className="rounded-lg border border-border-subtle p-2"
+                    data-testid={`inbound-row-${m.id}`}
+                  >
+                    <p className="text-body-sm text-content-strong">
+                      {OUTCOME_WORDS[m.outcome] ?? m.outcome}
+                      {m.source === "upload" ? " · an upload, not email" : ""}
+                    </p>
+                    <p className="text-body-sm text-content-muted">
+                      {m.received_at ? new Date(m.received_at).toLocaleString() : "—"}
+                      {m.from ? ` · ${m.from}` : ""}
+                      {m.subject ? ` · ${m.subject}` : ""}
+                    </p>
+                    {m.reason && (
+                      <p className="mt-1 text-body-sm text-content-base">{m.reason}</p>
+                    )}
+                    {m.attachments.length > 0 && (
+                      <p className="mt-1 text-body-sm text-content-muted">
+                        {m.attachments
+                          .map(
+                            (a) =>
+                              `${a.name}${a.recognised_as ? ` — ${a.recognised_as.replace(/_/g, " ")}` : " — not recognised"}`,
+                          )
+                          .join(", ")}
+                      </p>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+
+      {said && (
+        <p
+          className="mt-3 text-body-sm text-content-base"
+          data-testid="inbound-said"
+          role="status"
+        >
+          {said.text}
+        </p>
+      )}
+    </section>
+  )
+}
+
 function UnionFormCard({ enabled }: { enabled: boolean | null }) {
   const [loaded, setLoaded] = useState<UnionFormSettings | null>(null)
   const [draft, setDraft] = useState<Partial<Record<keyof UnionFormSettings, string>>>({})
@@ -850,7 +1169,14 @@ function UnionFormCard({ enabled }: { enabled: boolean | null }) {
         &ldquo;Not set&rdquo; rather than as another company&rsquo;s details.
       </p>
 
-      {!enabled && (
+      {/* ⚠️ `=== false`, NOT `!enabled` — corrected 2026-12-07, found while
+          card 5 made the identical mistake. `null` means loading OR
+          unreadable and `!null` is true, so this announced "payroll data is
+          off for this company" whenever the switch could not be read: a
+          guess, stated as a fact, about the one thing the comment under these
+          cards says must never be guessed. Cards 2 and 3 already used
+          `=== false`; this card and card 5 were the two that did not. */}
+      {enabled === false && (
         <p className="mt-3 text-body text-content-base" data-testid="union-form-blocked">
           Payroll data is off for this company, so there is no form to head.
           Turn it on above first.
@@ -918,8 +1244,9 @@ export default function PayrollSetup() {
       <header className="space-y-1">
         <h1 className="text-h1 text-content-strong">Payroll setup</h1>
         <p className="text-body text-content-muted">
-          Three steps, in order, done once per company. After them Susan's
-          payroll screens show real figures instead of “no hours yet”.
+          Four steps, in order, done once per company. After them Susan's
+          payroll screens show real figures instead of “no hours yet”, and the
+          fifth card lets Payentry deliver the reports itself.
         </p>
       </header>
 
@@ -927,6 +1254,7 @@ export default function PayrollSetup() {
       <RegisterCard enabled={enabled} />
       <RosterCard enabled={enabled} />
       <UnionFormCard enabled={enabled} />
+      <InboundEmailCard enabled={enabled} />
     </div>
   )
 }

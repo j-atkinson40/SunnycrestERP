@@ -1,0 +1,333 @@
+"""One arriving message, from signature to stored record.
+
+⚠️ **THE ORDER IS THE DESIGN.** Each check is answerable from strictly less
+information than the one after it, so the cheapest refusals happen first and a
+refused message costs no provider call and no storage:
+
+    1. the address resolves to a tenant         (webhook `to`)
+    2. that tenant's payroll data switch is on  (tenant settings)
+    3. the sender is on the tenant's allow-list (webhook `from`)
+    --- only now is the full message fetched ---
+    4. SPF, DKIM and DMARC all came back `pass` (provider verdicts)
+    5. an attachment is a type we take, under the limit
+    --- only now are any bytes fetched ---
+    6. the bytes are one of the three reports   (`export_sniff.detect`)
+
+A tenant whose switch is off therefore never has its mail downloaded, which is
+the point of putting the switch above the fetch rather than below it.
+
+⚠️ **EVERY RETURN PATH RECORDS.** There is no branch that decides and does not
+write a row. A refusal that only ever became an HTTP status is one nobody can
+audit afterwards, and "Susan says it was rejected" is the question this table
+exists to answer.
+"""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from sqlalchemy.orm import Session
+
+from app.models.company import Company
+from app.services.payroll import (
+    export_sniff,
+    inbound,
+    inbound_resend,
+    inbound_storage,
+)
+
+logger = logging.getLogger(__name__)
+
+#: Phrases that mean Payentry sent a pointer instead of a file. Matched against
+#: the SUBJECT and the attachment names only — never by reading the body for
+#: links, which we do not do.
+_LINK_WORDS = ("download", "available to download", "view report",
+               "click here", "retrieve your report")
+
+
+@dataclass
+class Received:
+    """What the webhook told us. Metadata only — Resend sends nothing else."""
+
+    provider_message_id: str
+    to_address: str
+    from_address: str
+    subject: str | None
+    #: Each: {"id", "filename", "content_type"}. ⚠️ NO SIZE — the webhook
+    #: omits it; it arrives with the full message fetch.
+    attachments: list[dict]
+    received_at: datetime | None = None
+
+
+def _link_finding(received: Received, *, has_attachments: bool) -> list[dict]:
+    """"Payentry sent a link, not a file" — recorded, never followed.
+
+    ⚠️ **ONLY WHEN THERE IS NOTHING ATTACHED.** A covering note that says
+    "download" beside a real attachment is not this case, and flagging it would
+    train the reader to ignore the finding.
+    """
+    if has_attachments:
+        return []
+    haystack = (received.subject or "").lower()
+    if not any(word in haystack for word in _LINK_WORDS):
+        return []
+    return [{
+        "kind": "link_not_file",
+        "detail": ("Payentry sent a link, not a file. The link was recorded "
+                   "and not followed; download the report from Payentry and "
+                   "upload it."),
+    }]
+
+
+def handle(db: Session, received: Received) -> object:
+    """Decide and record. Returns the stored `InboundPayrollMessage`."""
+    # ── redelivery ───────────────────────────────────────────────────────
+    existing = inbound.already_recorded(
+        db, provider="resend",
+        provider_message_id=received.provider_message_id)
+    if existing is not None:
+        # ⚠️ NOT RE-DECIDED. Svix retries on any non-2xx, so this is the
+        # ordinary case, and deciding again would double-record and — once
+        # Phase 2 imports — double-import.
+        return existing
+
+    token = inbound.token_from_address(received.to_address)
+    address = inbound.resolve_token(db, token or "")
+
+    def refuse(outcome, reason, *, attachments=None, findings=None,
+               auth=None, tenant_id=None, addr=None):
+        return inbound.record_message(
+            db,
+            tenant_id=tenant_id,
+            address=addr,
+            decision=inbound.Decision(
+                outcome=outcome, reason=reason,
+                attachments=attachments or [], findings=findings or []),
+            provider_message_id=received.provider_message_id,
+            from_address=received.from_address,
+            to_address=received.to_address,
+            subject=received.subject,
+            auth=auth,
+            received_at=received.received_at,
+        )
+
+    # ── 1. the address ───────────────────────────────────────────────────
+    if address is None:
+        # ⚠️ tenant_id stays NULL — there is no tenant. Recorded anyway, so
+        # address-probing is not the one event that leaves no evidence.
+        return refuse(
+            "refused_unknown_address",
+            "That address has never been issued. Nothing was accepted.")
+
+    if not address.active:
+        return refuse(
+            "refused_address_retired",
+            ("That address was replaced. Copy the current address from the "
+             "payroll setup page into Payentry's scheduled reports."),
+            tenant_id=address.tenant_id, addr=address)
+
+    tenant_id = address.tenant_id
+    company = db.query(Company).filter(Company.id == tenant_id).first()
+    if company is None:
+        return refuse("refused_unknown_address",
+                      "That address no longer belongs to a company.",
+                      addr=address)
+
+    # ── 2. the switch ────────────────────────────────────────────────────
+    if not inbound.tenant_can_receive(company):
+        return refuse(
+            "refused_switch_off",
+            ("Payroll data loading is turned off for this company, so the "
+             "message was not read. An administrator turns it on from the "
+             "payroll setup page."),
+            tenant_id=tenant_id, addr=address)
+
+    # ── 3. the sender ────────────────────────────────────────────────────
+    allowed = inbound.allowed_senders(company)
+    if not allowed:
+        return refuse(
+            "refused_no_allowed_senders",
+            ("No allowed senders are set for this company, and an empty list "
+             "accepts nothing. Add Payentry's sending address on the payroll "
+             "setup page."),
+            tenant_id=tenant_id, addr=address)
+    if not inbound.sender_matches(received.from_address, allowed):
+        return refuse(
+            "refused_sender_not_allowed",
+            (f"{received.from_address or 'That sender'} is not an allowed "
+             "sender for this company. Add it on the payroll setup page if it "
+             "is Payentry."),
+            tenant_id=tenant_id, addr=address)
+
+    # ── the fetch. Everything above was answerable without it. ───────────
+    try:
+        full = inbound_resend.fetch_received_email(received.provider_message_id)
+    except inbound_resend.ResendUnavailable as exc:
+        # ⚠️ **REFUSED, NOT RETRIED-FOREVER AND NOT ACCEPTED.** Without the
+        # full message there are no verdicts, and a message whose verdicts we
+        # cannot read must not be accepted. Recorded so the operator sees that
+        # mail is arriving and the provider read is failing.
+        return refuse(
+            "refused_authentication",
+            (f"The message could not be read back from the provider, so its "
+             f"SPF, DKIM and DMARC verdicts are unknown and it was not "
+             f"accepted. {exc}"),
+            tenant_id=tenant_id, addr=address)
+
+    auth = full.get("authentication") or {}
+    failures = inbound.authentication_failures(auth)
+    if failures:
+        shown = ", ".join(
+            f"{f.upper()} {str(auth.get(f, 'no verdict')) or 'no verdict'}"
+            for f in failures)
+        return refuse(
+            "refused_authentication",
+            (f"The provider's sender checks did not pass: {shown}. Only a "
+             "'pass' on all three is accepted."),
+            tenant_id=tenant_id, addr=address, auth=auth)
+
+    # ── 4. attachments: type and size, from metadata ─────────────────────
+    limit = inbound.max_attachment_bytes(company)
+    # ⚠️ SIZES COME FROM THE FULL MESSAGE, NOT THE WEBHOOK, which omits them.
+    sizes = {str(a.get("id")): a.get("size")
+             for a in (full.get("attachments") or [])}
+    meta = received.attachments or list(full.get("attachments") or [])
+
+    findings = _link_finding(received, has_attachments=bool(meta))
+    if not meta:
+        return refuse(
+            "refused_no_attachment",
+            ("The message carried no attachment, so there was nothing to "
+             "import."),
+            findings=findings, tenant_id=tenant_id, addr=address, auth=auth)
+
+    verdicts = []
+    for a in meta:
+        aid = str(a.get("id") or "")
+        verdicts.append((aid, inbound.prefilter_attachment(
+            filename=str(a.get("filename") or ""),
+            content_type=str(a.get("content_type") or ""),
+            size=sizes.get(aid, a.get("size")),
+            limit=limit)))
+
+    usable = [(aid, v) for aid, v in verdicts
+              if v.acceptable_type and not v.too_large]
+    if not usable:
+        too_big = [v for _, v in verdicts if v.too_large]
+        if too_big:
+            names = ", ".join(v.filename or "an attachment" for v in too_big)
+            return refuse(
+                "refused_attachment_too_large",
+                (f"{names} is larger than the {limit} byte limit for this "
+                 "company, so it was not downloaded."),
+                attachments=[v.as_dict() for _, v in verdicts],
+                findings=findings, tenant_id=tenant_id, addr=address,
+                auth=auth)
+        names = ", ".join(v.filename or "an attachment" for _, v in verdicts)
+        return refuse(
+            "refused_attachment_type",
+            (f"{names} is not a PDF, CSV or XLS, so it was not downloaded. "
+             "Payentry's reports arrive as a PDF or a spreadsheet."),
+            attachments=[v.as_dict() for _, v in verdicts],
+            findings=findings, tenant_id=tenant_id, addr=address, auth=auth)
+
+    # ── the bytes. Only for attachments that passed the pre-filter. ──────
+    #
+    # ⚠️ The row is created FIRST, because the storage key contains the
+    # message id — a file whose key names no row is a file nobody can trace
+    # back to the mail that brought it.
+    row = inbound.record_message(
+        db, tenant_id=tenant_id, address=address,
+        decision=inbound.Decision(outcome="accepted", reason=""),
+        provider_message_id=received.provider_message_id,
+        from_address=received.from_address,
+        to_address=received.to_address,
+        subject=received.subject, auth=auth,
+        received_at=received.received_at)
+
+    stored: list[inbound.AttachmentVerdict] = []
+    recognised: list[inbound.AttachmentVerdict] = []
+    for aid, v in usable:
+        try:
+            content = inbound_resend.fetch_attachment_bytes(
+                received.provider_message_id, aid)
+        except inbound_resend.ResendUnavailable as exc:
+            v.recognised_as = None
+            findings.append({"kind": "attachment_unreadable",
+                             "detail": f"{v.filename}: {exc}"})
+            stored.append(v)
+            continue
+
+        # ⚠️ **THE SIZE IS RE-CHECKED ON THE REAL BYTES.** The metadata size is
+        # the provider's claim; this is the measurement.
+        if len(content) > limit:
+            v.too_large = True
+            v.size = len(content)
+            findings.append({
+                "kind": "attachment_too_large",
+                "detail": (f"{v.filename} measured {len(content)} bytes, over "
+                           f"the {limit} byte limit, and was discarded.")})
+            stored.append(v)
+            continue
+
+        v.size = len(content)
+        v.sha256 = inbound_storage.sha256(content)
+        detected = export_sniff.detect(content, filename=v.filename)
+        v.recognised_as = (detected.kind
+                           if detected.kind in export_sniff.RECOGNISED_REPORTS
+                           else None)
+        if v.recognised_as is None:
+            findings.append({"kind": "attachment_not_recognised",
+                             "detail": detected.why or
+                             f"{v.filename} is not one of Payentry's reports."})
+            stored.append(v)
+            continue
+
+        # ── copy the bytes into our own storage ──────────────────────────
+        try:
+            v.storage_key = inbound_storage.store(
+                tenant_id=tenant_id, message_id=row.id, filename=v.filename,
+                content=content, content_type=v.content_type)
+        except inbound_storage.StorageUnavailable as exc:
+            row.outcome = "refused_storage_unavailable"
+            row.reason = (
+                "The attachment could not be copied into our own storage, so "
+                f"the message was not accepted: {exc}")
+            v.recognised_as = v.recognised_as  # kept: it WAS recognised
+            stored.append(v)
+            row.attachments = [x.as_dict() for x in stored] + [
+                x.as_dict() for _, x in verdicts if x not in stored]
+            row.findings = findings
+            db.flush()
+            return row
+
+        stored.append(v)
+        recognised.append(v)
+
+    # Attachments that never made it to the fetch are still recorded.
+    rejected = [v for _, v in verdicts if v not in stored]
+    row.attachments = [v.as_dict() for v in stored] + [
+        v.as_dict() for v in rejected]
+    row.findings = findings
+
+    if not recognised:
+        row.outcome = "refused_unrecognised_attachment"
+        row.reason = (
+            "Nothing attached was one of Payentry's reports — not the Employee "
+            "Hours report, the Punch Location workbook or the Payroll "
+            "Register.")
+        db.flush()
+        return row
+
+    names = ", ".join(sorted({v.recognised_as or "" for v in recognised}))
+    row.outcome = "accepted"
+    # ⚠️ **THE REASON SAYS WHAT HAS AND HAS NOT HAPPENED.** Phase 1 is the
+    # door: it decides and stores the bytes, and nothing parses them yet. An
+    # "accepted" row with a reason implying the week was filed would be the
+    # response-over-an-empty-table failure in a new place.
+    row.reason = (
+        f"Accepted and stored: {names}. Importing arrives with Phase 2; "
+        "nothing has been filed into a week yet.")
+    db.flush()
+    return row

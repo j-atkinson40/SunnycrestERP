@@ -258,3 +258,39 @@ def test_payentrys_deductions_are_the_workbooks_figures():
          if line.kind == "deduction" and line.code == "Union"),
         D("0"))
     assert total == TOTAL_DUES == D("193.93"), total
+
+
+# ── the detector, against the REAL files — Payroll 6 ─────────────────────────
+
+def test_the_detector_names_each_real_report():
+    """⚠️ **THE CHECK THAT CLOSES THE DETECTOR'S DECLARED GAP.**
+
+    `export_sniff` identifies the two PDF reports from markers taken out of the
+    shipped parsers and exercised against the anonymised fixtures. Both of
+    those were measured against the real exports by earlier phases — but NOT
+    by the session that wrote the detector, which said so in its docstring
+    rather than implying otherwise. This is the test that makes the claim
+    first-hand, and it skips until the env vars point at real files.
+
+    ⚠️ It asserts each file is named as ITSELF and, separately, that the two
+    PDFs do not collapse onto one answer — the defect being fixed was two
+    different reports returning the same kind, which three independent
+    equality assertions would not have caught if they were all wrong the same
+    way.
+    """
+    from app.services.payroll import export_sniff
+
+    hours = _require(HOURS_ENV).read_bytes()
+    register = _require(REGISTER_ENV).read_bytes()
+    punch = _require(PUNCH_ENV).read_bytes()
+
+    h = export_sniff.detect(hours, filename="hours.pdf")
+    r = export_sniff.detect(register, filename="register.pdf")
+    p = export_sniff.detect(punch, filename="punch.xls")
+
+    assert h.kind == export_sniff.EMPLOYEE_HOURS_PDF, h
+    assert r.kind == export_sniff.PAYROLL_REGISTER_PDF, r
+    assert p.kind == export_sniff.PUNCH_LOCATION_WORKBOOK, p
+    assert h.kind != r.kind
+    # Every one of the three is a report the inbound email door will accept.
+    assert {h.kind, r.kind, p.kind} == export_sniff.RECOGNISED_REPORTS

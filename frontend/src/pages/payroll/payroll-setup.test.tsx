@@ -40,6 +40,14 @@ const setupApi = vi.hoisted(() => ({
   // nothing in every one of them.
   getUnionFormSettings: vi.fn(),
   setUnionFormSettings: vi.fn(),
+  // ⚠️ Added with card 5 (Payroll 6), and adding them is what the comment
+  // above predicted: 42 of this file's 48 tests went red at once when the
+  // page grew these calls and the mock did not have them. That is the mock
+  // working — an auto-mock returning undefined would have let card 5 render
+  // nothing in every test here and said so in none of them.
+  getInboundSettings: vi.fn(),
+  issueInboundAddress: vi.fn(),
+  setInboundAllowedSenders: vi.fn(),
 }))
 vi.mock("@/lib/payroll/setup-api", () => setupApi)
 
@@ -86,6 +94,29 @@ function refused(code: string, message: string) {
   return { response: { data: { detail: { code, message } } } }
 }
 
+const INBOUND_EMPTY = {
+  domain: "in.getbridgeable.com",
+  address: null,
+  address_created_at: null,
+  allowed_senders: [],
+  max_attachment_bytes: 26214400,
+  max_attachment_bytes_provenance: {
+    status: "assumed",
+    note: "a declared setting until measured on the real account",
+  },
+  accepted_extensions: [".csv", ".pdf", ".xls", ".xlsx"],
+  messages: [],
+}
+
+const INBOUND_ADDRESS = "payroll-mbnooq6bikic33yk35htwobnsnrpirdj@in.getbridgeable.com"
+
+const INBOUND_WITH_ADDRESS = {
+  ...INBOUND_EMPTY,
+  address: INBOUND_ADDRESS,
+  address_created_at: "2026-12-07T11:00:00+00:00",
+  allowed_senders: ["reports@payentry.com"],
+}
+
 beforeEach(() => {
   // The union-form card reads its settings on mount in every test that
   // renders the page; unresolved, it would warn about an un-awaited promise
@@ -106,6 +137,11 @@ beforeEach(() => {
     enabled: true,
     changed: true,
   })
+  // ⚠️ Card 5's default is the HONEST empty state: no address issued and an
+  // empty allow-list, which is what a tenant that has never set this up holds.
+  setupApi.getInboundSettings.mockResolvedValue(INBOUND_EMPTY)
+  setupApi.issueInboundAddress.mockResolvedValue(INBOUND_WITH_ADDRESS)
+  setupApi.setInboundAllowedSenders.mockResolvedValue(INBOUND_WITH_ADDRESS)
   setupApi.reconcileRegisterPeople.mockResolvedValue(RECONCILE_DRY)
   focusApi.uploadRegister.mockResolvedValue(IMPORT_CLEAN)
   setupApi.listRegisterImports.mockResolvedValue({ imports: [], count: 0 })
@@ -991,5 +1027,244 @@ describe("the union form's own settings", () => {
     setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: false })
     render(<PayrollSetup />)
     expect(await screen.findByTestId("union-form-blocked")).toBeTruthy()
+  })
+
+  it("does NOT claim payroll data is off when the switch could not be read", async () => {
+    // ⚠️ **THIS WAS WRONG UNTIL 2026-12-07 AND NOTHING CAUGHT IT.** The card
+    // used `!enabled`, and `enabled` is `null` both while loading and when
+    // unreadable — so a failed switch read produced "Payroll data is off for
+    // this company", a guess stated as a fact. The existing test above passes
+    // `enabled: false` explicitly, so it never exercised the null case.
+    setupApi.getDataEnabled.mockRejectedValue(new Error("nope"))
+    render(<PayrollSetup />)
+    await screen.findByTestId("setup-union-form")
+    expect(screen.queryByTestId("union-form-blocked")).not.toBeInTheDocument()
+  })
+})
+
+// ── card 5 · let Payentry email the reports (Payroll 6) ──────────────────────
+//
+// ⚠️ **WHAT IS ONLY TESTABLE HERE.** Who may call the three endpoints is
+// asserted on the server (`test_payroll_inbound_setup_card.py` — a payroll
+// user and an unauthenticated caller get 403 on all three). None of that is
+// re-asserted here: a vitest mock cannot enforce a permission, and a test that
+// appeared to would be worse than its absence.
+//
+// What this file can check is the card's HONESTY: that it never shows an
+// address it was not given, that replacing one is confirmed first because it
+// breaks the Payentry setting, that an empty allow-list says so rather than
+// looking merely unconfigured, and that refusals are at the top in words.
+
+describe("card 5 · inbound email", () => {
+  it("shows no address until one is asked for", async () => {
+    render(<PayrollSetup />)
+    expect(await screen.findByTestId("inbound-no-address")).toBeInTheDocument()
+    expect(screen.queryByTestId("inbound-address")).not.toBeInTheDocument()
+  })
+
+  it("creating the address shows it and does not replace anything", async () => {
+    render(<PayrollSetup />)
+    await userEvent.click(await screen.findByTestId("inbound-create"))
+
+    expect(setupApi.issueInboundAddress).toHaveBeenCalledWith(false)
+    expect(await screen.findByTestId("inbound-address")).toHaveTextContent(
+      INBOUND_ADDRESS,
+    )
+    expect(screen.getByTestId("inbound-said")).toHaveTextContent(/Copy it into Payentry/)
+  })
+
+  it("replacing the address is confirmed first, and the warning says the old one stops working", async () => {
+    setupApi.getInboundSettings.mockResolvedValue(INBOUND_WITH_ADDRESS)
+    render(<PayrollSetup />)
+
+    await userEvent.click(await screen.findByText("Make a new address"))
+    // ⚠️ The consequence is named BEFORE the write. This is the one control on
+    // the page that breaks a setting living in another system.
+    expect(screen.getByText(/stops working the moment this is done/)).toBeInTheDocument()
+    expect(setupApi.issueInboundAddress).not.toHaveBeenCalled()
+
+    await userEvent.click(screen.getByText("Replace the address"))
+    expect(setupApi.issueInboundAddress).toHaveBeenCalledWith(true)
+  })
+
+  it("an empty allow-list says nothing is accepted, not that it is merely unset", async () => {
+    render(<PayrollSetup />)
+    await screen.findByTestId("setup-inbound")
+    expect(
+      screen.getByText(/Empty, so nothing is accepted/),
+    ).toBeInTheDocument()
+  })
+
+  it("a populated allow-list says only those senders are accepted", async () => {
+    setupApi.getInboundSettings.mockResolvedValue(INBOUND_WITH_ADDRESS)
+    render(<PayrollSetup />)
+    await screen.findByTestId("inbound-address")
+    expect(screen.getByText(/Only these senders are accepted/)).toBeInTheDocument()
+    expect(screen.getByTestId("inbound-senders")).toHaveValue("reports@payentry.com")
+  })
+
+  it("saving the senders sends one trimmed entry per line", async () => {
+    render(<PayrollSetup />)
+    const box = await screen.findByTestId("inbound-senders")
+    fireEvent.change(box, {
+      target: { value: " reports@payentry.com \n\n @payentry.com \n" },
+    })
+    await userEvent.click(screen.getByTestId("inbound-save-senders"))
+    expect(setupApi.setInboundAllowedSenders).toHaveBeenCalledWith([
+      "reports@payentry.com",
+      "@payentry.com",
+    ])
+  })
+
+  it("says the size limit is declared rather than measured", async () => {
+    render(<PayrollSetup />)
+    const limits = await screen.findByTestId("inbound-limits")
+    expect(limits).toHaveTextContent(/25 MB/)
+    // ⚠️ The number and how much it is worth travel together — ruling 3.
+    expect(limits).toHaveTextContent(/declared setting, not a measured one/)
+  })
+
+  it("an empty log says so rather than rendering nothing", async () => {
+    render(<PayrollSetup />)
+    expect(await screen.findByTestId("inbound-log-empty")).toHaveTextContent(
+      /Nothing has arrived yet/,
+    )
+  })
+
+  it("puts refusals at the top, in words, with the server's reason", async () => {
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m1",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "email",
+          from: "someone@elsewhere.test",
+          subject: "Hours",
+          outcome: "refused_sender_not_allowed",
+          reason: "someone@elsewhere.test is not an allowed sender for this company.",
+          verdicts: { spf: "pass", dkim: "pass", dmarc: "pass" },
+          attachments: [],
+          findings: [],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+
+    const attention = await screen.findByTestId("inbound-attention")
+    expect(attention).toHaveTextContent("1 message did not get in.")
+    expect(attention).toHaveTextContent("Sender not allowed")
+    // ⚠️ The server's own sentence is shown, not a client-side paraphrase of
+    // the code. The specifics live in `reason` and only the server has them.
+    expect(attention).toHaveTextContent(/not an allowed sender/)
+  })
+
+  it("surfaces a link-not-file finding even when the message is listed", async () => {
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m2",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "email",
+          from: "reports@payentry.com",
+          subject: "Your report is available to download",
+          outcome: "refused_no_attachment",
+          reason: "The message carried no attachment.",
+          verdicts: { spf: "pass", dkim: "pass", dmarc: "pass" },
+          attachments: [],
+          findings: [
+            {
+              kind: "link_not_file",
+              detail: "Payentry sent a link, not a file. The link was recorded and not followed.",
+            },
+          ],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+    const attention = await screen.findByTestId("inbound-attention")
+    expect(attention).toHaveTextContent(/sent a link, not a file/)
+    expect(attention).toHaveTextContent(/not followed/)
+  })
+
+  it("an accepted message raises no attention banner", async () => {
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m3",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "email",
+          from: "reports@payentry.com",
+          subject: "Employee Hours",
+          outcome: "accepted",
+          reason: "Accepted and stored: employee_hours_pdf.",
+          verdicts: { spf: "pass", dkim: "pass", dmarc: "pass" },
+          attachments: [
+            {
+              name: "hours.pdf",
+              content_type: "application/pdf",
+              size: 12345,
+              sha256: "a".repeat(64),
+              recognised_as: "employee_hours_pdf",
+              storage_key: "payroll-inbound/t/m/x.pdf",
+            },
+          ],
+          findings: [],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+    await screen.findByTestId("inbound-log")
+    // ⚠️ THE CONTROL. A banner that appeared for every message would satisfy
+    // both refusal tests above and be wrong.
+    expect(screen.queryByTestId("inbound-attention")).not.toBeInTheDocument()
+    expect(screen.getByTestId("inbound-row-m3")).toHaveTextContent(
+      /employee hours pdf/,
+    )
+  })
+
+  it("marks an upload refusal as an upload, not as email", async () => {
+    setupApi.getInboundSettings.mockResolvedValue({
+      ...INBOUND_WITH_ADDRESS,
+      messages: [
+        {
+          id: "m4",
+          received_at: "2026-12-07T11:02:00+00:00",
+          source: "upload",
+          from: "",
+          subject: "mystery.pdf",
+          outcome: "refused_upload",
+          reason: "HTTP 422 — hours_file_not_recognised: mystery.pdf is not a file this can read.",
+          verdicts: { spf: null, dkim: null, dmarc: null },
+          attachments: [],
+          findings: [],
+        },
+      ],
+    })
+    render(<PayrollSetup />)
+    expect(await screen.findByTestId("inbound-row-m4")).toHaveTextContent(
+      /an upload, not email/,
+    )
+  })
+
+  it("says it could not read the settings rather than showing an empty card", async () => {
+    // ⚠️ THREE STATES, NEVER TWO. A failure rendered as "no address" would
+    // read as "this tenant has not set it up", which is the one thing this
+    // card must not guess.
+    setupApi.getInboundSettings.mockRejectedValue(new Error("boom"))
+    render(<PayrollSetup />)
+    expect(await screen.findByTestId("inbound-unreadable")).toHaveTextContent(
+      /could not be read/,
+    )
+    expect(screen.queryByTestId("inbound-no-address")).not.toBeInTheDocument()
+  })
+
+  it("says the switch is off blocks it, without claiming so while unknown", async () => {
+    setupApi.getDataEnabled.mockRejectedValue(new Error("nope"))
+    render(<PayrollSetup />)
+    await screen.findByTestId("setup-inbound")
+    expect(screen.queryByTestId("inbound-blocked")).not.toBeInTheDocument()
   })
 })

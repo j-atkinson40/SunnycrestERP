@@ -28,6 +28,8 @@ Spec: docs/specs/payroll-reports.md
 """
 from __future__ import annotations
 
+import logging
+
 from datetime import date
 from decimal import Decimal
 
@@ -58,6 +60,9 @@ from app.models.user import User
 from app.services.payroll import service as payroll_service
 from app.services.payroll import week_focus
 from app.services.payroll import export_sniff
+from app.services.payroll import inbound
+
+logger = logging.getLogger(__name__)
 from app.services.payroll.column_mapping import UnverifiedMapping, available_mappings
 from app.services.payroll.parsers import ExportParseError, ExportPayload
 from app.services.payroll.hours_import import (
@@ -262,7 +267,93 @@ def _has_rule_set(db: Session, tenant_id: str) -> bool:
         PayrollRuleSet.tenant_id == tenant_id).first() is not None
 
 
+def _refusal_sentence(exc: HTTPException) -> str:
+    """The sentence a refusal gave the caller, as one string.
+
+    Detail is a dict for the coded refusals and a bare string for the older
+    ones, and the record must read the same either way.
+    """
+    detail = exc.detail
+    if isinstance(detail, dict):
+        code = detail.get("code") or ""
+        message = detail.get("message") or ""
+        return f"{code}: {message}".strip(": ").strip() or str(detail)
+    return str(detail)
+
+
+def _records_upload_refusals(handler):
+    """Record every refusal this handler raises, then re-raise it unchanged.
+
+    ⚠️ **A DECORATOR RATHER THAN A `try` AROUND EACH BODY, AND THAT IS ABOUT
+    COVERAGE, NOT TIDINESS.** Both upload handlers refuse from a dozen places
+    — size, empty, the data switch (raised inside `assert_payroll_data_enabled`,
+    two call frames down), the detector, each parser's own refusal, the locked
+    week. Wrapping the ENTRY POINT catches all of them including the ones a
+    future commit adds, where a hand-placed `try` catches the ones somebody
+    remembered.
+
+    ⚠️ `functools.wraps` sets `__wrapped__`, which `inspect.signature` follows,
+    so FastAPI still sees the real parameter list and still injects `file`,
+    `current_user` and the rest. Without that the route would take no
+    arguments at all and every upload would 422 on a missing field.
+    """
+    import functools
+
+    @functools.wraps(handler)
+    async def wrapper(*args, **kwargs):
+        try:
+            return await handler(*args, **kwargs)
+        except HTTPException as exc:
+            upload = kwargs.get("file")
+            user = kwargs.get("current_user")
+            content, name = None, ""
+            if upload is not None:
+                name = getattr(upload, "filename", "") or ""
+                try:
+                    # ⚠️ The handler has already consumed the stream, so it is
+                    # rewound to hash the bytes that were actually refused.
+                    await upload.seek(0)
+                    content = await upload.read()
+                except Exception:                              # noqa: BLE001
+                    content = None
+            if user is not None:
+                # ⚠️ **GUARDED HERE AS WELL AS INSIDE THE RECORDER, AND A TEST
+                # FOUND THAT IT HAD TO BE.** `record_upload_refusal` catches
+                # its own failures, but a failure to REACH it — an import
+                # error, a session factory that raises — happens at this call
+                # site and would turn a clear 422 into a 500. The caller is
+                # already being refused; the audit must never be able to
+                # replace a useful answer with a useless one.
+                try:
+                    _record_refused_upload(exc, user=user, filename=name,
+                                           content=content)
+                except Exception:                              # noqa: BLE001
+                    logger.exception(
+                        "could not record a refused payroll upload")
+            raise
+
+    return wrapper
+
+
+def _record_refused_upload(exc: HTTPException, *, user: User, filename: str,
+                           content: bytes | None) -> None:
+    """Leave a trace of a refused upload. ⚠️ Never changes the refusal.
+
+    Measured 2026-12-07: there is no request-audit middleware, and every
+    refusal in both upload routes raises before `audit_service.log_action`, so
+    a rejected upload left nothing behind at all.
+    """
+    inbound.record_upload_refusal(
+        tenant_id=user.company_id,
+        user_id=user.id,
+        filename=filename or "",
+        content=content,
+        reason=f"HTTP {exc.status_code} — {_refusal_sentence(exc)}",
+    )
+
+
 @router.post("/weeks/upload", status_code=201)
+@_records_upload_refusals
 async def upload_export(
     file: UploadFile = File(...),
     week_number: int = Form(...),
@@ -362,6 +453,22 @@ async def upload_export(
     # filename — `.pdf` is a claim by whoever named the file, and the case that
     # matters is the one where it is wrong.
     detected = export_sniff.detect(content, filename=file.filename)
+
+    # ⚠️ **THE REGISTER IS NEW IN THIS LIST, 2026-12-07, AND LEAVING IT OUT
+    # WOULD HAVE BEEN WORSE THAN THE DEFECT IT REPLACED.** `detect` used to
+    # answer `employee_hours_pdf` for every PDF; now it names the register as
+    # itself. Without this branch a register would fall past the hours reader
+    # into the LEGACY DELIMITED-TEXT path below and be refused by the
+    # unverified-mapping guard — a 422 about a CSV column mapping, on a PDF.
+    # The sentence has to send her to the card that does take it.
+    if detected.kind == export_sniff.PAYROLL_REGISTER_PDF:
+        raise HTTPException(422, {
+            "code": "register_not_hours",
+            "message": (
+                f"{file.filename or 'That file'} is the Payroll Register, not "
+                "the Employee Hours report. The register loads from the "
+                "payroll setup page; this card takes the week's hours."
+            )})
 
     if detected.kind in (export_sniff.PUNCH_LOCATION_WORKBOOK,
                          export_sniff.UNKNOWN):
@@ -732,6 +839,156 @@ def set_data_enabled(
     return {"setting": PAYROLL_DATA_ENABLED, "enabled": bool(enabled), "changed": True}
 
 
+# ─────────────────────────────────────────── card 5: inbound email ───────
+#
+# ⚠️ **`require_admin` ON ALL THREE, MATCHING THE DATA SWITCH RATHER THAN THE
+# UPLOAD CARDS.** Deciding which addresses may send a tenant its payroll is
+# administering the tenant's payroll data, which is the same act as turning the
+# switch on — not a job held alongside reviewing a week. It also keeps the
+# server gate and the page's `adminOnly` route in agreement, which cards 2 and
+# 3 do not (recorded 2026-11-23, still open).
+
+
+def _inbound_payload(db: Session, company) -> dict:
+    """Everything card 5 renders, from one read."""
+    from app.config import settings as app_settings
+
+    address_row = inbound.active_address(db, company.id)
+    messages = inbound.recent_for_tenant(db, company.id, limit=20)
+    return {
+        "domain": app_settings.PAYROLL_INBOUND_DOMAIN,
+        # ⚠️ null until an admin asks for one. An address is CREATED by a
+        # deliberate act, not conjured by looking at the page — a tenant that
+        # never set this up should not acquire a live inbound address because
+        # somebody opened a settings screen.
+        "address": (inbound.address_of(address_row.token)
+                    if address_row is not None else None),
+        "address_created_at": (address_row.created_at.isoformat()
+                               if address_row is not None else None),
+        "allowed_senders": inbound.allowed_senders(company),
+        "max_attachment_bytes": inbound.max_attachment_bytes(company),
+        # The number and how much it is worth travel together.
+        "max_attachment_bytes_provenance":
+            inbound.MAX_ATTACHMENT_BYTES_PROVENANCE,
+        "accepted_extensions": sorted(inbound.ACCEPTED_EXTENSIONS),
+        "messages": [{
+            "id": m.id,
+            "received_at": m.received_at.isoformat() if m.received_at else None,
+            "source": m.source,
+            "from": m.from_address,
+            "subject": m.subject,
+            "outcome": m.outcome,
+            "reason": m.reason,
+            "verdicts": {"spf": m.spf, "dkim": m.dkim, "dmarc": m.dmarc},
+            "attachments": m.attachments or [],
+            "findings": m.findings or [],
+        } for m in messages],
+    }
+
+
+@router.get("/settings/inbound")
+def get_inbound_settings(
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Card 5: the address, the allow-list, and the last 20 messages."""
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    return _inbound_payload(db, company)
+
+
+@router.post("/settings/inbound/address", status_code=201)
+def issue_inbound_address(
+    replace: bool = False,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Create the tenant's inbound address, or replace it.
+
+    ⚠️ **`replace=false` IS IDEMPOTENT AND `replace=true` IS NOT, WHICH IS WHY
+    THEY ARE ONE ENDPOINT WITH A FLAG RATHER THAN TWO VERBS.** Creating is
+    safe to repeat; rotating breaks the address Payentry is configured with and
+    must be asked for explicitly. A single `POST` that always rotated would let
+    a double-clicked button silently stop the Monday email.
+    """
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    before = inbound.active_address(db, company.id)
+    if replace:
+        row = inbound.rotate_address(db, company.id, user_id=current_user.id)
+    else:
+        row = inbound.ensure_address(db, company.id, user_id=current_user.id)
+
+    audit_service.log_action(
+        db, company.id,
+        "payroll_inbound_address_replaced" if replace
+        else "payroll_inbound_address_issued",
+        "payroll_inbound_address", row.id, user_id=current_user.id,
+        # ⚠️ **THE TOKENS ARE NOT LOGGED.** The address is the credential: it
+        # is the only thing standing between the open internet and this
+        # tenant's payroll door, and an audit row is read by more people and
+        # kept longer than the setting it describes. The ids are enough to
+        # reconstruct the sequence.
+        changes={"replaced_address_id": before.id if before else None,
+                 "was_already_present": before is not None})
+    db.commit()
+    return _inbound_payload(db, company)
+
+
+@router.put("/settings/inbound/allowed-senders")
+def set_inbound_allowed_senders(
+    body: dict,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Replace the allow-list.
+
+    ⚠️ **AN EMPTY LIST IS A VALID, MEANINGFUL VALUE AND IS NOT REFUSED.** It
+    means "accept nothing", which is the default and the right setting for a
+    tenant that has not confirmed Payentry's sending address yet. Rejecting it
+    would leave an admin unable to turn the door back off without an engineer.
+    """
+    senders = body.get("allowed_senders")
+    if not isinstance(senders, list):
+        raise HTTPException(422, {
+            "code": "allowed_senders_not_a_list",
+            "message": ("allowed_senders must be a list of addresses. Send an "
+                        "empty list to accept nothing.")})
+    for entry in senders:
+        text_entry = str(entry).strip()
+        # A full address, or a whole domain written `@payentry.com`. ⚠️ A bare
+        # domain is REFUSED rather than guessed at: `payentry.com` could mean
+        # the address or the domain, and `sender_matches` deliberately does not
+        # substring-match, so accepting it would store a rule that silently
+        # never fires.
+        if not text_entry:
+            continue
+        if text_entry.startswith("@"):
+            if "." not in text_entry[1:] or len(text_entry) < 4:
+                raise HTTPException(422, {
+                    "code": "allowed_sender_malformed",
+                    "message": f"{text_entry} is not a domain. Write a whole "
+                               "domain as @payentry.com."})
+        elif "@" not in text_entry:
+            raise HTTPException(422, {
+                "code": "allowed_sender_malformed",
+                "message": (f"{text_entry} is neither an address nor a "
+                            "domain. Write an address as "
+                            "reports@payentry.com, or a whole domain as "
+                            "@payentry.com.")})
+
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    before = inbound.allowed_senders(company)
+    after = inbound.set_allowed_senders(company, senders)
+    audit_service.log_action(
+        db, company.id, "payroll_inbound_allowed_senders_set",
+        "company", company.id, user_id=current_user.id,
+        changes={"before": before, "after": after})
+    db.commit()
+    return _inbound_payload(db, company)
+
+
 @router.get("/settings/union-form")
 def get_union_form_settings(
     current_user: User = Depends(require_admin),
@@ -891,6 +1148,7 @@ MAX_REGISTER_BYTES = 25 * 1024 * 1024
 
 
 @router.post("/register/upload")
+@_records_upload_refusals
 async def upload_register(
     file: UploadFile = File(...),
     # ⚠️ `payroll.upload`, NOT admin — changed 2026-11-13, same reasoning as
@@ -939,6 +1197,37 @@ async def upload_register(
     company = db.query(Company).filter(Company.id == current_user.company_id).first()
     assert_payroll_data_enabled(company)
 
+    # ⚠️ **THE DETECTOR, WHICH THIS ENDPOINT NEVER CALLED — added 2026-12-07.**
+    # `/weeks/upload` has routed on the bytes since 2026-11-23; this route went
+    # straight to `import_register` and let the PARSER be the detector. That is
+    # not merely inconsistent, it produces the worse sentence: a punch
+    # workbook sent here came back as "could not be read as a readable Payroll
+    # Register", which is true of a spreadsheet and tells a person nothing
+    # about which card takes it.
+    #
+    # ⚠️ AFTER THE SWITCH, NOT BEFORE. The switch asks "may this tenant hold
+    # payroll data at all" and must be answered before any byte of a register
+    # is interpreted — identifying the report is already interpretation.
+    detected = export_sniff.detect(content, filename=file.filename)
+    if detected.kind != export_sniff.PAYROLL_REGISTER_PDF:
+        # The sentence NAMES WHAT WAS EXPECTED, and where the other two
+        # reports go, because this card is reached from the setup page where
+        # all three could plausibly be dropped.
+        message = detected.why or (
+            f"{file.filename or 'That file'} is not a Payentry Payroll "
+            "Register.")
+        if detected.kind == export_sniff.EMPLOYEE_HOURS_PDF:
+            message = (
+                f"{file.filename or 'That file'} is the Employee Hours "
+                "report, not the Payroll Register. Hours load from the "
+                "week's upload card.")
+        elif detected.kind == export_sniff.PUNCH_LOCATION_WORKBOOK:
+            message = (
+                f"{file.filename or 'That file'} is the Punch Location "
+                "workbook. It goes with the week's hours, not here.")
+        raise HTTPException(422, {"code": "register_not_recognised",
+                                  "message": message})
+
     try:
         result = import_register(
             db,
@@ -982,6 +1271,13 @@ async def upload_register(
         # none: every check is a duplicate, nothing is inserted, and "0
         # inserted" with no other number reads as "nothing happened".
         "rates_written": result.rates_written,
+        # ⚠️ **THE FILE, NOT THE CHECKS — r240.** `checks_duplicate` says how
+        # many checks were already here, which is 1,275 on a deliberate
+        # re-upload and says nothing about whether this FILE has been read
+        # before. `duplicate_of` names the earlier import of the same bytes,
+        # or is null. It is a report, never a refusal: re-importing the same
+        # register is how rates reach checks loaded before the rate writer.
+        "duplicate_of": result.duplicate_of,
         "report": result.report,
     }
 

@@ -514,6 +514,8 @@ UNAUTHENTICATED_ROUTES: dict[tuple[str, str], str] = {
     ("POST", "/api/v1/email/webhooks/gmail"): "Gmail Pub/Sub push.",
     ("POST", "/api/v1/email/webhooks/msgraph"): "MS Graph change notification.",
     ("POST", "/api/v1/webhooks/twilio/sms"): "Twilio SMS status callback.",
+    ("POST", "/api/v1/payroll-inbound/webhooks/resend"):
+        "Resend inbound-email webhook for Payentry's reports. The caller is\n         Resend, so there is no user to authenticate; the request is\n         authenticated by a Svix signature over the RAW body against\n         PAYROLL_INBOUND_WEBHOOK_SECRET. ⚠️ There is NO unverified fallback —\n         an unset secret or a missing svix package refuses every message\n         rather than waving it through, which is a deliberate departure from\n         the Gmail webhook beside it.",
 
     # ── genuinely public surfaces ─────────────────────────────────────────
     ("POST", "/api/v1/companies/register"):

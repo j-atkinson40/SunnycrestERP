@@ -36,6 +36,11 @@ from app.models.payroll_report import (
     PayrollCheckLine,
     PayrollRegisterImport,
 )
+# ⚠️ THE HOURS PATH'S OWN HELPER, IMPORTED RATHER THAN RESTATED. Two sha256
+# helpers in one package is two places for "what do we hash" to drift — and
+# the whole point of r240 is that the two paths answer the SAME question the
+# same way.
+from app.services.payroll.hours_import import file_sha256
 from app.services.payroll.register_parser import (
     RegisterParseError,
     parse_register,
@@ -57,6 +62,14 @@ class ImportResult:
     #: inserts zero checks and writes many rates, and "0 inserted" with no
     #: other number reads as "nothing happened".
     rates_written: int = 0
+    #: The id of the EARLIER import of the same bytes, or None — r240.
+    #:
+    #: ⚠️ **A REPORT, NOT A REFUSAL, AND THE DISTINCTION IS DELIBERATE.** The
+    #: same register file is re-imported on purpose: it is how rates reach
+    #: checks loaded before the rate writer existed. So this names the earlier
+    #: import and the import proceeds. `import_hours` does exactly the same
+    #: with its own digest.
+    duplicate_of: str | None = None
 
 
 def _report(result, inserted_keys, duplicate_keys) -> dict:
@@ -146,10 +159,25 @@ def import_register(
         ).all()
     }
 
+    # ⚠️ **FILE-LEVEL IDENTITY — r240.** The per-check key answers "is this
+    # check already here"; it cannot answer "have I read this FILE before",
+    # and the filename cannot either because Payentry regenerates reports with
+    # a new timestamp. Email makes the file question the common one: a
+    # provider retry and a forwarded copy both arrive as the same bytes.
+    digest = file_sha256(content)
+    earlier = (
+        db.query(PayrollRegisterImport)
+        .filter(PayrollRegisterImport.tenant_id == tenant_id,
+                PayrollRegisterImport.file_sha256 == digest)
+        .order_by(PayrollRegisterImport.created_at)
+        .first()
+    )
+
     record = PayrollRegisterImport(
         tenant_id=tenant_id,
         uploaded_by_user_id=uploaded_by_user_id,
         filename=filename,
+        file_sha256=digest,
         pages=result.pages,
         checks_parsed=len(result.checks),
         checks_failed=len(result.failed),
@@ -234,4 +262,5 @@ def import_register(
         summary_blocks_skipped=result.summary_blocks,
         report=record.report,
         rates_written=rates.written,
+        duplicate_of=earlier.id if earlier is not None else None,
     )

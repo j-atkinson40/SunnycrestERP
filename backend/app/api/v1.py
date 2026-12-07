@@ -30,6 +30,7 @@ from app.api.routes import (
     email_actions,
     email_inbox,
     email_webhooks,
+    payroll_inbound_webhook,
     calendar_accounts,
     calendar_actions,
     calendar_consent,
@@ -289,6 +290,24 @@ v1_router.include_router(portal.router, prefix="/portal", tags=["Portal", "area:
 # vs fire-and-forget transactional send). See app.services.email package.
 v1_router.include_router(
     email_accounts.router, prefix="/email-accounts", tags=["Email Accounts", "area:documents"]
+)
+# Payroll 6 — Resend inbound email for Payentry's reports.
+# PUBLIC route (no Bearer auth), authenticated by the Svix signature over the
+# raw body.
+#
+# ⚠️ **TAGGED `area:payroll`, AND MY FIRST VERSION DELIBERATELY LEFT IT
+# UNTAGGED.** The reasoning was that area tags restrict AREA-LIMITED USERS and
+# this route has no user at all, so a tag would imply a guard that is not the
+# one protecting it. `test_every_tenant_route_carries_exactly_one_area_or_is
+# _declared_composed` refused that, and it is right: the tag states WHICH AREA
+# THE ROUTER BELONGS TO, which is payroll, and that is true whether or not any
+# area-limited user can reach it. Leaving it untagged made the router
+# indistinguishable from one somebody forgot — which is the condition the
+# default-deny design exists to remove.
+v1_router.include_router(
+    payroll_inbound_webhook.router,
+    prefix="/payroll-inbound/webhooks",
+    tags=["Payroll Inbound Email", "area:payroll"],
 )
 # Email Primitive — Phase W-4b Layer 1 Step 2 webhook endpoints.
 # PUBLIC routes (no Bearer auth) authenticated via per-provider
