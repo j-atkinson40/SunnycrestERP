@@ -18,6 +18,13 @@ from app.models.payroll_report import (
     PayrollWeekLine,
     PayrollWeekResult,
 )
+from app.models.payroll_inbound import (
+    ACCEPTING_OUTCOMES,
+    OUTCOMES,
+    SOURCES,
+    InboundPayrollMessage,
+    PayrollInboundAddress,
+)
 from app.models.user_two_step import UserRecoveryCode, UserTwoStep
 from app.models.period_lock import PeriodLock
 from app.models.accounting_analysis import (
@@ -519,6 +526,11 @@ from app.models.triage import TriageSession, TriageSnooze
 from app.models.briefing import Briefing, BRIEFING_TYPES
 
 __all__ = [
+    "ACCEPTING_OUTCOMES",
+    "OUTCOMES",
+    "SOURCES",
+    "InboundPayrollMessage",
+    "PayrollInboundAddress",
     "PayrollVacation",
     "PayrollVacationEntitlement",
     "PayrollVacationPayment",

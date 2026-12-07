@@ -30,6 +30,7 @@ from app.api.routes import (
     email_actions,
     email_inbox,
     email_webhooks,
+    payroll_inbound_webhook,
     calendar_accounts,
     calendar_actions,
     calendar_consent,
@@ -289,6 +290,16 @@ v1_router.include_router(portal.router, prefix="/portal", tags=["Portal", "area:
 # vs fire-and-forget transactional send). See app.services.email package.
 v1_router.include_router(
     email_accounts.router, prefix="/email-accounts", tags=["Email Accounts", "area:documents"]
+)
+# Payroll 6 — Resend inbound email for Payentry's reports.
+# PUBLIC route (no Bearer auth), authenticated by the Svix signature over the
+# raw body. ⚠️ NO `area:` TAG, DELIBERATELY: area tags restrict AREA-LIMITED
+# USERS, and this route has no user at all — the caller is Resend. Tagging it
+# would suggest a guard that is not the one protecting it.
+v1_router.include_router(
+    payroll_inbound_webhook.router,
+    prefix="/payroll-inbound/webhooks",
+    tags=["Payroll Inbound Email"],
 )
 # Email Primitive — Phase W-4b Layer 1 Step 2 webhook endpoints.
 # PUBLIC routes (no Bearer auth) authenticated via per-provider

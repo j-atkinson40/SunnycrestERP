@@ -63,6 +63,19 @@ class Settings(BaseSettings):
     FROM_EMAIL: str = "noreply@getbridgeable.com"
     FROM_NAME: str = "Bridgeable"
 
+    # ── Payroll inbound email — Payroll 6 ──────────────────────────────────
+    #
+    # ⚠️ **A SUBDOMAIN, SO THE MAIN DOMAIN'S MAIL IS UNTOUCHED.** Receiving
+    # requires an MX record on the domain that receives. Putting it on
+    # `getbridgeable.com` would redirect the company's own mail; the MX goes on
+    # `in.getbridgeable.com`, which exists only for this.
+    PAYROLL_INBOUND_DOMAIN: str = "in.getbridgeable.com"
+    # The Svix signing secret from the Resend webhook's details page
+    # (`whsec_...`). ⚠️ EMPTY MEANS THE DOOR IS SHUT — see
+    # `inbound_webhook.verify`. It does NOT mean "skip verification": a
+    # signature check that turns itself off when unconfigured is not a check.
+    PAYROLL_INBOUND_WEBHOOK_SECRET: str = ""
+
     # Cloudflare Turnstile (CAPTCHA) — R-6.2b.
     # Missing key in non-production: log warning + allow submission
     # (dev-friendly per R-6.2a.1 graceful-degradation canon).
