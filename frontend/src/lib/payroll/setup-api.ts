@@ -201,3 +201,78 @@ export async function getRosterStatus() {
 }
 
 export type { RegisterImportResult }
+
+// ── (5) the inbound email address — Payroll 6 ────────────────────────────────
+//
+// ⚠️ **ALL THREE ARE `require_admin`, MATCHING THE SWITCH RATHER THAN THE
+// UPLOAD.** Deciding which addresses may send a tenant its payroll is the same
+// act as turning the switch on, not a job held alongside reviewing a week.
+//
+// ⚠️ **AND THESE ARE JSON, NOT FORM-ENCODED.** The allow-list write takes a
+// body with a list in it, which a form encoding cannot express without
+// inventing a separator — so this one endpoint reads a JSON body and the
+// `FORM_HEADERS` above must NOT be copied onto it.
+
+export interface InboundMessageRow {
+  id: string
+  received_at: string | null
+  source: "email" | "upload"
+  from: string
+  subject: string | null
+  outcome: string
+  reason: string
+  verdicts: { spf: string | null; dkim: string | null; dmarc: string | null }
+  attachments: {
+    name: string
+    content_type: string | null
+    size: number | null
+    sha256: string | null
+    recognised_as: string | null
+    storage_key: string | null
+  }[]
+  findings: { kind: string; detail: string }[]
+}
+
+export interface InboundSettings {
+  domain: string
+  /** `null` until an admin asks for one. ⚠️ An address is created by a
+   *  deliberate act — a tenant that never set this up must not acquire a live
+   *  inbound door because somebody opened a settings page. */
+  address: string | null
+  address_created_at: string | null
+  allowed_senders: string[]
+  max_attachment_bytes: number
+  max_attachment_bytes_provenance: { status: string; note: string }
+  accepted_extensions: string[]
+  messages: InboundMessageRow[]
+}
+
+export async function getInboundSettings() {
+  const r = await apiClient.get<InboundSettings>(`${BASE}/settings/inbound`)
+  return r.data
+}
+
+/**
+ * Create the address, or replace it.
+ *
+ * ⚠️ `replace` DEFAULTS TO FALSE AND THE TRUE CASE IS DESTRUCTIVE: it breaks
+ * the address Payentry is configured with. Creating is idempotent, which is
+ * why both live on one endpoint behind a flag rather than one POST that always
+ * rotated — a double-clicked button must not silently stop the Monday email.
+ */
+export async function issueInboundAddress(replace = false) {
+  const r = await apiClient.post<InboundSettings>(
+    `${BASE}/settings/inbound/address`,
+    null,
+    { params: { replace } },
+  )
+  return r.data
+}
+
+export async function setInboundAllowedSenders(senders: string[]) {
+  const r = await apiClient.put<InboundSettings>(
+    `${BASE}/settings/inbound/allowed-senders`,
+    { allowed_senders: senders },
+  )
+  return r.data
+}

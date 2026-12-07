@@ -839,6 +839,156 @@ def set_data_enabled(
     return {"setting": PAYROLL_DATA_ENABLED, "enabled": bool(enabled), "changed": True}
 
 
+# ─────────────────────────────────────────── card 5: inbound email ───────
+#
+# ⚠️ **`require_admin` ON ALL THREE, MATCHING THE DATA SWITCH RATHER THAN THE
+# UPLOAD CARDS.** Deciding which addresses may send a tenant its payroll is
+# administering the tenant's payroll data, which is the same act as turning the
+# switch on — not a job held alongside reviewing a week. It also keeps the
+# server gate and the page's `adminOnly` route in agreement, which cards 2 and
+# 3 do not (recorded 2026-11-23, still open).
+
+
+def _inbound_payload(db: Session, company) -> dict:
+    """Everything card 5 renders, from one read."""
+    from app.config import settings as app_settings
+
+    address_row = inbound.active_address(db, company.id)
+    messages = inbound.recent_for_tenant(db, company.id, limit=20)
+    return {
+        "domain": app_settings.PAYROLL_INBOUND_DOMAIN,
+        # ⚠️ null until an admin asks for one. An address is CREATED by a
+        # deliberate act, not conjured by looking at the page — a tenant that
+        # never set this up should not acquire a live inbound address because
+        # somebody opened a settings screen.
+        "address": (inbound.address_of(address_row.token)
+                    if address_row is not None else None),
+        "address_created_at": (address_row.created_at.isoformat()
+                               if address_row is not None else None),
+        "allowed_senders": inbound.allowed_senders(company),
+        "max_attachment_bytes": inbound.max_attachment_bytes(company),
+        # The number and how much it is worth travel together.
+        "max_attachment_bytes_provenance":
+            inbound.MAX_ATTACHMENT_BYTES_PROVENANCE,
+        "accepted_extensions": sorted(inbound.ACCEPTED_EXTENSIONS),
+        "messages": [{
+            "id": m.id,
+            "received_at": m.received_at.isoformat() if m.received_at else None,
+            "source": m.source,
+            "from": m.from_address,
+            "subject": m.subject,
+            "outcome": m.outcome,
+            "reason": m.reason,
+            "verdicts": {"spf": m.spf, "dkim": m.dkim, "dmarc": m.dmarc},
+            "attachments": m.attachments or [],
+            "findings": m.findings or [],
+        } for m in messages],
+    }
+
+
+@router.get("/settings/inbound")
+def get_inbound_settings(
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Card 5: the address, the allow-list, and the last 20 messages."""
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    return _inbound_payload(db, company)
+
+
+@router.post("/settings/inbound/address", status_code=201)
+def issue_inbound_address(
+    replace: bool = False,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Create the tenant's inbound address, or replace it.
+
+    ⚠️ **`replace=false` IS IDEMPOTENT AND `replace=true` IS NOT, WHICH IS WHY
+    THEY ARE ONE ENDPOINT WITH A FLAG RATHER THAN TWO VERBS.** Creating is
+    safe to repeat; rotating breaks the address Payentry is configured with and
+    must be asked for explicitly. A single `POST` that always rotated would let
+    a double-clicked button silently stop the Monday email.
+    """
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    before = inbound.active_address(db, company.id)
+    if replace:
+        row = inbound.rotate_address(db, company.id, user_id=current_user.id)
+    else:
+        row = inbound.ensure_address(db, company.id, user_id=current_user.id)
+
+    audit_service.log_action(
+        db, company.id,
+        "payroll_inbound_address_replaced" if replace
+        else "payroll_inbound_address_issued",
+        "payroll_inbound_address", row.id, user_id=current_user.id,
+        # ⚠️ **THE TOKENS ARE NOT LOGGED.** The address is the credential: it
+        # is the only thing standing between the open internet and this
+        # tenant's payroll door, and an audit row is read by more people and
+        # kept longer than the setting it describes. The ids are enough to
+        # reconstruct the sequence.
+        changes={"replaced_address_id": before.id if before else None,
+                 "was_already_present": before is not None})
+    db.commit()
+    return _inbound_payload(db, company)
+
+
+@router.put("/settings/inbound/allowed-senders")
+def set_inbound_allowed_senders(
+    body: dict,
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Replace the allow-list.
+
+    ⚠️ **AN EMPTY LIST IS A VALID, MEANINGFUL VALUE AND IS NOT REFUSED.** It
+    means "accept nothing", which is the default and the right setting for a
+    tenant that has not confirmed Payentry's sending address yet. Rejecting it
+    would leave an admin unable to turn the door back off without an engineer.
+    """
+    senders = body.get("allowed_senders")
+    if not isinstance(senders, list):
+        raise HTTPException(422, {
+            "code": "allowed_senders_not_a_list",
+            "message": ("allowed_senders must be a list of addresses. Send an "
+                        "empty list to accept nothing.")})
+    for entry in senders:
+        text_entry = str(entry).strip()
+        # A full address, or a whole domain written `@payentry.com`. ⚠️ A bare
+        # domain is REFUSED rather than guessed at: `payentry.com` could mean
+        # the address or the domain, and `sender_matches` deliberately does not
+        # substring-match, so accepting it would store a rule that silently
+        # never fires.
+        if not text_entry:
+            continue
+        if text_entry.startswith("@"):
+            if "." not in text_entry[1:] or len(text_entry) < 4:
+                raise HTTPException(422, {
+                    "code": "allowed_sender_malformed",
+                    "message": f"{text_entry} is not a domain. Write a whole "
+                               "domain as @payentry.com."})
+        elif "@" not in text_entry:
+            raise HTTPException(422, {
+                "code": "allowed_sender_malformed",
+                "message": (f"{text_entry} is neither an address nor a "
+                            "domain. Write an address as "
+                            "reports@payentry.com, or a whole domain as "
+                            "@payentry.com.")})
+
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    before = inbound.allowed_senders(company)
+    after = inbound.set_allowed_senders(company, senders)
+    audit_service.log_action(
+        db, company.id, "payroll_inbound_allowed_senders_set",
+        "company", company.id, user_id=current_user.id,
+        changes={"before": before, "after": after})
+    db.commit()
+    return _inbound_payload(db, company)
+
+
 @router.get("/settings/union-form")
 def get_union_form_settings(
     current_user: User = Depends(require_admin),
