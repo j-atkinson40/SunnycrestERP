@@ -2,6 +2,52 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-07 — PAYROLL 6 PHASE 2: an email becomes a week, and the file goes
+
+  **Walked end to end with week 44's REAL exports.** 170 lines, 25 people
+  listed, 18 with hours, **708.61 hours** — the same figure
+  `test_payroll_real_files_local.py`'s golden asserts for the upload path,
+  which is the point of there being one code path. 168 clock events for 17
+  people. Both attachments released, bytes gone, hashes kept.
+
+  ⚠️ **THE DETECTOR'S REAL-FILE CHECK IS NO LONGER A SKIP.** Phase 1 reported
+  it as "a SKIP, not a pass"; all 12 real-file tests now run green. ⚠️ **The
+  files were on this machine the whole time** — an earlier search reported
+  them absent because `~/Downloads` is a symlink into Dropbox and `find` does
+  not follow symlinks without `-L`. CLAUDE.md §11 names that exact failure and
+  I committed it anyway.
+
+  **The walk reproduces a known real-world refusal before it succeeds.**
+  Employee 38 is in the real hours file with no hours and appears nowhere in a
+  year of registers, so the identity check refuses the whole file until a
+  person adds her to the roster. First run: 25 unknown ids (no register
+  loaded). After the real register (1,275 checks — the brief's own figure): 1.
+  After adding 38: imported.
+
+  **`release_parsed` now has exactly one production caller**, in
+  `inbound_import`, after a read that worked. The Phase 1 test asserting it
+  had NONE was removed in the same commit and replaced with one asserting
+  exactly one — deleting the bytes is the irreversible step, and a second path
+  doing it is the thing worth being told about.
+
+  ⚠️ **A DEV-ONLY FILESYSTEM STORE EXISTS** (`PAYROLL_INBOUND_STORAGE=filesystem`),
+  refused when `ENVIRONMENT` is anything but dev/test/local. Without it nobody
+  can exercise the inbound door on a laptop, and a door whose first real test
+  is a live Payentry email is not a door anybody has tested. R2 remains the
+  only store anywhere a real tenant can reach.
+
+  ⚠️ **`RESEND_API_BASE` IS OVERRIDABLE**, defaulting to the real host. A walk
+  drives a real uvicorn and cannot swap `_transport` in-process, so the only
+  way to exercise signature → fetch → decrypt → detect → import → release end
+  to end is to point the fetch at a local stub.
+
+  **Card 5 now says what the import did** and that the file was deleted after
+  reading — an empty storage field otherwise reads as "we lost it".
+
+  **Still not built:** the Focus/note lines of Phase 3 (`hours_expected_by`
+  Monday 09:00 and `payentry_cutoff` Wednesday 17:00, both `assumed`).
+
+
   ## 2026-12-07 — PAYROLL FILE RETENTION: one rule, three states, head `r242`
 
   **James, 2026-12-07 — every payroll file, uploaded or emailed. Keep a file

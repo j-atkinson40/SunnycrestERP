@@ -1128,18 +1128,12 @@ HOURS_FORMAT_KEY = "payentry_employee_hours"
 
 
 def _known_emp_ids(db: Session, tenant_id: str) -> set[str]:
-    """Every employee id the tenant can account for.
+    """⚠️ MOVED TO `roster_coverage.known_emp_ids` on 2026-12-07 so the email
+    import and this route share one definition. Kept as a thin alias because
+    four call sites in this file use the private name."""
+    from app.services.payroll.roster_coverage import known_emp_ids
 
-    ⚠️ **THE REGISTER *OR* THE ROSTER** (James, 2026-11-10). The register
-    alone is not enough: employee 38 is listed in the real hours file with no
-    hours and appears nowhere in a YEAR of registers, so she has to be put on
-    the roster before her week will import. That refusal is the check working.
-    """
-    from_checks = {e for (e,) in db.query(PayrollCheck.emp_id)
-                   .filter(PayrollCheck.tenant_id == tenant_id).distinct().all() if e}
-    from_roster = {e for (e,) in db.query(PayrollReportEmployee.payentry_file_number)
-                   .filter(PayrollReportEmployee.tenant_id == tenant_id).all() if e}
-    return from_checks | from_roster
+    return known_emp_ids(db, tenant_id)
 
 
 #: A year of registers for one licensee is ~2 MB of PDF. 25 allows several

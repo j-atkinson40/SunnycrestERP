@@ -121,3 +121,30 @@ def check_roster_coverage(result, checks, *, week_check_date: date,
                     + (" (listed in the file with no hours)" if listed
                        else " (not in the hours file at all)"))))
     return out
+
+
+def known_emp_ids(db, tenant_id: str) -> set[str]:
+    """Every employee id the tenant can account for.
+
+    ⚠️ **THE REGISTER *OR* THE ROSTER** (James, 2026-11-10). The register
+    alone is not enough: employee 38 is listed in the real hours file with no
+    hours and appears nowhere in a YEAR of registers, so she has to be put on
+    the roster before her week will import. That refusal is the check working.
+
+    ⚠️ **MOVED HERE FROM `payroll_reports._known_emp_ids` ON 2026-12-07, AND
+    THE MOVE IS THE POINT.** The email import needs the same set the upload
+    uses. Copying it would put the definition of "an id we can account for"
+    in two places, and the copy would drift the first time the roster gained a
+    second source — which is precisely the kind of divergence the one-code-path
+    rule exists to prevent. The route now imports this.
+    """
+    from app.models.payroll_report import PayrollCheck, PayrollReportEmployee
+
+    from_checks = {e for (e,) in db.query(PayrollCheck.emp_id)
+                   .filter(PayrollCheck.tenant_id == tenant_id)
+                   .distinct().all() if e}
+    from_roster = {e for (e,) in
+                   db.query(PayrollReportEmployee.payentry_file_number)
+                   .filter(PayrollReportEmployee.tenant_id == tenant_id)
+                   .all() if e}
+    return from_checks | from_roster

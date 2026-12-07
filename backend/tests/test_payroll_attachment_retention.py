@@ -74,13 +74,12 @@ class _Bucket:
 
 
 @pytest.fixture
-def bucket(monkeypatch):
+def bucket():
     b = _Bucket()
-    inbound_storage.set_backend(b.put, b.get)
-    # `discard` goes straight to the R2 client, so it is redirected too —
-    # otherwise a "deleted" test would pass while the object stayed.
-    monkeypatch.setattr(
-        "app.services.legacy_r2_client.delete_object", b.delete)
+    # ⚠️ All three, including delete. Until 2026-12-07 `discard` bypassed
+    # the seam entirely, so a "deleted" test could pass while the object
+    # stayed in the bucket.
+    inbound_storage.set_backend(b.put, b.get, b.delete)
     yield b
     inbound_storage.reset_backend()
 
@@ -296,26 +295,44 @@ def test_parsing_releases_the_bytes_and_keeps_everything_else(db, bucket):
     assert row.sha256 == inbound_storage.sha256(content)
 
 
-def test_nothing_in_phase_1_releases_a_waiting_file():
-    """⚠️ **"NOT CALLED YET" AS A RECORDED FACT RATHER THAN AN UNTESTED GAP.**
+def test_exactly_one_production_path_releases_a_parsed_file():
+    """⚠️ **[REPLACED 2026-12-07 — IT USED TO ASSERT THERE WAS NO CALLER AT
+    ALL, AND IT NAMED THE CONDITION FOR ITS OWN REPLACEMENT.]** The Phase 1
+    version read:
 
-    `release_parsed` is Phase 2's entrance and has no production caller today.
-    If one appears, this fails and the author decides deliberately rather than
-    discovering it.
+        `release_parsed` is Phase 2's entrance and has no production caller
+        today. If one appears, this fails and the author decides deliberately
+        rather than discovering it.
+
+    Phase 2 is that change, and this is the deliberate decision. The guard is
+    kept rather than deleted, narrowed from "none" to "exactly one": deleting
+    the bytes is the irreversible step in the retention rule, and a SECOND
+    path doing it — a cleanup helper, a well-meant retry — is the thing worth
+    being told about. One caller, in the importer, after a read that worked.
     """
-    import pathlib
+    import pathlib as _p
     import subprocess
 
-    root = pathlib.Path(__file__).resolve().parents[1] / "app"
-    # ⚠️ `--include=*.py`. Without it the grep matches a stale `.pyc` and the
-    # test fails on a build artefact rather than on a caller — which is the
-    # instrument answering an adjacent question.
+    root = _p.Path(__file__).resolve().parents[1] / "app"
     hits = subprocess.run(
-        ["grep", "-rn", "--include=*.py", "release_parsed", str(root)],
+        ["grep", "-rn", "--include=*.py", r"release_parsed(", str(root)],
         capture_output=True, text=True).stdout.strip().splitlines()
-    # The definition itself is the only permitted occurrence.
-    offenders = [h for h in hits if "inbound_retention.py" not in h]
-    assert offenders == [], offenders
+    callers = [h for h in hits
+               if "inbound_retention.py" not in h and "def " not in h]
+    assert len(callers) == 1, callers
+    assert "inbound_import.py" in callers[0], callers
+
+
+def test_that_guard_can_actually_fire():
+    """⚠️ A POSITIVE CONTROL. A grep whose pattern matched nothing would
+    satisfy `len(callers) == 1` never — but one that matched everything would
+    satisfy it only by luck, and a reader cannot tell the two apart from a
+    green run. This shows the pattern finds the real call."""
+    import pathlib as _p
+
+    src = (_p.Path(__file__).resolve().parents[1]
+           / "app" / "services" / "payroll" / "inbound_import.py").read_text()
+    assert "release_parsed(" in src
 
 
 # ═══════════════════════════════ encryption at rest ══════════════════════

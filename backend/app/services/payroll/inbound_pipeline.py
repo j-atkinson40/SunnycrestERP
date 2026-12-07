@@ -33,6 +33,7 @@ from app.models.company import Company
 from app.services.payroll import (
     export_sniff,
     inbound,
+    inbound_import,
     inbound_resend,
     inbound_retention,
     inbound_storage,
@@ -79,6 +80,75 @@ def _link_finding(received: Received, *, has_attachments: bool) -> list[dict]:
                    "and not followed; download the report from Payentry and "
                    "upload it."),
     }]
+
+
+def _summary(imported, outcomes) -> str:
+    """One line for the message, not a repeat of every attachment's.
+
+    ⚠️ **THE PER-FILE DETAIL IS RENDERED BESIDE EACH ATTACHMENT ALREADY.**
+    The walk's first screenshot had the card printing the same two sentences
+    twice — once as the message's reason, once per file — which reads as two
+    different facts until you notice they are not. This says what the MESSAGE
+    did; the files speak for themselves.
+    """
+    weeks = sorted({o.week_end_date for o in imported if o.week_end_date})
+    not_read = [o for o in outcomes if not o.imported]
+    parts: list[str] = []
+    if weeks:
+        week = weeks[0]
+        parts.append(f"Week ending {week:%b %-d} arrived: "
+                     + ", ".join(sorted(
+                         (o.recognised_as or "").replace("_", " ")
+                         for o in imported)) + ".")
+    elif imported:
+        parts.append(", ".join(sorted(
+            (o.recognised_as or "").replace("_", " ")
+            for o in imported)) + " imported.")
+    if imported and all(o.duplicate for o in imported):
+        # ⚠️ SAID AT THE MESSAGE LEVEL TOO. "payroll register imported" on a
+        # file we had already read is true and misleading; a person scanning
+        # the log needs to see that nothing new came in.
+        parts.append("Every file had already been imported.")
+    if not_read:
+        parts.append(f"{len(not_read)} not read — see the file below.")
+    return " ".join(parts).strip()
+
+
+def _with_import_outcomes(attachments, outcomes) -> list:
+    """Fold what each import did back onto the message's attachment record.
+
+    ⚠️ Matched on FILENAME, which is the only key both sides hold — and the
+    `.get` default means an attachment with no matching outcome keeps its
+    Phase 1 shape rather than losing fields.
+    """
+    by_name = {o.filename: o.as_dict() for o in outcomes}
+    out = []
+    for a in (attachments or []):
+        merged = dict(a)
+        done = by_name.get(a.get("name"))
+        if done:
+            merged["import"] = {k: v for k, v in done.items()
+                                if k not in ("filename", "recognised_as")}
+            if done.get("imported"):
+                # ⚠️ **THE RECORD MUST AGREE WITH THE CUSTODY ROW.** A
+                # successful read releases the bytes, so this JSON's
+                # `storage_key` is stale the moment it does — and card 5 reads
+                # THIS, not the attachment table. Leaving it would have the
+                # page say a file is stored while the file is gone, which is
+                # the worse direction of the two to be wrong in. Caught by the
+                # walk-through, not by a unit test.
+                merged["storage_key"] = None
+        out.append(merged)
+    return out
+
+
+def _not_read_sentence(outcomes) -> str:
+    """Why an accepted message produced no import, in a person's words."""
+    if not outcomes:
+        return ("Accepted and stored. Nothing on it could be read into a "
+                "week.")
+    return " ".join(f"{o.filename}: {o.detail}" for o in outcomes
+                    if o.detail) or "Accepted and stored."
 
 
 def handle(db: Session, received: Received) -> object:
@@ -337,14 +407,36 @@ def handle(db: Session, received: Received) -> object:
         db.flush()
         return row
 
-    names = ", ".join(sorted({v.recognised_as or "" for v in recognised}))
+    # ── Phase 2: read what was accepted ──────────────────────────────────
+    #
+    # ⚠️ **THE SAME IMPORTERS THE UPLOAD CARD CALLS, IN THE SAME ORDER.** No
+    # new parser and no second path — `inbound_import` only chooses which
+    # importer by what the detector said. A successful read releases the
+    # bytes, which is the retention rule's middle state ending the one way it
+    # is allowed to.
     row.outcome = "accepted"
-    # ⚠️ **THE REASON SAYS WHAT HAS AND HAS NOT HAPPENED.** Phase 1 is the
-    # door: it decides and stores the bytes, and nothing parses them yet. An
-    # "accepted" row with a reason implying the week was filed would be the
-    # response-over-an-empty-table failure in a new place.
-    row.reason = (
-        f"Accepted and stored: {names}. Importing arrives with Phase 2; "
-        "nothing has been filed into a week yet.")
+    row.reason = ""
+    db.flush()
+    outcomes = inbound_import.import_accepted(db, row)
+
+    for o in outcomes:
+        findings.extend(o.findings)
+    row.findings = findings
+    row.attachments = _with_import_outcomes(row.attachments, outcomes)
+
+    imported = [o for o in outcomes if o.imported]
+    if not imported:
+        # ⚠️ ACCEPTED AND NOT READ IS A REAL STATE, NOT A FAILURE. Punches
+        # whose hours have not arrived are waiting on purpose; the bytes stay
+        # held and card 5 says so.
+        row.reason = _not_read_sentence(outcomes)
+        db.flush()
+        return row
+
+    if all(o.duplicate for o in imported):
+        # ⚠️ **NOW REACHABLE.** Phase 1 could not emit this — there was
+        # nothing to compare against — and a test asserted it never did.
+        row.outcome = "duplicate"
+    row.reason = _summary(imported, outcomes)
     db.flush()
     return row

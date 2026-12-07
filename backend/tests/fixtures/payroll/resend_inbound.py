@@ -172,3 +172,9 @@ class FakeStorage:
 
     def get(self, key: str) -> bytes:
         return self.objects[key]
+
+    def delete(self, key: str) -> None:
+        """⚠️ Part of the seam since 2026-12-07 — `discard` used to go
+        straight to R2, so a released attachment's object survived in tests
+        that thought they had swapped storage out."""
+        self.objects.pop(key, None)

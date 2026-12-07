@@ -46,6 +46,27 @@ _canonical_tenant = make_canonical_tenant_fixture()
 
 HOOK = "/api/v1/payroll-inbound/webhooks/resend"
 
+#: The ids the anonymised hours fixture prints. ⚠️ The import REFUSES a file
+#: whose people the tenant cannot account for, so a test of the accepted path
+#: has to put them on the roster first — that refusal is the identity check
+#: working, not an obstacle to route around.
+HOURS_FIXTURE_EMP_IDS = ("14", "17", "20", "22", "36", "38")
+
+
+def _roster(ids=HOURS_FIXTURE_EMP_IDS):
+    """Put the fixture's people on testco's roster."""
+    from app.models.payroll_report import PayrollReportEmployee
+
+    db = _session()
+    try:
+        for emp in ids:
+            db.add(PayrollReportEmployee(
+                tenant_id=TESTCO_ID, payentry_file_number=emp,
+                display_name=f"Fixture {emp}"))
+        db.commit()
+    finally:
+        db.close()
+
 
 @pytest.fixture(scope="module")
 def client():
@@ -163,6 +184,59 @@ def clean_rows():
         db = SessionLocal()
         try:
             from app.models.payroll_inbound import PayrollInboundAttachment
+            from app.models.payroll_report import (
+                PayrollCheck,
+                PayrollCheckLine,
+                PayrollHoursImport,
+                PayrollHoursLine,
+                PayrollRegisterImport,
+                PayrollReportEmployee,
+            )
+            # ⚠️ **THE IMPORTS TOO, SINCE PHASE 2 ACTUALLY IMPORTS.** Without
+            # this a register read in one run makes the next run report
+            # `duplicate` — which is correct behaviour and a broken test, and
+            # it took one confusing failure to see which.
+            # ⚠️ **THE WEEKS THIS SUITE CREATED, AND ONLY THOSE.** Phase 2
+            # actually imports, so an accepted email now leaves a
+            # `payroll_weeks` row behind — which made
+            # `test_payroll_data_switch::test_no_week_was_created_by_the
+            # _refused_upload` fail in a wide selection and pass alone. My
+            # leak, found by running the whole payroll surface rather than
+            # this file. Scoped to the week_end_dates of the imports being
+            # removed so a seeded week belonging to another suite survives.
+            from app.models.payroll_report import (
+                PayrollWeek,
+                PayrollWeekLine,
+            )
+            mine = [w for (w,) in db.query(PayrollHoursImport.week_end_date)
+                    .filter(PayrollHoursImport.tenant_id == TESTCO_ID).all()]
+            if mine:
+                # Week lines hang off the week, not the tenant.
+                week_ids = [w for (w,) in db.query(PayrollWeek.id).filter(
+                    PayrollWeek.tenant_id == TESTCO_ID,
+                    PayrollWeek.week_end_date.in_(mine)).all()]
+                if week_ids:
+                    db.query(PayrollWeekLine).filter(
+                        PayrollWeekLine.week_id.in_(week_ids)).delete(
+                            synchronize_session=False)
+                db.query(PayrollWeek).filter(
+                    PayrollWeek.tenant_id == TESTCO_ID,
+                    PayrollWeek.week_end_date.in_(mine)).delete(
+                        synchronize_session=False)
+            db.query(PayrollHoursLine).filter(
+                PayrollHoursLine.tenant_id == TESTCO_ID).delete()
+            db.query(PayrollHoursImport).filter(
+                PayrollHoursImport.tenant_id == TESTCO_ID).delete()
+            db.query(PayrollCheckLine).filter(
+                PayrollCheckLine.tenant_id == TESTCO_ID).delete()
+            db.query(PayrollCheck).filter(
+                PayrollCheck.tenant_id == TESTCO_ID).delete()
+            db.query(PayrollRegisterImport).filter(
+                PayrollRegisterImport.tenant_id == TESTCO_ID).delete()
+            db.query(PayrollReportEmployee).filter(
+                PayrollReportEmployee.tenant_id == TESTCO_ID,
+                PayrollReportEmployee.payentry_file_number.in_(
+                    HOURS_FIXTURE_EMP_IDS)).delete(synchronize_session=False)
             db.query(PayrollInboundAttachment).filter(
                 PayrollInboundAttachment.tenant_id == TESTCO_ID).delete()
             db.query(InboundPayrollMessage).filter(
@@ -254,7 +328,7 @@ def _one(tenant_id=TESTCO_ID):
 def _wire(fake_resend, storage=None):
     inbound_resend.set_transport(fake_resend)
     store = storage or fx.FakeStorage()
-    inbound_storage.set_backend(store.put, store.get)
+    inbound_storage.set_backend(store.put, store.get, store.delete)
     return store
 
 
@@ -703,71 +777,208 @@ def test_the_size_is_re_measured_on_the_real_bytes(client, switch):
 
 # ══════════════════════════════════════════════════════ acceptance ══════
 
-@pytest.mark.parametrize("label,builder,filename,ctype,expected", [
-    ("employee hours", build_hours, "EmployeeHours.pdf", "application/pdf",
-     "employee_hours_pdf"),
-    ("payroll register", register_fixture.build, "Register.pdf",
-     "application/pdf", "payroll_register_pdf"),
-    ("punch location", build_punch, "Punch.xls", "application/vnd.ms-excel",
-     "punch_location_workbook"),
-])
-def test_each_real_format_report_is_accepted_and_its_bytes_copied(
-        client, switch, label, builder, filename, ctype, expected):
-    """⚠️ THE ATTACHMENTS ARE THE ANONYMISED FIXTURES, NOT PLACEHOLDER BYTES.
-    The last check is `export_sniff.detect` over real content, so
-    `b"fake pdf"` would only ever exercise the refusal path."""
-    _allow(fx.PAYENTRY_SENDER)
-    addr = _address()
+def _send(client, *, builder, filename, ctype, addr, att_id="att_1",
+          email_id="em_1", msg_id="svix_1", storage=None):
+    """One message carrying one real-format attachment, end to end."""
     content = builder()
-    att = fx.attachment("att_1", filename, ctype)
-    store = fx.FakeStorage()
+    att = fx.attachment(att_id, filename, ctype)
+    store = storage or fx.FakeStorage()
     _wire(fx.FakeResend(
-        fetched_body=fx.fetched(to_address=addr,
+        fetched_body=fx.fetched(email_id=email_id, to_address=addr,
                                 attachments=[fx.sized(att, len(content))]),
-        files={"att_1": content}), storage=store)
+        files={att_id: content}), storage=store)
+    r = _post(client, fx.webhook(email_id=email_id, to_address=addr,
+                                 attachments=[att]), msg_id=msg_id)
+    return r, content, store
 
-    r = _post(client, fx.webhook(to_address=addr, attachments=[att]))
-    assert r.status_code == 200
-    assert r.json()["outcome"] == "accepted"
 
-    row = _one()
-    assert row.outcome == "accepted"
-    assert row.tenant_id == TESTCO_ID
-    assert (row.spf, row.dkim, row.dmarc) == ("pass", "pass", "pass")
-    rec = row.attachments[0]
-    assert rec["recognised_as"] == expected
-    assert rec["sha256"] == inbound_storage.sha256(content)
-    assert rec["size"] == len(content)
-
-    # ⚠️ READ BACK FROM STORAGE, not from the response. The hours upload once
-    # reported `stored: 168` over an empty table because the reply counted
-    # what had been ADDED rather than what persisted.
-    assert rec["storage_key"] in store.objects
-
-    # ⚠️ **WHAT REACHED THE BUCKET IS CIPHERTEXT, AND THAT IS ASSERTED BEFORE
-    # THE ROUND TRIP.** Comparing only `fetch(key) == content` would pass just
-    # as well if nothing were encrypted at all, so the negative comes first:
-    # the raw object is not the file.
-    raw = store.objects[rec["storage_key"]]
-    assert raw != content, "the bucket is holding plaintext"
-    assert content[:8] not in raw, "the file's own header reached the bucket"
-    assert inbound_storage.fetch(rec["storage_key"]) == content
-
-    # Accepted and recognised means waiting for the parser — never swept.
+def _attachment_rows(message_id):
     from app.models.payroll_inbound import PayrollInboundAttachment
+
     db = _session()
     try:
-        att = (db.query(PayrollInboundAttachment)
-               .filter(PayrollInboundAttachment.message_id == row.id).one())
-        assert att.state == "held_for_import"
-        assert att.expires_at is None, "a file waiting to be parsed must have "\
-            "no expiry — the sweep's query is bounded by expires_at IS NOT NULL"
-        assert att.sha256 == rec["sha256"]
+        return (db.query(PayrollInboundAttachment)
+                .filter(PayrollInboundAttachment.message_id == message_id)
+                .all())
     finally:
         db.close()
 
-    # ⚠️ AND THE REASON SAYS WHAT HAS *NOT* HAPPENED. Phase 1 is the door.
-    assert "nothing has been filed into a week yet" in row.reason
+
+# ── Phase 2: an accepted file is READ, and the bytes go ─────────────────
+
+def test_the_hours_report_is_imported_and_its_bytes_are_RELEASED(
+        client, switch):
+    """⚠️ **THE WHOLE OF PHASE 2 IN ONE TEST.** Accepted → read by the same
+    importer the upload card calls → the week exists → the held bytes are gone
+    and the hash remains. The last clause is the retention rule's middle state
+    ending the only way it is allowed to."""
+    _allow(fx.PAYENTRY_SENDER)
+    _roster()
+    addr = _address()
+    r, content, store = _send(client, builder=build_hours,
+                              filename="EmployeeHours.pdf",
+                              ctype="application/pdf", addr=addr)
+    assert r.status_code == 200, r.text[:300]
+    row = _one()
+    assert row.outcome == "accepted", row.reason
+
+    # the week was actually filed
+    from app.models.payroll_report import PayrollHoursImport, PayrollWeek
+    db = _session()
+    try:
+        imp = (db.query(PayrollHoursImport)
+               .filter(PayrollHoursImport.tenant_id == TESTCO_ID).all())
+        assert len(imp) == 1, "the hours were not imported"
+        assert imp[0].rows_parsed > 0
+        weeks = (db.query(PayrollWeek)
+                 .filter(PayrollWeek.tenant_id == TESTCO_ID,
+                         PayrollWeek.week_end_date == imp[0].week_end_date)
+                 .all())
+        assert len(weeks) == 1, "no week row for the imported hours"
+    finally:
+        db.close()
+
+    # ⚠️ THE BYTES ARE GONE AND THE HASH REMAINS.
+    att = _attachment_rows(row.id)
+    assert len(att) == 1
+    assert att[0].state == "released"
+    assert att[0].release_reason == "parsed"
+    assert att[0].storage_key is None
+    assert att[0].sha256 == inbound_storage.sha256(content)
+    assert store.objects == {}, "the file is still in the bucket"
+
+
+def test_the_register_is_imported_by_the_same_importer_as_the_card(
+        client, switch):
+    _allow(fx.PAYENTRY_SENDER)
+    addr = _address()
+    r, content, store = _send(client, builder=register_fixture.build,
+                              filename="Register.pdf",
+                              ctype="application/pdf", addr=addr)
+    assert r.status_code == 200
+    row = _one()
+    assert row.outcome == "accepted", row.reason
+
+    from app.models.payroll_report import PayrollCheck, PayrollRegisterImport
+    db = _session()
+    try:
+        imports = (db.query(PayrollRegisterImport)
+                   .filter(PayrollRegisterImport.tenant_id == TESTCO_ID).all())
+        assert len(imports) == 1
+        assert imports[0].checks_inserted > 0
+        # ⚠️ The register's own file hash — r240 — is what makes a re-send a
+        # duplicate rather than a second import.
+        assert imports[0].file_sha256 == inbound_storage.sha256(content)
+        assert db.query(PayrollCheck).filter(
+            PayrollCheck.tenant_id == TESTCO_ID).count() > 0
+    finally:
+        db.close()
+    assert _attachment_rows(row.id)[0].state == "released"
+    assert store.objects == {}
+
+
+def test_the_same_register_sent_twice_is_a_DUPLICATE(client, switch):
+    """⚠️ **THE OUTCOME PHASE 1 COULD NOT REACH.** A test then asserted it was
+    never emitted; this is the commit that makes it reachable, so that test
+    was removed in the same change rather than left to fail later."""
+    _allow(fx.PAYENTRY_SENDER)
+    addr = _address()
+    _send(client, builder=register_fixture.build, filename="Register.pdf",
+          ctype="application/pdf", addr=addr, att_id="a1",
+          email_id="em_1", msg_id="svix_1")
+    _send(client, builder=register_fixture.build, filename="Register.pdf",
+          ctype="application/pdf", addr=addr, att_id="a2",
+          email_id="em_2", msg_id="svix_2")
+
+    rows = _rows()
+    assert len(rows) == 2
+    assert rows[0].outcome == "accepted", rows[0].reason
+    assert rows[1].outcome == "duplicate", rows[1].reason
+    assert "already been imported" in rows[1].reason
+
+
+def test_punches_with_no_hours_WAIT_rather_than_failing(client, switch):
+    """⚠️ A file that cannot be read YET is a file waiting to be read. Its
+    bytes stay held — which is the retention model doing its job, not a
+    special case — and card 5 says so."""
+    _allow(fx.PAYENTRY_SENDER)
+    addr = _address()
+    r, _, store = _send(client, builder=build_punch, filename="Punch.xls",
+                        ctype="application/vnd.ms-excel", addr=addr)
+    assert r.status_code == 200
+    row = _one()
+    assert row.outcome == "accepted"
+    assert "have not arrived yet" in row.reason
+
+    att = _attachment_rows(row.id)[0]
+    assert att.state == "held_for_import", "a waiting file was released"
+    assert att.expires_at is None, "a waiting file must never acquire an expiry"
+    assert att.storage_key in store.objects
+
+
+def test_hours_whose_people_are_unknown_are_NOT_imported_and_keep_their_bytes(
+        client, switch):
+    """⚠️ The identity check refusing is the check WORKING — an id the tenant
+    cannot account for is "correct hours against a person who does not exist".
+    The bytes stay held so the file can be looked at once the roster is fixed.
+    """
+    _allow(fx.PAYENTRY_SENDER)
+    # deliberately NO _roster()
+    addr = _address()
+    r, _, store = _send(client, builder=build_hours,
+                        filename="EmployeeHours.pdf",
+                        ctype="application/pdf", addr=addr)
+    assert r.status_code == 200
+    row = _one()
+    assert row.outcome == "accepted"
+    assert "register or roster" in row.reason
+
+    from app.models.payroll_report import PayrollHoursImport
+    db = _session()
+    try:
+        assert db.query(PayrollHoursImport).filter(
+            PayrollHoursImport.tenant_id == TESTCO_ID).count() == 0
+    finally:
+        db.close()
+    att = _attachment_rows(row.id)[0]
+    assert att.state == "held_for_import"
+    assert att.storage_key in store.objects, "a refused file lost its bytes"
+
+
+def test_a_read_that_fails_does_not_release_the_bytes(client, switch):
+    """⚠️ Releasing on a failed read would destroy the only copy on the
+    strength of a transient error."""
+    _allow(fx.PAYENTRY_SENDER)
+    _roster()
+    addr = _address()
+
+    class Hostile(fx.FakeStorage):
+        def get(self, key):
+            raise RuntimeError("the bucket is unreachable")
+
+    store = Hostile()
+    r, _, _ = _send(client, builder=build_hours, filename="EmployeeHours.pdf",
+                    ctype="application/pdf", addr=addr, storage=store)
+    assert r.status_code == 200
+    row = _one()
+    att = _attachment_rows(row.id)[0]
+    assert att.state == "held_for_import"
+    assert att.storage_key is not None
+    assert "could not be read" in row.reason
+
+
+def test_the_card_sees_what_the_import_did(client, switch):
+    """The message's attachment record carries the import outcome, so card 5
+    can say what happened without a second query."""
+    _allow(fx.PAYENTRY_SENDER)
+    _roster()
+    addr = _address()
+    _send(client, builder=build_hours, filename="EmployeeHours.pdf",
+          ctype="application/pdf", addr=addr)
+    rec = _one().attachments[0]
+    assert rec["import"]["imported"] is True
+    assert rec["import"]["week_end_date"]
+    assert "people" in rec["import"]["detail"]
 
 
 def test_the_storage_key_is_not_guessable_from_the_tenant_and_the_date(
@@ -858,19 +1069,12 @@ def test_the_same_FILE_in_a_different_message_is_a_second_row(client, switch):
     assert all(r.outcome == "accepted" for r in rows)
 
 
-def test_the_duplicate_outcome_is_unreachable_until_phase_2(client, switch):
-    """⚠️ **"NEVER EMITTED" AS A RECORDED FACT RATHER THAN AN UNTESTED GAP.**
-
-    `duplicate` is in the outcome set because the migration declares the whole
-    vocabulary once, but reaching it needs an import to compare against and
-    Phase 1 imports nothing. If a later change starts emitting it, this test
-    fails and the author has to decide deliberately rather than discover it.
-    """
-    from app.services.payroll import inbound_pipeline
-    import inspect
-
-    source = inspect.getsource(inbound_pipeline)
-    assert '"duplicate"' not in source and "'duplicate'" not in source
+# ⚠️ **`test_the_duplicate_outcome_is_unreachable_until_phase_2` WAS REMOVED
+# HERE, DELIBERATELY.** It asserted that `"duplicate"` appeared nowhere in
+# `inbound_pipeline`, so that "never emitted" was a recorded fact rather than
+# an untested gap — and it named the condition for its own removal: Phase 2
+# adding the import that makes the outcome reachable. This is that commit.
+# `test_the_same_register_sent_twice_is_a_DUPLICATE` replaces it.
 
 
 def test_the_log_shows_one_tenant_only_and_never_a_NULL_tenant_row(
