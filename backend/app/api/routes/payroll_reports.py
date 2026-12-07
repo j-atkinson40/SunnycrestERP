@@ -1029,6 +1029,13 @@ async def upload_register(
         # none: every check is a duplicate, nothing is inserted, and "0
         # inserted" with no other number reads as "nothing happened".
         "rates_written": result.rates_written,
+        # ⚠️ **THE FILE, NOT THE CHECKS — r240.** `checks_duplicate` says how
+        # many checks were already here, which is 1,275 on a deliberate
+        # re-upload and says nothing about whether this FILE has been read
+        # before. `duplicate_of` names the earlier import of the same bytes,
+        # or is null. It is a report, never a refusal: re-importing the same
+        # register is how rates reach checks loaded before the rate writer.
+        "duplicate_of": result.duplicate_of,
         "report": result.report,
     }
 

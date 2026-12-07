@@ -511,6 +511,10 @@ class PayrollRegisterImport(Base):
     """
 
     __tablename__ = "payroll_register_imports"
+    __table_args__ = (
+        Index("ix_payroll_register_import_tenant_sha",
+              "tenant_id", "file_sha256"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     tenant_id: Mapped[str] = mapped_column(
@@ -520,6 +524,16 @@ class PayrollRegisterImport(Base):
     uploaded_by_user_id: Mapped[str | None] = mapped_column(
         String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
+    #: ⚠️ sha256 of the bytes — r240. NULL means "imported before this column
+    #: existed", and cannot be backfilled: the PDF is deliberately not stored,
+    #: so the bytes of past imports are gone. NULL must stay distinguishable
+    #: from a digest.
+    #:
+    #: ⚠️ **RECORDED AND REPORTED, NEVER A SHORT-CIRCUIT.** Re-importing the
+    #: same file is a path the product relies on — it is how `rates_written`
+    #: puts rates onto checks loaded before the rate writer existed. Skipping
+    #: on a digest match would delete that.
+    file_sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     #: The name the file arrived under, for tracing an import back to a
     #: download. Not a path: nothing is written to disk.
     filename: Mapped[str] = mapped_column(String(255), nullable=False)

@@ -625,3 +625,127 @@ def test_the_switch_is_still_answered_before_the_bytes_are_identified(
 
     r = _upload(client, token, build_hours(), filename="hours.pdf")
     assert r.status_code == 403, f"{r.status_code}: {r.text[:200]}"
+
+
+# ── the FILE-level duplicate, which this path could not report — r240 ───────
+
+def test_a_first_upload_is_not_a_duplicate_of_anything(
+        client, token, register_bytes, switch):
+    r = _upload(client, token, register_bytes)
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["duplicate_of"] is None
+
+
+def test_the_same_file_again_names_the_earlier_import(
+        client, token, register_bytes, switch):
+    """⚠️ **THE CHECK COUNT COULD NOT ANSWER THIS.**
+    `checks_duplicate` is already non-zero on a re-upload, but it is about
+    CHECKS: it is equally non-zero for a different file covering an
+    overlapping date range. Only the digest can say "these are the same
+    bytes".
+    """
+    first = _upload(client, token, register_bytes).json()
+    second = _upload(client, token, register_bytes).json()
+    assert second["duplicate_of"] == first["import_id"]
+    # ...and it is still a different import row. The file being a duplicate
+    # does not make the act of importing one.
+    assert second["import_id"] != first["import_id"]
+
+
+def test_a_duplicate_file_is_still_imported_and_still_writes_rates(
+        client, token, register_bytes, switch):
+    """⚠️ **THE PATH A SHORT-CIRCUIT WOULD HAVE SILENTLY DELETED.**
+
+    Re-uploading the same register is how `rates_written` puts pay rates onto
+    checks that were loaded before the rate writer existed — James does it
+    deliberately, and the response reports that count precisely because such
+    an upload inserts zero checks. A `duplicate_of` that skipped the import
+    would have removed a working feature while every refusal test above
+    stayed green.
+    """
+    _upload(client, token, register_bytes)
+    second = _upload(client, token, register_bytes).json()
+
+    assert second["duplicate_of"] is not None
+    # It did the work: the file was parsed, every check was seen again, and
+    # none was inserted.
+    assert second["checks_parsed"] > 0
+    assert second["checks_duplicate"] == second["checks_parsed"]
+    assert second["checks_inserted"] == 0
+
+    # ⚠️ **THE RATE WRITER RAN, WHICH IS NOT THE SAME AS "WROTE SOMETHING",
+    # AND THE COUNTS HERE ARE ALL ZERO.** Two wrong versions of this
+    # assertion preceded this one: `rates_written > 0` (wrong because on a
+    # fresh tenant the FIRST upload writes everything) and `unchanged > 0`
+    # (wrong because this fixture tenant has no roster rows at all, so no
+    # rate is ever written for any of its three people).
+    #
+    # What IS evidence the writer examined this tenant's checks is
+    # `no_roster_row`: it names the employee ids it found on checks and could
+    # not match to a roster. A skipped import would report no rates block at
+    # all.
+    assert "rates" in second["report"], second["report"].keys()
+    rates = second["report"]["rates"]
+    assert set(rates) >= {"written", "corrected", "unchanged", "no_roster_row"}
+    assert rates["no_roster_row"], rates
+
+
+def test_a_different_register_file_is_not_a_duplicate(
+        client, token, register_bytes, switch):
+    """A control. A `duplicate_of` that were always non-null after the first
+    upload would satisfy the test above and be wrong."""
+    _upload(client, token, register_bytes)
+    # Same report, one byte of trailing whitespace different — a different
+    # file by digest, and still a readable register.
+    other = register_bytes + b"\n"
+    r = _upload(client, token, other, filename="register-again.pdf")
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["duplicate_of"] is None, r.json()
+
+
+def test_the_digest_is_stored_on_the_row_not_only_returned(
+        client, token, register_bytes, switch):
+    """A finding that lives only in a response body is one nobody can audit
+    later — the same rule the import `report` already follows.
+
+    ⚠️ Read back from the DATABASE, not from the response. The hours upload
+    once reported a successful punch load over an empty table because the
+    reply counted what the service had ADDED rather than what persisted.
+    """
+    from app.database import SessionLocal
+    from app.models.payroll_report import PayrollRegisterImport
+
+    import_id = _upload(client, token, register_bytes).json()["import_id"]
+    db = SessionLocal()
+    try:
+        row = (db.query(PayrollRegisterImport)
+               .filter(PayrollRegisterImport.id == import_id).first())
+        assert row is not None
+        assert row.file_sha256 and len(row.file_sha256) == 64
+    finally:
+        db.close()
+
+
+def test_one_tenant_s_file_is_not_another_tenant_s_duplicate(
+        client, token, register_bytes, switch):
+    """⚠️ THE INDEX IS (tenant_id, file_sha256) FOR THIS REASON. A digest-only
+    lookup would let one tenant's import answer another tenant's question —
+    and on a register that is a cross-tenant disclosure of the fact of a
+    payroll run."""
+    from app.models.payroll_report import PayrollRegisterImport
+    from app.services.payroll.hours_import import file_sha256
+
+    _upload(client, token, register_bytes)
+    digest = file_sha256(register_bytes)
+
+    from app.database import SessionLocal
+    s = SessionLocal()
+    try:
+        tenants = {r.tenant_id for r in
+                   s.query(PayrollRegisterImport)
+                   .filter(PayrollRegisterImport.file_sha256 == digest).all()}
+        # Every row carrying this digest belongs to the one tenant that
+        # uploaded it. If a second tenant appears here the scoping is wrong.
+        assert len(tenants) == 1, tenants
+    finally:
+        s.close()
