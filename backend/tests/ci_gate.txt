@@ -878,3 +878,11 @@ tests/test_payroll_export_identity.py
 tests/test_payroll_inbound_email.py
 tests/test_payroll_inbound_setup_card.py
 tests/test_payroll_refused_upload_leaves_a_record.py
+
+# The calendar-dependent suites (2026-12-07) — six tests across three files
+# went red with NO code change between 2026-11-23 and 2026-12-07, because two
+# suites derived "last month" and one forbade a string that is a prefix of the
+# correct answer for a week crossing a month. This drives the same code paths
+# at frozen dates chosen to be awkward, so the seventh instance fails here —
+# once, naming the calendar — rather than in whichever suite acquires it next.
+tests/test_calendar_dependent_suites.py
