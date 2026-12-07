@@ -9,3 +9,17 @@ pytest==9.0.2
 # Phase 2 that touches a binary format untested in CI. The application never
 # writes .xls, so this must not reach requirements.txt. Payroll 3 Phase 2.
 xlwt>=1.3.0
+
+# ⚠️ TEST-ONLY, and here rather than in requirements.txt deliberately — the
+# application never freezes its own clock. Added 2026-12-07 after six tests
+# across three files went red with no code change, purely because the calendar
+# moved: two suites derived "last month" and asserted literals that only hold
+# for a five-check-date month, and one forbade a string that is a prefix of
+# the correct answer for a week crossing a month. Those suites now pin their
+# month and freeze the date, so WHICH case they exercise is an input rather
+# than an accident of the day CI runs.
+#
+# ⚠️ Freeze with `tick=True` where rows are ordered by their own timestamp — a
+# hard freeze gives every row created inside it the same one. See
+# `test_outgoing_copies`.
+freezegun>=1.5.0

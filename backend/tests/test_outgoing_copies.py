@@ -16,6 +16,7 @@ from decimal import Decimal as D
 
 import pytest
 from fastapi.testclient import TestClient
+from freezegun import freeze_time
 from sqlalchemy import text
 
 from app.main import app
@@ -32,10 +33,41 @@ _canonical_tenant = make_canonical_tenant_fixture()
 HEADERS = {"X-Company-Slug": "testco"}
 BASE = "/api/v1/payroll-reports"
 
-_TODAY = date.today()
-YEAR, MONTH = ((_TODAY.year - 1, 12) if _TODAY.month == 1
-               else (_TODAY.year, _TODAY.month - 1))
+#: ⚠️ **PINNED AND FROZEN, 2026-12-07 — the same defect as
+#: `test_payroll_r115_endpoints`, which see for the full account.** This derived
+#: the month from today and then asserted literals that assume FIVE check dates
+#: (`total_earnings == "10000.00"` is 2 members x 5 checks x 1000.00). October
+#: 2026 has five; November 2026 has four. Green on 2026-11-23, red on
+#: 2026-12-07, with no code change in between.
+YEAR, MONTH = 2026, 10
+EXPECTED_CHECK_DATES = 5
+#: Comfortably past 2026-10-29, the pinned month's last check date.
+FROZEN_TODAY = "2026-11-20"
 SUBJECT = f"{YEAR}-{MONTH:02d}"
+
+
+@pytest.fixture(autouse=True)
+def _frozen_clock():
+    """⚠️ Autouse — a test that reads the real date without mentioning it is
+    the defect being fixed, so opting in per test would leave the next one
+    added here exposed exactly as these were."""
+    # ⚠️ **`tick=True`, AND A TEST FOUND OUT WHY.** A hard freeze gives every
+    # row created inside it the SAME timestamp, so
+    # `test_copies_come_back_NEWEST_FIRST` — which creates three copies in
+    # sequence and asserts `made_at desc` ordering — failed on a frozen clock
+    # while passing on a live one. The DATE is what these tests need pinned;
+    # the sub-second ordering has to keep moving. `tick=True` starts at
+    # FROZEN_TODAY and advances with real elapsed time, so the date holds for
+    # any plausible run length and timestamps stay monotonic.
+    with freeze_time(FROZEN_TODAY, tick=True):
+        yield
+
+
+def test_the_pinned_month_still_has_the_five_check_dates_the_literals_assume():
+    """A positive control on the pinning — see the constant's comment."""
+    dates = check_dates_in(YEAR, MONTH)
+    assert len(dates) == EXPECTED_CHECK_DATES, dates
+    assert date.fromisoformat(FROZEN_TODAY) > max(dates)
 
 
 @pytest.fixture(scope="module")

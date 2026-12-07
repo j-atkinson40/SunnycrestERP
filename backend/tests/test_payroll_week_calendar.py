@@ -10,6 +10,7 @@ from __future__ import annotations
 from datetime import date, datetime, time
 
 import pytest
+from freezegun import freeze_time
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
@@ -304,31 +305,69 @@ def test_the_note_says_NOTHING_about_payroll_while_the_switch_is_off(
 # to a test of the function that produced them.
 
 
+@pytest.mark.parametrize("frozen,shape", [
+    ("2026-12-07", "⚠️ a week that CROSSES a month (Nov 29–Dec 5) — the shape "
+                   "that was red on 2026-12-07"),
+    ("2026-11-18", "a week inside one month (Nov 15–21) — the shape that was "
+                   "green, and the reason the defect hid"),
+])
 def test_the_served_line_carries_TODAYS_wording_and_its_deadline(
-        client, token, switch_on):
+        client, token, switch_on, frozen, shape):
     """⚠️ Compared against the phrasing functions rather than a transcript, so
     this fails when the payload stops matching them rather than only on the one
-    day of the week whose wording someone typed in."""
+    day of the week whose wording someone typed in.
+
+    ⚠️ **[2026-12-07 — RUN AT TWO FROZEN DATES, NOT AT WHATEVER TODAY IS.]**
+    This read the real clock, so WHICH population it exercised depended on the
+    day CI happened to run. Both shapes now run every time, and the clock is
+    the test's input rather than its environment.
+    """
     import json
     from app.services.fragments.platform_defaults import (
         cutoff_words,
         week_range_words,
     )
 
-    payload = _note(client, token)
+    with freeze_time(frozen):
+        payload = _note(client, token)
+        today = date.today()
     items = [i for i in (payload.get("prose") or [])
              if "no hours yet" in json.dumps(i)]
     if not items:
         pytest.skip("testco already holds the current week; this asserts the "
                     "no-hours state")
     item = items[0]
-    w = _desc(date.today())
+    w = _desc(today)
 
     assert week_range_words(w.week_start_date, w.week_end_date) in item["text"]
-    assert cutoff_words(w.cutoff_at, date.today()) in item["text"]
-    # ⚠️ "Nov 8–Nov 14" must be GONE, not merely joined by the new form.
-    assert f"{w.week_start_date:%b} {w.week_start_date.day}–{w.week_end_date:%b}" \
-        not in item["text"], item["text"]
+    assert cutoff_words(w.cutoff_at, today) in item["text"]
+
+    # ⚠️ **[CORRECTED 2026-12-07 — THE OLD CHECK WAS RIGHT FOR ONE POPULATION
+    # AND APPLIED TO BOTH.]** It read, in full:
+    #
+    #     # "Nov 8–Nov 14" must be GONE, not merely joined by the new form.
+    #     assert f"{start:%b} {start.day}–{end:%b}" not in item["text"]
+    #
+    # For a week inside one month that forbids "Nov 15–Nov", which is absent
+    # from the correct "Nov 15–21" — green. For a week that CROSSES a month it
+    # forbids "Nov 29–Dec", which is a PREFIX OF THE CORRECT ANSWER
+    # "Nov 29–Dec 5" — red, on working code, in roughly four weeks a year.
+    # Green on 2026-11-23, red on 2026-12-07, nothing changed in between.
+    #
+    # The real property is that the month name is not repeated when it does
+    # not need to be, and that is a different assertion per population.
+    one_month = ((w.week_start_date.year, w.week_start_date.month)
+                 == (w.week_end_date.year, w.week_end_date.month))
+    if one_month:
+        # The doubled form must be gone: "Nov 8–Nov 14".
+        assert f"{w.week_start_date:%b} {w.week_start_date.day}–" \
+               f"{w.week_end_date:%b}" not in item["text"], item["text"]
+    else:
+        # Crossing a month, BOTH names are required — so the collapsed form
+        # "Nov 29–5" would be the defect here, and the second name must appear.
+        assert f"{w.week_start_date:%b} {w.week_start_date.day}–" \
+               f"{w.week_end_date.day}" not in item["text"], item["text"]
+        assert f"{w.week_end_date:%b}" in item["text"], item["text"]
 
     # The link names the act, and the deadline travels with the prompt.
     assert item["action_label"] == "Upload hours", item
