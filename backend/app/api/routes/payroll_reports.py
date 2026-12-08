@@ -758,6 +758,86 @@ def monthly_remittance(
     }
 
 
+@router.post("/weeks/{week_id}/new-people/{emp_id}", status_code=201)
+def admit_new_person(
+    week_id: str,
+    emp_id: str,
+    body: dict | None = None,
+    current_user: User = Depends(require_permission(PAYROLL_UPLOAD)),
+    db: Session = Depends(get_db),
+):
+    """Answer the Focus's "new person — add to the roster?" question.
+
+    ⚠️ **ANSWERING IS THE ACT.** It puts them on the roster AND releases the
+    hours that were held because they were not on it. A roster row alone would
+    leave the week still missing their hours, silently, with the question gone.
+
+    ⚠️ `payroll.upload`, not admin — the same gate as loading the week. This is
+    part of reading Monday's hours, not administering the tenant, and the
+    person doing it is the person looking at the week.
+    """
+    from app.services.payroll import new_person
+
+    body = body or {}
+    week = _get_week(db, week_id, current_user.company_id)
+    company = db.query(Company).filter(
+        Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+
+    def _as_date(value):
+        if not value:
+            return None
+        try:
+            return date.fromisoformat(str(value))
+        except ValueError as exc:
+            raise HTTPException(422, {
+                "code": "bad_date",
+                "message": f"{value!r} is not a date in YYYY-MM-DD form."
+            }) from exc
+
+    is_union = bool(body.get("is_union_member"))
+    hire_date = _as_date(body.get("hire_date"))
+    union_join_date = _as_date(body.get("union_join_date"))
+
+    try:
+        result = new_person.admit(
+            db, tenant_id=current_user.company_id, emp_id=emp_id,
+            week_end_date=week.week_end_date,
+            display_name=body.get("display_name"),
+            hire_date=hire_date, is_union_member=is_union,
+            union_join_date=union_join_date)
+    except ValueError as exc:
+        # 422: the request is well formed and the refusal is a stated one —
+        # there are no held hours for this person in this week.
+        raise HTTPException(422, {"code": "nothing_held",
+                                  "message": str(exc)}) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_new_person_admitted",
+        "payroll_report_employee", result.employee_id,
+        user_id=current_user.id,
+        changes={"emp_id": emp_id,
+                 "week_end_date": str(week.week_end_date),
+                 "hours_released": result.hours_released,
+                 "is_union_member": is_union,
+                 "hire_date": str(hire_date) if hire_date else None})
+    db.commit()
+    return {
+        "emp_id": result.emp_id,
+        "employee_id": result.employee_id,
+        "week_lines_written": result.week_lines_written,
+        "hours_released": result.hours_released,
+        # ⚠️ The probation end date is DERIVED, not typed, so the same
+        # arithmetic produces it for everybody. Null when not a union job.
+        "union_join_date": (str(union_join_date or hire_date)
+                            if is_union else None),
+        # What the Focus should now show — empty if that was the last one.
+        "still_pending": new_person.pending_for_week(
+            db, tenant_id=current_user.company_id,
+            week_end_date=week.week_end_date),
+    }
+
+
 @router.post("/weeks/{week_id}/approve")
 def approve(
     week_id: str,

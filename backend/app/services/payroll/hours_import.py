@@ -116,7 +116,8 @@ def import_hours(db: Session, *, tenant_id: str, content: bytes, filename: str,
     report = validate_import(parsed, expected_week_end=week_end_date,
                              known_emp_ids=known_emp_ids, checks=checks)
     shaped = {
-        "findings": [{"kind": f.kind, "detail": f.detail, "blocking": f.blocking}
+        "findings": [{"kind": f.kind, "detail": f.detail,
+                      "blocking": f.blocking, "data": f.data}
                      for f in report.findings],
         "by_kind": report.by_kind(),
         "hours_by_pay_type": {k: str(v) for k, v in
@@ -225,9 +226,18 @@ def _write_week(db: Session, *, tenant_id: str, parsed, week_end_date: date,
     for emp_id, lines in sorted(per_emp.items(), key=lambda kv: (len(kv[0]), kv[0])):
         employee = roster.get(emp_id)
         if employee is None:
-            # Unreachable in practice: `validate_identity` blocks an unknown id
-            # before this runs. Kept because "unreachable" is a claim about
-            # today's callers, not about the function.
+            # ⚠️ **[THIS COMMENT SAID "UNREACHABLE IN PRACTICE" UNTIL
+            # 2026-12-07, AND IT IS NOW THE MECHANISM.]** It read: "Unreachable
+            # in practice: `validate_identity` blocks an unknown id before this
+            # runs. Kept because 'unreachable' is a claim about today's
+            # callers, not about the function." The caller changed — an unknown
+            # id with hours and a plausible name no longer blocks — and this
+            # line is exactly what HOLDS that person's hours: the raw lines are
+            # stored, no week line is written, so no figure counts somebody
+            # nobody has confirmed. `admit_new_person` writes it later.
+            #
+            # The old comment's own caveat is why it survived the change
+            # intact: it was a claim about callers, and the callers moved.
             continue
         buckets = _bucket_totals(lines)
         db.add(PayrollWeekLine(
