@@ -18,6 +18,7 @@ from app.models.payroll_report import (
     PayrollWeekLine,
     PayrollWeekResult,
 )
+from app.models.payroll_question_grant import PayrollQuestionGrant
 from app.models.payroll_inbound import (
     ACCEPTING_OUTCOMES,
     OUTCOMES,
@@ -536,6 +537,7 @@ __all__ = [
     "InboundPayrollMessage",
     "PayrollInboundAddress",
     "PayrollInboundAttachment",
+    "PayrollQuestionGrant",
     "RELEASE_REASONS",
     "RETENTION_STATES",
     "RETRY_RETENTION_DAYS",

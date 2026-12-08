@@ -48,6 +48,13 @@ const setupApi = vi.hoisted(() => ({
   getInboundSettings: vi.fn(),
   issueInboundAddress: vi.fn(),
   setInboundAllowedSenders: vi.fn(),
+  // ⚠️ Added with card 6 (Tom's hours questions, PR A), and the comment two
+  // blocks up predicted this one too: 59 of this file's 65 tests went red at
+  // once when the page grew these calls and the mock did not have them. Third
+  // time the explicit mock has caught a new page call rather than rendering
+  // nothing in silence, which is why the list stays explicit.
+  getHoursQuestions: vi.fn(),
+  setHoursQuestionsTo: vi.fn(),
 }))
 vi.mock("@/lib/payroll/setup-api", () => setupApi)
 
@@ -117,6 +124,30 @@ const INBOUND_WITH_ADDRESS = {
   allowed_senders: ["reports@payentry.com"],
 }
 
+const HOURS_QUESTIONS_USERS = [
+  { user_id: "u-tom", name: "Tom Dalton", email: "tom@sunnycrest.example.com",
+    can_answer: true },
+  { user_id: "u-pat", name: "Pat Reilly", email: "pat@sunnycrest.example.com",
+    can_answer: false },
+]
+
+const HOURS_QUESTIONS_NOBODY = {
+  default_user_id: null,
+  default_user_name: null,
+  default_user_active: false,
+  default_user_can_answer: false,
+  users: HOURS_QUESTIONS_USERS,
+  permission_key: "payroll.hours_answer",
+}
+
+const HOURS_QUESTIONS_TOM = {
+  ...HOURS_QUESTIONS_NOBODY,
+  default_user_id: "u-tom",
+  default_user_name: "Tom Dalton",
+  default_user_active: true,
+  default_user_can_answer: true,
+}
+
 beforeEach(() => {
   // The union-form card reads its settings on mount in every test that
   // renders the page; unresolved, it would warn about an un-awaited promise
@@ -139,6 +170,12 @@ beforeEach(() => {
   })
   // ⚠️ Card 5's default is the HONEST empty state: no address issued and an
   // empty allow-list, which is what a tenant that has never set this up holds.
+  // ⚠️ Card 6's default is the honest empty state too: NOBODY is set, which is
+  // what every tenant holds until an admin picks somebody. `users` carries two
+  // people so the picker has something to show and so "cannot answer yet" has
+  // a case — a one-entry list could not tell the two apart.
+  setupApi.getHoursQuestions.mockResolvedValue(HOURS_QUESTIONS_NOBODY)
+  setupApi.setHoursQuestionsTo.mockResolvedValue(HOURS_QUESTIONS_TOM)
   setupApi.getInboundSettings.mockResolvedValue(INBOUND_EMPTY)
   setupApi.issueInboundAddress.mockResolvedValue(INBOUND_WITH_ADDRESS)
   setupApi.setInboundAllowedSenders.mockResolvedValue(INBOUND_WITH_ADDRESS)
@@ -1352,5 +1389,161 @@ describe("card 5 · inbound email", () => {
     render(<PayrollSetup />)
     await screen.findByTestId("setup-inbound")
     expect(screen.queryByTestId("inbound-blocked")).not.toBeInTheDocument()
+  })
+})
+
+// ── (6) where hours questions go ─────────────────────────────────────────────
+
+describe("where hours questions go", () => {
+  it("⚠️ NOBODY set is shown as a real choice with its consequence", async () => {
+    /* Empty is a configuration here, not a gap — James, 2026-12-08: "Empty
+       means Susan has to pick each time." A placeholder like "Select…" would
+       read as unfinished setup and invite somebody to pick arbitrarily. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    render(<PayrollSetup />)
+
+    const nobody = await screen.findByTestId("hq-nobody")
+    // ⚠️ The line must say empty is FINISHED, not merely restate the option
+    // above it. "Susan picks each time" appears in the option already.
+    expect(nobody).toHaveTextContent(/complete setting rather than a step left undone/i)
+    const select = screen.getByTestId("hq-select") as HTMLSelectElement
+    expect(select.value).toBe("")
+    expect(screen.getByRole("option", { name: /Nobody — Susan picks each time/ }))
+      .toBeInTheDocument()
+  })
+
+  it("lists every active person, and marks who cannot answer yet", async () => {
+    /* ⚠️ The list is NOT filtered to permission-holders. Any active user may be
+       asked one time, so filtering would hide the person Susan wants; the gap
+       is labelled instead. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    render(<PayrollSetup />)
+    await screen.findByTestId("hq-select")
+
+    expect(screen.getByRole("option", { name: "Tom Dalton" })).toBeInTheDocument()
+    expect(
+      screen.getByRole("option", { name: /Pat Reilly — cannot answer yet/ }),
+    ).toBeInTheDocument()
+  })
+
+  it("saves the person picked and says where questions now go", async () => {
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    render(<PayrollSetup />)
+    const select = await screen.findByTestId("hq-select")
+
+    fireEvent.change(select, { target: { value: "u-tom" } })
+    fireEvent.click(screen.getByTestId("hq-save"))
+
+    const said = await screen.findByTestId("hq-outcome")
+    expect(said).toHaveTextContent("Hours questions go to Tom Dalton.")
+    expect(setupApi.setHoursQuestionsTo).toHaveBeenCalledWith("u-tom")
+  })
+
+  it("⚠️ clearing sends null, and says Susan picks each time", async () => {
+    /* The one write that must not be mistaken for "no change": clearing is a
+       decision with a consequence, and `""` must reach the server as a clear
+       rather than as an unset field. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.getHoursQuestions.mockResolvedValue(HOURS_QUESTIONS_TOM)
+    setupApi.setHoursQuestionsTo.mockResolvedValue(HOURS_QUESTIONS_NOBODY)
+    render(<PayrollSetup />)
+    const select = await screen.findByTestId("hq-select")
+    expect((select as HTMLSelectElement).value).toBe("u-tom")
+
+    fireEvent.change(select, { target: { value: "" } })
+    fireEvent.click(screen.getByTestId("hq-save"))
+
+    const said = await screen.findByTestId("hq-outcome")
+    expect(said).toHaveTextContent("Nobody is set. Susan picks someone each time.")
+    expect(setupApi.setHoursQuestionsTo).toHaveBeenCalledWith(null)
+  })
+
+  it("Save is inert until something is actually changed", async () => {
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.getHoursQuestions.mockResolvedValue(HOURS_QUESTIONS_TOM)
+    render(<PayrollSetup />)
+    await screen.findByTestId("hq-select")
+    expect(screen.getByTestId("hq-save")).toBeDisabled()
+  })
+
+  it("⚠️ a person who is SET but cannot answer is named, with the remedy", async () => {
+    /* The state an admin lands in by doing this card before the roles screen.
+       Silence here would route every question into a hole. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.getHoursQuestions.mockResolvedValue({
+      ...HOURS_QUESTIONS_TOM,
+      default_user_can_answer: false,
+    })
+    render(<PayrollSetup />)
+
+    const warn = await screen.findByTestId("hq-cannot-answer")
+    expect(warn).toHaveTextContent("Tom Dalton cannot answer yet")
+    expect(warn).toHaveTextContent("payroll.hours_answer")
+    expect(warn).toHaveTextContent(/hours and punches only, never pay/i)
+    expect(screen.queryByTestId("hq-gone")).toBeNull()
+  })
+
+  it("⚠️ a person who has LEFT is a different sentence from one who cannot answer", async () => {
+    /* Two facts with two remedies: pick somebody else, versus grant the
+       permission. One "something is wrong" line would leave the admin with no
+       next step — and a blank name would be the only other sign of either.
+
+       ⚠️ AND THEY ARE MUTUALLY EXCLUSIVE, which is what this pins. A departed
+       person also has `can_answer: false`, so a card that rendered both would
+       tell an admin to grant a permission to somebody who has left. My first
+       version of this test asserted both lines were present and was wrong
+       about the product rather than finding a bug in it. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.getHoursQuestions.mockResolvedValue({
+      ...HOURS_QUESTIONS_TOM,
+      default_user_active: false,
+      default_user_can_answer: false,
+    })
+    render(<PayrollSetup />)
+
+    const gone = await screen.findByTestId("hq-gone")
+    expect(gone).toHaveTextContent(/no longer an active user/i)
+    expect(gone).toHaveTextContent(/Pick somebody else/i)
+    expect(screen.queryByTestId("hq-cannot-answer")).toBeNull()
+  })
+
+  it("⚠️ an UNREADABLE setting is not rendered as empty", async () => {
+    /* Empty is a real answer on this card, which is exactly why a failed read
+       must not look like one. Same rule as the data switch above. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.getHoursQuestions.mockRejectedValue(new Error("nope"))
+    render(<PayrollSetup />)
+
+    const bad = await screen.findByTestId("hq-unreadable")
+    expect(bad).toHaveTextContent(/could not be read/i)
+    expect(screen.queryByTestId("hq-select")).toBeNull()
+    expect(screen.queryByTestId("hq-nobody")).toBeNull()
+  })
+
+  it("⚠️ the switch being OFF does not block this setting", async () => {
+    /* Routing is independent of whether hours have been loaded. The card says
+       there is nothing to ask about yet AND still lets the admin set it, so
+       the two steps can be done in either order. */
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: false })
+    render(<PayrollSetup />)
+
+    const blocked = await screen.findByTestId("hq-blocked")
+    expect(blocked).toHaveTextContent(/still safe to set/i)
+    expect(screen.getByTestId("hq-select")).toBeEnabled()
+  })
+
+  it("a refused save is reported in the server's own words", async () => {
+    setupApi.getDataEnabled.mockResolvedValue({ setting: "x", enabled: true })
+    setupApi.setHoursQuestionsTo.mockRejectedValue({
+      response: { status: 422, data: { detail: "That is not an active user of this company." } },
+    })
+    render(<PayrollSetup />)
+    const select = await screen.findByTestId("hq-select")
+
+    fireEvent.change(select, { target: { value: "u-tom" } })
+    fireEvent.click(screen.getByTestId("hq-save"))
+
+    const said = await screen.findByTestId("hq-outcome")
+    expect(said).toHaveTextContent("That is not an active user of this company.")
   })
 })

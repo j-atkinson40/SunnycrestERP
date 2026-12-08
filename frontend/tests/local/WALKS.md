@@ -152,23 +152,23 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "register-backfill-walkthrough.spec.ts",
     "what": "Card 2's reply on the upload that inserts NOTHING: every check a duplicate, and the rate count the only number that says the backfill worked. The page had no walk at all until #53's rates_written reached no surface.",
-    "verified_on": "2026-12-07",
-    "verified_at_commit": "5f5f3c967c38f96ca0ac3bfa68e63e8ee8786c99",
+    "verified_on": "2026-12-08",
+    "verified_at_commit": "05758bb6a6ab87d0e09496b9ef2025012d4f57aa",
     "fingerprints": {
       "src/lib/payroll/focus-api.ts": "74c5397b5ea382a6aa3a04ec6437f8fc39955b7cc3bda7902b47b4de29180f68",
-      "src/lib/payroll/setup-api.ts": "a0bfaf2439a596cf4ed8e5a6e04af140acb854087b04a09b5c2173210bdbee07",
-      "src/pages/payroll/payroll-setup.tsx": "ae53627753e4b80723a02992961c96bf7a1adf73cbb7776408aba9d238db6eb8",
+      "src/lib/payroll/setup-api.ts": "942d714c6ac26637c26f0656d3f193839017dae873fd3dccd6cedece1f7c90b1",
+      "src/pages/payroll/payroll-setup.tsx": "31318abbede02488040c12bfc120a777c5daea03eee592ccf083c8bfc51ee625",
       "tests/local/register-backfill-walkthrough.spec.ts": "99edf39e1de1995259172b20b8c3a2feddf5cb8e3742f51f05ad45e2684735a6"
     }
   },
   {
     "walk": "payroll-inbound-walkthrough.spec.ts",
     "what": "Payentry's email becomes a week: a Svix-signed webhook carrying week 44's REAL exports (never committed) -> card 5 says accepted and what it imported -> the week is on the payroll page -> the files are released and their fingerprints kept. 170 lines, 25 people, 708.61 hours - the same figure the upload path's golden asserts, which is the point.",
-    "verified_on": "2026-12-07",
-    "verified_at_commit": "5f5f3c967c38f96ca0ac3bfa68e63e8ee8786c99",
+    "verified_on": "2026-12-08",
+    "verified_at_commit": "05758bb6a6ab87d0e09496b9ef2025012d4f57aa",
     "fingerprints": {
-      "src/lib/payroll/setup-api.ts": "a0bfaf2439a596cf4ed8e5a6e04af140acb854087b04a09b5c2173210bdbee07",
-      "src/pages/payroll/payroll-setup.tsx": "ae53627753e4b80723a02992961c96bf7a1adf73cbb7776408aba9d238db6eb8",
+      "src/lib/payroll/setup-api.ts": "942d714c6ac26637c26f0656d3f193839017dae873fd3dccd6cedece1f7c90b1",
+      "src/pages/payroll/payroll-setup.tsx": "31318abbede02488040c12bfc120a777c5daea03eee592ccf083c8bfc51ee625",
       "tests/local/payroll-inbound-walkthrough.spec.ts": "a58b3c40f77edac0c8c4061c3d29c17837b7012a3a777f885f35d0c3378eb703"
     }
   },

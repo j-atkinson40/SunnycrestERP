@@ -60,6 +60,9 @@ import {
   issueInboundAddress,
   setInboundAllowedSenders,
   type InboundSettings,
+  getHoursQuestions,
+  setHoursQuestionsTo,
+  type HoursQuestionsSettings,
 } from "@/lib/payroll/setup-api"
 
 /** `null` = loading, `false` = could not load. Three states, never two — a
@@ -1242,6 +1245,171 @@ function UnionFormCard({ enabled }: { enabled: boolean | null }) {
   )
 }
 
+// ─── (6) where hours questions go ────────────────────────────────────────────
+
+/**
+ * ⚠️ **THIS CARD ROUTES QUESTIONS; IT DOES NOT GRANT ANYTHING.** Being the
+ * default person and being able to answer are two separate facts, kept
+ * separate on purpose: the permission is granted on the roles screen, per user,
+ * and this card only says where the questions go. So it must be able to say
+ * "Tom is set, and Tom cannot answer yet" — which is exactly the state an admin
+ * lands in if they do this step first.
+ */
+function HoursQuestionsCard({ enabled }: { enabled: boolean | null }) {
+  const [loaded, setLoaded] = useState<Loaded<HoursQuestionsSettings>>(null)
+  const [choice, setChoice] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null)
+
+  useEffect(() => {
+    let alive = true
+    getHoursQuestions()
+      .then((v) => alive && setLoaded(v))
+      .catch(() => alive && setLoaded(false))
+    return () => {
+      alive = false
+    }
+  }, [])
+
+  const settings = loaded === null || loaded === false ? null : loaded
+  // ⚠️ The select is UNCONTROLLED-until-touched: `choice === null` means the
+  // admin has not picked anything this visit, so it shows what is stored. A
+  // `useState(settings?.default_user_id)` initialiser would freeze at the
+  // first render, when settings is still null, and show "Nobody" over a
+  // tenant that has somebody set.
+  const selected = choice ?? settings?.default_user_id ?? ""
+  const dirty = settings !== null && selected !== (settings.default_user_id ?? "")
+
+  async function save() {
+    if (!dirty) return
+    setBusy(true)
+    setSaid(null)
+    try {
+      const next = await setHoursQuestionsTo(selected || null)
+      setLoaded(next)
+      setChoice(null)
+      setSaid({
+        ok: true,
+        text: next.default_user_id
+          ? `Hours questions go to ${next.default_user_name}.`
+          : "Nobody is set. Susan picks someone each time.",
+      })
+    } catch (e) {
+      setSaid({ ok: false, text: failureText(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <section
+      aria-label="Hours questions recipient"
+      data-testid="setup-hours-questions"
+      className={CARD}
+    >
+      <h2 className="text-h4 text-content-strong">
+        6 · Hours questions go to
+      </h2>
+      <p className="mt-2 text-body-sm text-content-muted">
+        When Susan asks about someone&rsquo;s hours, the question lands in this
+        person&rsquo;s triage. She can still ask somebody else one time.
+      </p>
+
+      {/* `=== false`, not `!enabled` — see card 4's note. */}
+      {enabled === false && (
+        <p className="mt-3 text-body text-content-base" data-testid="hq-blocked">
+          Payroll data is off for this company, so there are no hours to ask
+          about yet. Turn it on above first. This setting is still safe to set.
+        </p>
+      )}
+
+      {loaded === null ? (
+        <p className="mt-3 text-body text-content-muted">Reading the setting…</p>
+      ) : loaded === false ? (
+        <p className="mt-3 text-body text-status-error" data-testid="hq-unreadable">
+          This setting could not be read, so what it holds is unknown. It is not
+          shown as empty, because empty is a real answer here and this is not
+          it.
+        </p>
+      ) : settings === null ? null : (
+        <div className="mt-4 space-y-3">
+          <label className="block">
+            <span className="text-body-sm text-content-base">Default person</span>
+            <select
+              value={selected}
+              disabled={busy}
+              aria-label="Default person for hours questions"
+              data-testid="hq-select"
+              onChange={(e) => setChoice(e.target.value)}
+              className="mt-1 block w-full border-b border-border-base bg-transparent
+                         py-1 text-body text-content-strong"
+            >
+              {/* ⚠️ NOT A PLACEHOLDER — "Nobody" is a choice with a stated
+                  consequence, and the one this tenant starts in. */}
+              <option value="">Nobody — Susan picks each time</option>
+              {settings.users.map((u) => (
+                <option key={u.user_id} value={u.user_id}>
+                  {u.name}
+                  {u.can_answer ? "" : " — cannot answer yet"}
+                </option>
+              ))}
+            </select>
+            <span className="text-caption text-content-subtle">
+              Any active person can be picked. Asking is what lets them see that
+              one person&rsquo;s hours for that one week.
+            </span>
+          </label>
+
+          {/* The three states the server reports separately, each with its own
+              next step. ⚠️ A single "something is wrong" line here would leave
+              the admin with nothing to do. */}
+          {settings.default_user_id && !settings.default_user_active && (
+            <p className="text-body-sm text-status-error" data-testid="hq-gone">
+              The person set here is no longer an active user. Pick somebody
+              else.
+            </p>
+          )}
+          {settings.default_user_id &&
+            settings.default_user_active &&
+            !settings.default_user_can_answer && (
+              <p
+                className="text-body-sm text-status-error"
+                data-testid="hq-cannot-answer"
+              >
+                {settings.default_user_name} cannot answer yet. Give them{" "}
+                <span className="font-plex-mono">{settings.permission_key}</span>{" "}
+                on the roles screen — hours and punches only, never pay.
+              </p>
+            )}
+          {!settings.default_user_id && (
+            <p className="text-body-sm text-content-muted" data-testid="hq-nobody">
+              {/* ⚠️ This line must ADD something to the option above it, which
+                  already says "Susan picks each time". Saying that twice reads
+                  as unfinished setup; what it says instead is that empty is a
+                  finished state, which is the thing an admin needs to know
+                  before leaving this card alone. */}
+              Nobody is set. Susan picks from this list each time she asks,
+              which is a complete setting rather than a step left undone.
+            </p>
+          )}
+
+          <button
+            type="button"
+            disabled={busy || !dirty}
+            data-testid="hq-save"
+            onClick={save}
+            className="text-body-sm underline underline-offset-2 disabled:opacity-50"
+          >
+            Save
+          </button>
+        </div>
+      )}
+
+      {said && <Outcome ok={said.ok} testId="hq-outcome">{said.text}</Outcome>}
+    </section>
+  )
+}
+
 export default function PayrollSetup() {
   const [sw, setSw] = useState<Loaded<DataSwitchState>>(null)
 
@@ -1266,8 +1434,9 @@ export default function PayrollSetup() {
         <h1 className="text-h1 text-content-strong">Payroll setup</h1>
         <p className="text-body text-content-muted">
           Four steps, in order, done once per company. After them Susan's
-          payroll screens show real figures instead of “no hours yet”, and the
-          fifth card lets Payentry deliver the reports itself.
+          payroll screens show real figures instead of “no hours yet”, the
+          fifth card lets Payentry deliver the reports itself, and the sixth
+          says who her hours questions go to.
         </p>
       </header>
 
@@ -1276,6 +1445,7 @@ export default function PayrollSetup() {
       <RosterCard enabled={enabled} />
       <UnionFormCard enabled={enabled} />
       <InboundEmailCard enabled={enabled} />
+      <HoursQuestionsCard enabled={enabled} />
     </div>
   )
 }
