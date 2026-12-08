@@ -58,6 +58,7 @@ from app.models.payroll_report import (
 )
 from app.models.user import User
 from app.services.payroll import service as payroll_service
+from app.services.payroll import hours_answer
 from app.services.payroll import week_focus
 from app.services.payroll import export_sniff
 from app.services.payroll import inbound
@@ -116,6 +117,12 @@ PAYROLL_WRITE = "payroll.approve"
 #: tenant-wide, and while it is off NO upload works for anyone, admin included.
 #: Uploading a week against a tenant whose switch is already on is routine work.
 PAYROLL_UPLOAD = "payroll.upload"
+
+#: ⚠️ **A SIBLING OF THE THREE ABOVE, NOT A DEGREE OF THEM.** `view`, `approve`
+#: and `upload` all see the week's pay. This one sees hours and punches for the
+#: people in questions put to its holder, and is refused every endpoint gated on
+#: the other three. See `app/services/payroll/hours_answer.py`.
+PAYROLL_HOURS_ANSWER = hours_answer.HOURS_ANSWER
 
 
 def _get_week(db: Session, week_id: str, tenant_id: str) -> PayrollWeek:
@@ -2700,3 +2707,177 @@ def post_week_decision(
     db.commit()
     return {"id": row.id, "finding_key": row.finding_key,
             "outcome": row.outcome, "note": row.note}
+
+
+# ───────────────────────────────────── answering a payroll question (PR A)
+#
+# ⚠️ **A SEPARATE SURFACE, AND THAT IS THE WHOLE SECURITY ARGUMENT.** James,
+# 2026-12-08: *"The server leaves pay out of every response it sends to this
+# permission; hiding fields in the UI isn't enough."* The way that is satisfied
+# is not by redacting the rich panes on the way out — it is that an
+# `hours_answer` holder cannot reach them. These two endpoints serve
+# `timecard_pane`, which has never carried a rate or a dues figure, and
+# `assert_pay_free` re-derives that from the bytes before either returns.
+#
+# ⚠️ **THE DATA SWITCH IS NOT RE-ASSERTED HERE, MATCHING THE OTHER READS.**
+# `assert_payroll_data_enabled` guards writes only; `data_gate.py` records that
+# asymmetry as deliberate rather than unnoticed. A tenant whose switch is off has
+# no hours to read, so the answerer sees an empty scope either way.
+
+
+def _answer_scope_or_403(db: Session, user: User, emp_id: str,
+                         week_end_date) -> None:
+    """Refuse unless an OPEN grant covers exactly this person and week."""
+    if not hours_answer.may_see(db, tenant_id=user.company_id, user_id=user.id,
+                                emp_id=emp_id, week_end_date=week_end_date):
+        # ⚠️ 403 AND THE SAME SENTENCE WHETHER THE WEEK EXISTS OR NOT. A 404 for
+        # an unknown week and a 403 for an un-granted one would let a holder
+        # enumerate which weeks exist by reading the status code.
+        raise HTTPException(
+            403,
+            "You have not been asked about this person's week. Hours are "
+            "visible only while a question about them is open.",
+        )
+
+
+@router.get("/hours-answer/scope")
+def hours_answer_scope(
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """Whose hours this answerer may read right now, and for which week.
+
+    ⚠️ **EMPTY IS THE NORMAL ANSWER AND SAYS SO.** Until a question is put to
+    them a holder may see nobody, so an empty list is the state the permission
+    starts in rather than a failure — and the sentence is served with it, because
+    "[]" and "something went wrong" render identically otherwise.
+    """
+    grants = hours_answer.open_grants(
+        db, tenant_id=current_user.company_id, user_id=current_user.id)
+
+    people = []
+    for g in grants:
+        week = db.execute(
+            select(PayrollWeek)
+            .where(PayrollWeek.tenant_id == current_user.company_id)
+            .where(PayrollWeek.week_end_date == g.week_end_date)
+            .limit(1)
+        ).scalars().first()
+        emp = db.execute(
+            select(PayrollReportEmployee)
+            .where(PayrollReportEmployee.tenant_id == current_user.company_id)
+            .where(PayrollReportEmployee.payentry_file_number == g.emp_id)
+            .limit(1)
+        ).scalars().first()
+        people.append({
+            "emp_id": g.emp_id,
+            # A name if the roster has one, and the file number if it does not.
+            # A blank where a name belongs reads as a bug; "9001" reads as a
+            # person the roster has not been told about, which is the truth.
+            "display_name": (emp.display_name if emp else None) or g.emp_id,
+            "week_end_date": g.week_end_date.isoformat(),
+            "week_id": week.id if week else None,
+            "week_number": week.week_number if week else None,
+            "asked_at": g.granted_at.isoformat() if g.granted_at else None,
+        })
+
+    return hours_answer.assert_pay_free({
+        "people": people,
+        "sentence": (
+            "You see someone's hours while a question about their week is "
+            "open, and nothing else."
+            if people else
+            "Nobody has asked you about anyone's hours yet."
+        ),
+    }, where="GET /hours-answer/scope")
+
+
+@router.get("/hours-answer/weeks/{week_id}/timecard/{emp_id}")
+def hours_answer_timecard(
+    week_id: str,
+    emp_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """One person's week: days, hours, punch counts. Never pay.
+
+    ⚠️ `emp_id` is the Payentry FILE NUMBER, which is what `timecard_pane`
+    filters on. The older pane route spells the same parameter `employee_id`
+    and passes it straight through as `emp_id`; this one is named for what it
+    holds.
+    """
+    week = _get_week(db, week_id, current_user.company_id)
+    _answer_scope_or_403(db, current_user, emp_id, week.week_end_date)
+    pane = week_focus.timecard_pane(db, week, emp_id)
+    return hours_answer.assert_pay_free(
+        pane, where="GET /hours-answer/.../timecard")
+
+
+# ───────────────────────────── where hours questions go (admin settings)
+
+
+@router.get("/settings/hours-questions")
+def get_hours_questions_settings(
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """The default person questions go to, and everyone who could be picked."""
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    default_id = hours_answer.default_answerer_id(company)
+    users = hours_answer.answerable_users(db, current_user.company_id)
+    chosen = next((u for u in users if u["user_id"] == default_id), None)
+    return {
+        "default_user_id": default_id,
+        "default_user_name": chosen["name"] if chosen else None,
+        # ⚠️ **THREE SEPARATE FACTS, BECAUSE THEY HAVE THREE DIFFERENT
+        # REMEDIES.** Nobody set (Susan picks each time) · set to somebody who
+        # is no longer active (the card must say so, not render a blank) · set
+        # to somebody who cannot answer (grant them the permission). Collapsing
+        # any two would leave the admin with no next step.
+        "default_user_active": chosen is not None,
+        "default_user_can_answer": bool(chosen and chosen["can_answer"]),
+        "users": users,
+        "permission_key": hours_answer.HOURS_ANSWER,
+    }
+
+
+@router.put("/settings/hours-questions")
+def set_hours_questions_settings(
+    user_id: str = Form(""),
+    current_user: User = Depends(require_admin),
+    db: Session = Depends(get_db),
+):
+    """Set or clear the default person. An empty value clears it.
+
+    ⚠️ **ACCEPTS A PERSON WHO CANNOT ANSWER YET, AND REPORTS IT.** Refusing
+    would force an ordering on the admin — grant the permission, then come back
+    here — and the two live on different screens. So the setting is stored and
+    `default_user_can_answer: false` comes back, which the card turns into "Tom
+    cannot answer yet. Give him Answer payroll questions."
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    wanted = (user_id or "").strip()
+
+    if wanted:
+        target = db.execute(
+            select(User)
+            .where(User.id == wanted)
+            .where(User.company_id == current_user.company_id)
+            .where(User.is_active.is_(True))
+            .limit(1)
+        ).scalars().first()
+        # ⚠️ TENANT-SCOPED AND ACTIVE-SCOPED IN THE LOOKUP, not checked after.
+        # A user id from another tenant must not be storable here at all.
+        if target is None:
+            raise HTTPException(
+                422, "That is not an active user of this company.")
+
+    before = hours_answer.default_answerer_id(company)
+    hours_answer.set_default_answerer(company, wanted or None)
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_questions_recipient_set",
+        "company", current_user.company_id, user_id=current_user.id,
+        changes={"from": before, "to": wanted or None})
+    db.commit()
+
+    return get_hours_questions_settings(current_user=current_user, db=db)

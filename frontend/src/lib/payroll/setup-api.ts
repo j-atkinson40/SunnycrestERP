@@ -286,3 +286,48 @@ export async function setInboundAllowedSenders(senders: string[]) {
   )
   return r.data
 }
+
+// ── (6) where hours questions go ─────────────────────────────────────────────
+
+export interface AnswerableUser {
+  user_id: string
+  name: string
+  email: string
+  /** Whether they hold `payroll.hours_answer`. ⚠️ ANY ACTIVE USER MAY BE
+   *  PICKED — James, 2026-12-08 — so this is reported rather than used to
+   *  filter the list. The card turns `false` into "they cannot answer yet". */
+  can_answer: boolean
+}
+
+export interface HoursQuestionsSettings {
+  /** `null` means nobody is set, which is a real configuration: Susan picks
+   *  someone each time. */
+  default_user_id: string | null
+  default_user_name: string | null
+  /** False when the stored id is no longer an active user. ⚠️ A SEPARATE FACT
+   *  from `can_answer`: "they left" and "they lack the permission" have
+   *  different remedies, and a blank name would be the only sign of either. */
+  default_user_active: boolean
+  default_user_can_answer: boolean
+  users: AnswerableUser[]
+  permission_key: string
+}
+
+export async function getHoursQuestions() {
+  const r = await apiClient.get<HoursQuestionsSettings>(
+    `${BASE}/settings/hours-questions`,
+  )
+  return r.data
+}
+
+/** Set the default person, or clear it by passing `null`. */
+export async function setHoursQuestionsTo(userId: string | null) {
+  const body = new URLSearchParams()
+  body.append("user_id", userId ?? "")
+  const r = await apiClient.put<HoursQuestionsSettings>(
+    `${BASE}/settings/hours-questions`,
+    body,
+    { headers: FORM_HEADERS },
+  )
+  return r.data
+}

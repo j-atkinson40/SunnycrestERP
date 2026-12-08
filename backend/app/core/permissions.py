@@ -66,7 +66,18 @@ PERMISSION_CATEGORIES: dict[str, dict[str, list[str]]] = {
     "payroll": {
         # ⚠️ `upload` ADDED 2026-11-13. See PAYROLL_DEFAULT_PERMISSIONS below
         # for why the 2026-11-03 admin-only reasoning no longer holds.
-        "payroll": ["view", "approve", "upload"],
+        # ⚠️ `hours_answer` ADDED 2026-12-08, AND IT IS THE FIRST PAYROLL KEY
+        # THAT IS NOT A SLICE OF `view`. The other three are degrees of the same
+        # access: everyone holding them sees the week's rates, wages and dues.
+        # `hours_answer` sees HOURS AND PUNCHES for the people in questions put
+        # to the holder and nothing else, ever — so it is granted to people who
+        # must never see pay (Tom in the yard knows who left early; he has no
+        # business knowing what anyone earns).
+        #
+        # ⚠️ **IT IS IN NO ROLE DEFAULT, DELIBERATELY.** See
+        # `PAYROLL_DEFAULT_PERMISSIONS` below. It is granted per user, through
+        # `UserPermissionOverride`, on whatever role the person already holds.
+        "payroll": ["view", "approve", "upload", "hours_answer"],
     },
     "settings": {
         "settings": ["view"],
@@ -178,6 +189,9 @@ PERMISSION_DISPLAY_NAMES: dict[str, str] = {
     "payroll.view": "View payroll reports",
     "payroll.approve": "Approve a payroll week",
     "payroll.upload": "Upload payroll hours and registers",
+    "payroll.hours_answer": (
+        "Answer payroll questions — hours and punches only, never pay"
+    ),
     "financials.view": "View Financials",
     "financials.invoices.view": "View Invoices",
     "financials.invoices.create": "Create Invoices",
@@ -509,9 +523,30 @@ EMPLOYEE_DEFAULT_PERMISSIONS = [
 ]
 
 # Manager — everything except user/role deletion
+#: ⚠️ **DERIVED, SO EVERY NEW PERMISSION KEY LANDS HERE WITHOUT ANYBODY
+#: DECIDING IT.** This is `get_all_permission_keys()` minus an exclusion list,
+#: which means adding a key to `PERMISSION_CATEGORIES` also grants it to the
+#: `manager` role at seed time. Measured 2026-12-08, when
+#: `payroll.hours_answer` was added and a test asserting "this key is in no role
+#: default" went red — correctly, and for a reason nobody had in mind.
+#:
+#: The exclusions are therefore the only place a key can be kept OFF manager,
+#: and each needs a reason:
+#:
+#:   users.delete / roles.delete   destructive, admin-only
+#:   payroll.hours_answer          holding it is a STATEMENT that this person is
+#:                                 asked payroll questions, and it is granted
+#:                                 per user on whatever role they already hold
+#:                                 (James, 2026-12-08). A derived list makes
+#:                                 that statement about every manager. It
+#:                                 changes nothing a manager can SEE — manager
+#:                                 already holds `payroll.view` and therefore
+#:                                 already sees the rates and dues — so this is
+#:                                 about the key meaning what it says, not about
+#:                                 closing a leak.
 MANAGER_DEFAULT_PERMISSIONS = [
     k for k in get_all_permission_keys()
-    if k not in ("users.delete", "roles.delete")
+    if k not in ("users.delete", "roles.delete", "payroll.hours_answer")
 ]
 
 LEGACY_DESIGNER_DEFAULT_PERMISSIONS = [
@@ -559,6 +594,19 @@ LEGACY_DESIGNER_DEFAULT_PERMISSIONS = [
 #: were admin-only. Granting upload here would WIDEN the accountant rather than
 #: preserve it, which is the exact mistake r222's comment documents for the
 #: `accounting` alias.
+#: ⚠️ **`payroll.hours_answer` IS NOT HERE, AND NOT IN ANY OTHER ROLE DEFAULT.**
+#: James, 2026-12-08: *"Tom keeps his normal role (not area-limited); he gets
+#: this one added permission."* So it travels as a per-user grant on an existing
+#: role, through `UserPermissionOverride` — not as a new role somebody has to be
+#: moved onto, and not bundled into `payroll` (Susan does not need it; she asks
+#: the questions).
+#:
+#: ⚠️ It would be harmless ON the `payroll` role and still wrong to put it
+#: there: a default is a statement about who needs a thing, and a default list
+#: that accumulates keys nobody uses is how the next reader learns the wrong
+#: shape. `test_payroll_hours_answer_permission.py::
+#: test_hours_answer_is_in_no_role_default` pins the absence, with
+#: `payroll.view` as its positive control.
 PAYROLL_DEFAULT_PERMISSIONS = [
     "payroll.view",
     "payroll.approve",
