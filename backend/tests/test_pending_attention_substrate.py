@@ -5,8 +5,10 @@ Verifies:
 2. assert_valid_notification_category accepts each new key.
 3. fh_cases.aftercare permission slug landed in PERMISSION_CATEGORIES.
 4. FH-director (and manager) role's seeded permissions include
-   fh_cases.aftercare via the MANAGER_DEFAULT_PERMISSIONS dynamic
-   computation (extends to every role binding MANAGER_DEFAULT_PERMISSIONS).
+   fh_cases.aftercare via MANAGER_DEFAULT_PERMISSIONS, which manager and
+   director both bind. ⚠️ [CORRECTED 2026-12-08: this said "dynamic
+   computation". The list is explicit since 2026-12-08 — the grant survives,
+   the automatic inheritance does not.]
 5. Display-name registered for fh_cases.aftercare.
 
 Phase B will add producer-site parity tests + backfill regression tests
@@ -87,11 +89,20 @@ class TestFhCasesAftercarePermission:
         assert PERMISSION_DISPLAY_NAMES["fh_cases.aftercare"]
 
     def test_aftercare_in_manager_defaults(self):
-        """MANAGER_DEFAULT_PERMISSIONS = get_all_permission_keys() minus
-        users.delete + roles.delete. fh_cases.aftercare inherits via the
-        dynamic computation — this is the canonical FH-director grant path
-        (director role binds to MANAGER_DEFAULT_PERMISSIONS per
-        role_service._SYSTEM_ROLES)."""
+        """`fh_cases.aftercare` is granted to manager AND director.
+
+        ⚠️ **[CORRECTED 2026-12-08 — THE MECHANISM CHANGED AND THIS DOCSTRING
+        DESCRIBED THE OLD ONE.]** It read: *"MANAGER_DEFAULT_PERMISSIONS =
+        get_all_permission_keys() minus users.delete + roles.delete.
+        fh_cases.aftercare inherits via the dynamic computation."* That was true
+        until `MANAGER_DEFAULT_PERMISSIONS` became an explicit list. The key is
+        still granted — it is one of the 206 in the snapshot — but it no longer
+        INHERITS, it is LISTED, and a reader relying on the old sentence would
+        expect the next FH permission to appear here by itself. It will not.
+
+        The assertion is unchanged and still correct; only its account of why.
+        (Director binds the same list per `role_service._SYSTEM_ROLES`.)
+        """
         assert "fh_cases.aftercare" in MANAGER_DEFAULT_PERMISSIONS
 
     def test_director_role_definition_uses_manager_defaults(self):

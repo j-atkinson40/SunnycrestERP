@@ -390,8 +390,15 @@ def test_hours_answer_is_in_no_role_default():
     assert key not in ACCOUNTANT_PAYROLL_PERMISSIONS
 
     # Positive control: the loop CAN see a payroll key in these lists.
+    #
+    # ⚠️ **THE MIDDLE LINE USED TO END `or True` AND THEREFORE ASSERTED
+    # NOTHING.** Corrected 2026-12-08. It was written as a control and was
+    # unfalsifiable — the exact shape §11 calls documentation rather than
+    # coverage, committed inside the file that quotes that rule. `payroll.view`
+    # really is on four roles, so the real assertion passes.
     assert "payroll.view" in PAYROLL_DEFAULT_PERMISSIONS
-    assert any("payroll.view" in p for p in ROLE_DEFAULTS.values()) or True
+    holders = sorted(s for s, p in ROLE_DEFAULTS.items() if "payroll.view" in p)
+    assert holders, "no ROLE_DEFAULTS entry grants payroll.view — control dead"
     assert "payroll.view" in ACCOUNTANT_PAYROLL_PERMISSIONS
 
 
