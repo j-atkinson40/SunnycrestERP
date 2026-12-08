@@ -362,7 +362,9 @@ class TestAftercareEndToEndRecipientResolution:
 
     Full chain:
       1. seed_default_roles populates 'director' role with
-         MANAGER_DEFAULT_PERMISSIONS (dynamic computation)
+         MANAGER_DEFAULT_PERMISSIONS (⚠️ an EXPLICIT list since
+         2026-12-08; it was a comprehension over the registry when this
+         was written)
       2. fh_cases.aftercare in MANAGER_DEFAULT_PERMISSIONS (Phase A.0)
       3. Director user bound to director role
       4. aftercare_adapter dispatches funeral_followup_pending

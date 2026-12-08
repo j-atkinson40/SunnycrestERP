@@ -523,30 +523,301 @@ EMPLOYEE_DEFAULT_PERMISSIONS = [
 ]
 
 # Manager — everything except user/role deletion
-#: ⚠️ **DERIVED, SO EVERY NEW PERMISSION KEY LANDS HERE WITHOUT ANYBODY
-#: DECIDING IT.** This is `get_all_permission_keys()` minus an exclusion list,
-#: which means adding a key to `PERMISSION_CATEGORIES` also grants it to the
-#: `manager` role at seed time. Measured 2026-12-08, when
-#: `payroll.hours_answer` was added and a test asserting "this key is in no role
-#: default" went red — correctly, and for a reason nobody had in mind.
+#: ⚠️ **PERMISSION KEYS THAT BELONG TO NO ROLE BY DEFAULT.** An admin grants
+#: these per user, through `UserPermissionOverride`, on whatever role the person
+#: already holds. The admin role itself reaches them through the wildcard branch
+#: of `get_user_permissions`, not through a default list —
+#: `ADMIN_DEFAULT_PERMISSIONS` is `[]`.
 #:
-#: The exclusions are therefore the only place a key can be kept OFF manager,
-#: and each needs a reason:
+#: ⚠️ **THIS SET IS A DECLARATION, NOT A DUMPING GROUND.** `test_permission_
+#: coverage.py` requires every registered key to be in some role's default OR in
+#: here, and separately requires every key in here to be genuinely absent from
+#: every role default — so it cannot be used to silence a key that IS assigned.
+#: Each entry carries its reason:
+ADMIN_GRANTS_ONLY: frozenset[str] = frozenset({
+    # Destructive and irreversible. Pre-dates this set; it was one of the two
+    # names in the old derived expression's exclusion tuple.
+    "users.delete",
+    # Same. Deleting a role silently re-resolves every user on it.
+    "roles.delete",
+    # ⚠️ Holding it is a STATEMENT that this person is asked payroll questions
+    # (James, 2026-12-08). It sees hours and punches for the people in questions
+    # put to them and never pay, and the scope comes from being asked, not from
+    # the role — see `app/services/payroll/hours_answer.py`.
+    "payroll.hours_answer",
+})
+
+#: Manager, and Director — both system roles bind this list in
+#: `role_service._SYSTEM_ROLES`, so a key added here is granted to BOTH.
 #:
-#:   users.delete / roles.delete   destructive, admin-only
-#:   payroll.hours_answer          holding it is a STATEMENT that this person is
-#:                                 asked payroll questions, and it is granted
-#:                                 per user on whatever role they already hold
-#:                                 (James, 2026-12-08). A derived list makes
-#:                                 that statement about every manager. It
-#:                                 changes nothing a manager can SEE — manager
-#:                                 already holds `payroll.view` and therefore
-#:                                 already sees the rates and dues — so this is
-#:                                 about the key meaning what it says, not about
-#:                                 closing a leak.
-MANAGER_DEFAULT_PERMISSIONS = [
-    k for k in get_all_permission_keys()
-    if k not in ("users.delete", "roles.delete", "payroll.hours_answer")
+#: ⚠️ **AN EXPLICIT LIST SINCE 2026-12-08, AND THAT IS THE WHOLE POINT OF THE
+#: CHANGE.** It used to read:
+#:
+#:     MANAGER_DEFAULT_PERMISSIONS = [
+#:         k for k in get_all_permission_keys()
+#:         if k not in ("users.delete", "roles.delete")
+#:     ]
+#:
+#: — so **every new permission key landed on manager and director at seed time
+#: without anybody deciding.** Found on 2026-12-08 when a test asserting
+#: `payroll.hours_answer` was in no role default went red, correctly, for a
+#: reason nobody had in mind. James ruled the list explicit: *"Any new permission
+#: then has to be deliberately given to a role, and a test fails if a permission
+#: isn't assigned anywhere and isn't marked 'admin grants only'."*
+#:
+#: ⚠️ **WHAT THIS LIST ASSERTS, AND WHAT IT DOES NOT.** It is a MEASURED SNAPSHOT
+#: of the 206 keys the derived expression granted on 2026-12-08 — so no existing
+#: manager or director loses or gains anything, which is the only safe way to
+#: change the shape of a grant list. It does **NOT** assert that each of the 206
+#: was reviewed and wanted; nobody has done that, and saying otherwise would be
+#: the `is_manufactured` defect of §5 — a plausible value nobody measured,
+#: written as though somebody had. The per-category reasons below describe why
+#: the GROUP is plausible for these two roles, not that each key was weighed.
+#:
+#: ⚠️ Reviewing it per key is real work and is NOT done here. Two entries are
+#: flagged inline as the ones most worth a second look.
+MANAGER_DEFAULT_PERMISSIONS: list[str] = [
+    # ── financials (19)
+    #   A manager signs off invoices, payments and statements; a
+    #   director bills the family.
+    "financials.ap.action",
+    "financials.ap.view",
+    "financials.ar.action",
+    "financials.ar.view",
+    "financials.invoices.create",
+    "financials.invoices.edit",
+    "financials.invoices.view",
+    "financials.invoices.void",
+    "financials.payments.create",
+    "financials.payments.view",
+    "financials.price_management.edit",
+    "financials.price_management.view",
+    "financials.statements.create",
+    "financials.statements.view",
+    "financials.view",
+    "invoice.approve",
+    "orders.view_from_invoice",
+    "purchase_orders.view_from_ap",
+    "reports.view",
+
+    # ── operations (13)
+    #   Orders and the boards are the daily job of both roles.
+    "driver.console.view",
+    "operations.view",
+    "operations_board.edit",
+    "operations_board.view",
+    "order_station.view",
+    "orders.create",
+    "orders.edit",
+    "orders.edit_scheduling_fields",
+    "orders.edit_status",
+    "orders.mark_delivered",
+    "orders.view",
+    "orders.view_assigned",
+    "scheduling_board.view",
+
+    # ── production (25)
+    #   A manager covers the plant when the production lead is out.
+    "cure_schedules.create",
+    "cure_schedules.delete",
+    "cure_schedules.edit",
+    "cure_schedules.view",
+    "mix_designs.create",
+    "mix_designs.delete",
+    "mix_designs.edit",
+    "mix_designs.view",
+    "pour_events.create",
+    "pour_events.edit",
+    "pour_events.view",
+    "production_hub.edit",
+    "production_hub.view",
+    "production_log.create",
+    "production_log.delete",
+    "production_log.edit",
+    "production_log.view",
+    "qc.create",
+    "qc.delete",
+    "qc.edit",
+    "qc.view",
+    "work_orders.create",
+    "work_orders.delete",
+    "work_orders.edit",
+    "work_orders.view",
+
+    # ── crm (6)
+    #   Both roles talk to funeral homes and cemeteries directly.
+    "crm.call_log.view",
+    "crm.companies.create",
+    "crm.companies.edit",
+    "crm.contacts.create",
+    "crm.contacts.edit",
+    "crm.view",
+
+    # ── legacy (13)
+    #   Legacy and personalization work is the director's own.
+    "legacy.create",
+    "legacy.review",
+    "legacy.view",
+    "legacy_studio.approve",
+    "legacy_studio.create",
+    "legacy_studio.delete",
+    "legacy_studio.edit",
+    "legacy_studio.send",
+    "legacy_studio.view",
+    "personalization.approve",
+    "personalization.complete",
+    "personalization.create",
+    "personalization.view",
+
+    # ── disinterment (7)
+    #   Disinterments are scheduled and signed by these two roles.
+    "disinterment_settings.manage",
+    "disinterments.manage",
+    "disinterments.schedule",
+    "disinterments.sign",
+    "disinterments.view",
+    "union_rotations.manage",
+    "union_rotations.view",
+
+    # ── knowledge_training (5)
+    #   Both maintain the knowledge base and training content.
+    "knowledge_base.edit",
+    "knowledge_base.view",
+    "training.admin",
+    "training.edit",
+    "training.view",
+
+    # ── payroll (3)
+    #   ⚠️ view/approve/upload ONLY. `payroll.hours_answer` is NOT here
+    #   — it is ADMIN_GRANTS_ONLY. These two roles already see the week's
+    #   rates and dues through `payroll.view`.
+    "payroll.approve",
+    "payroll.upload",
+    "payroll.view",
+
+    # ── settings (6)
+    #   ⚠️ INCLUDES `settings.permissions.manage`. A manager can edit
+    #   roles. Measured, not chosen — see the docstring: this is a snapshot of
+    #   what the derived list already granted.
+    "settings.billing.edit",
+    "settings.billing.view",
+    "settings.integrations.manage",
+    "settings.permissions.manage",
+    "settings.users.manage",
+    "settings.view",
+
+    # ── other (109)
+    #   Everything the registry did not file elsewhere. ⚠️ The bulk of
+    #   the list, and the part least likely to have been reviewed per key.
+    "announcements.create",
+    "announcements.delete",
+    "announcements.edit",
+    "announcements.view",
+    "ap.approve_bill",
+    "ap.create_bill",
+    "ap.create_po",
+    "ap.export",
+    "ap.receive",
+    "ap.record_payment",
+    "ap.view",
+    "ap.void",
+    "ar.create_invoice",
+    "ar.create_order",
+    "ar.create_quote",
+    "ar.record_payment",
+    "ar.update_order",
+    "ar.view",
+    "ar.void",
+    "audit.view",
+    "carriers.create",
+    "carriers.delete",
+    "carriers.edit",
+    "carriers.view",
+    "company.edit",
+    "company.view",
+    "customers.create",
+    "customers.delete",
+    "customers.edit",
+    "customers.view",
+    "dashboard.view",
+    "delivery.assign_driver",
+    "delivery.create",
+    "delivery.delete",
+    "delivery.dispatch",
+    "delivery.edit",
+    "delivery.edit_hole_dug",
+    "delivery.finalize_schedule",
+    "delivery.track",
+    "delivery.view",
+    "departments.create",
+    "departments.delete",
+    "departments.edit",
+    "departments.view",
+    "drivers.create",
+    "drivers.delete",
+    "drivers.edit",
+    "drivers.view",
+    "employees.edit",
+    "employees.view",
+    "employees.view_notes",
+    "equipment.create",
+    "equipment.delete",
+    "equipment.edit",
+    "equipment.view",
+    "fh_cases.aftercare",
+    "fh_cases.create",
+    "fh_cases.delete",
+    "fh_cases.edit",
+    "fh_cases.view",
+    "fh_compliance.view",
+    "fh_invoices.create",
+    "fh_invoices.edit",
+    "fh_invoices.view",
+    "fh_invoices.void",
+    "fh_obituaries.create",
+    "fh_obituaries.edit",
+    "fh_obituaries.view",
+    "fh_portal.manage",
+    "fh_price_list.create",
+    "fh_price_list.edit",
+    "fh_price_list.view",
+    "fh_vault_orders.create",
+    "fh_vault_orders.edit",
+    "fh_vault_orders.view",
+    "inventory.create",
+    "inventory.delete",
+    "inventory.edit",
+    "inventory.view",
+    "products.create",
+    "products.delete",
+    "products.edit",
+    "products.view",
+    "roles.create",
+    "roles.edit",
+    "roles.view",
+    "routes.create",
+    "routes.delete",
+    "routes.dispatch",
+    "routes.edit",
+    "routes.view",
+    "safety.create",
+    "safety.delete",
+    "safety.edit",
+    "safety.trainer.approve",
+    "safety.trainer.generate",
+    "safety.trainer.view",
+    "safety.view",
+    "users.create",
+    "users.edit",
+    "users.view",
+    "vehicles.create",
+    "vehicles.delete",
+    "vehicles.edit",
+    "vehicles.view",
+    "vendors.create",
+    "vendors.delete",
+    "vendors.edit",
+    "vendors.view",
 ]
 
 LEGACY_DESIGNER_DEFAULT_PERMISSIONS = [
