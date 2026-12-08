@@ -105,12 +105,23 @@ class TestFhCasesAftercarePermission:
         """
         assert "fh_cases.aftercare" in MANAGER_DEFAULT_PERMISSIONS
 
-    def test_director_role_definition_uses_manager_defaults(self):
-        """Director role binds to MANAGER_DEFAULT_PERMISSIONS. This test
-        documents the canonical FH-director grant path so that future
-        refactors of role_service._SYSTEM_ROLES that decouple director
-        from manager would surface here and re-trigger this audit.
+    def test_director_role_has_its_own_list_and_keeps_aftercare(self):
+        """⚠️ **[UPDATED 2026-12-08 — THE DECOUPLING THIS TEST ASKED FOR
+        HAPPENED, AND THIS TEST IS WHY IT WAS CHECKED.]**
+
+        It read `director_def["permissions"] is MANAGER_DEFAULT_PERMISSIONS`,
+        with a message saying: *"If this changes (decoupling director from
+        manager), ensure fh_cases.aftercare remains in director's permission
+        set."* It went red the moment director got its own list — on purpose,
+        naming the exact thing to verify. **The audit it demanded was done:**
+        director holds all 20 `fh_*` keys, `fh_cases.aftercare` among them, and
+        the manager list has no `fh_*` key director lacks.
+
+        A tripwire that fires on a refactor AND says what to check is the
+        design worth copying; it is kept pointed at the new shape rather than
+        deleted.
         """
+        from app.core.permissions import DIRECTOR_DEFAULT_PERMISSIONS
         from app.services.role_service import _SYSTEM_ROLES
 
         director_def = next(
@@ -120,11 +131,18 @@ class TestFhCasesAftercarePermission:
             "director role must be defined in _SYSTEM_ROLES "
             "(Phase 8e canonical FH role)"
         )
-        assert director_def["permissions"] is MANAGER_DEFAULT_PERMISSIONS, (
-            "director role currently binds to MANAGER_DEFAULT_PERMISSIONS. "
-            "If this changes (decoupling director from manager), ensure "
-            "fh_cases.aftercare remains in director's permission set."
+        assert director_def["permissions"] is DIRECTOR_DEFAULT_PERMISSIONS
+        assert director_def["permissions"] is not MANAGER_DEFAULT_PERMISSIONS, (
+            "director is sharing the manager list again — a key added for a "
+            "manufacturing manager would reach every funeral director."
         )
+        # The thing the old message told the next person to check.
+        assert "fh_cases.aftercare" in DIRECTOR_DEFAULT_PERMISSIONS
+        fh_on_manager = {k for k in MANAGER_DEFAULT_PERMISSIONS
+                         if k.startswith("fh_")}
+        assert fh_on_manager <= set(DIRECTOR_DEFAULT_PERMISSIONS), (
+            "manager holds FH keys the director list lost in the split: "
+            + str(sorted(fh_on_manager - set(DIRECTOR_DEFAULT_PERMISSIONS))))
 
 
 # ── Seeded role binding — FH-director users receive fh_cases.aftercare ──

@@ -9,6 +9,7 @@ from app.core.permissions import (
     DRIVER_DEFAULT_PERMISSIONS,
     EMPLOYEE_DEFAULT_PERMISSIONS,
     LEGACY_DESIGNER_DEFAULT_PERMISSIONS,
+    DIRECTOR_DEFAULT_PERMISSIONS,
     MANAGER_DEFAULT_PERMISSIONS,
     OFFICE_STAFF_DEFAULT_PERMISSIONS,
     PAYROLL_DEFAULT_PERMISSIONS,
@@ -87,7 +88,10 @@ _SYSTEM_ROLES = [
         "name": "Director",
         "slug": "director",
         "description": "Funeral director — full operational + customer + financial access",
-        "permissions": MANAGER_DEFAULT_PERMISSIONS,
+        # ⚠️ **ITS OWN LIST SINCE 2026-12-08.** This read
+        # `MANAGER_DEFAULT_PERMISSIONS` — the same object — so every key added
+        # for a manufacturing manager reached every funeral director silently.
+        "permissions": DIRECTOR_DEFAULT_PERMISSIONS,
     },
     {
         "name": "Accountant",

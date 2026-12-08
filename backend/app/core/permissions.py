@@ -506,8 +506,17 @@ DRIVER_DEFAULT_PERMISSIONS = [
     "ar.update_order",
     "orders.view",
     "delivery.view",
-    "delivery.update_status",
-    "delivery.mark_delivered",
+    # ⚠️ **`delivery.update_status` AND `delivery.mark_delivered` REMOVED
+    # 2026-12-08.** Neither was ever a registered permission: they were in this
+    # list and nowhere else in `app/` or `frontend/src`, no endpoint gated on
+    # either, and `_validate_permission_slug` would have refused both for a
+    # per-user grant. The real key is `orders.mark_delivered`, three lines up —
+    # these read as that key written under the wrong module.
+    #
+    # ⚠️ **PRODUCTION STILL HOLDS 4 `role_permissions` ROWS FOR EACH**, measured
+    # 2026-12-08 read-only. They are not deleted here: a seed skips roles that
+    # already exist, so this change stops them being created and leaves the
+    # existing rows alone. They grant nothing, because nothing reads them.
     "routes.view",
     "drivers.view",
     "safety.view",
@@ -545,6 +554,28 @@ ADMIN_GRANTS_ONLY: frozenset[str] = frozenset({
     # put to them and never pay, and the scope comes from being asked, not from
     # the role — see `app/services/payroll/hours_answer.py`.
     "payroll.hours_answer",
+    # ⚠️ **MOVED HERE 2026-12-08.** It gates every endpoint in
+    # `api/routes/permissions.py`, including `POST /users/{id}/grant` — so a
+    # holder can grant themselves anything in the registry. It was reaching
+    # manager and director through the old derived list, which nobody chose.
+    #
+    # ⚠️ **MEASURED ON PRODUCTION BEFORE MOVING IT, READ-ONLY, 2026-12-08**, per
+    # James's instruction to stop if a real manager relied on it:
+    #   · `manager` is held by ZERO users across all four tenants;
+    #   · `director` is held by TWO, both seeded demo users on `hopkins-fh`
+    #     (the synthetic FH dev tenant), `@hopkinsfh.example.com`;
+    #   · `audit_logs` has **0 rows** with `entity_type='role'` — out of 4,526
+    #     audit rows, so the instrument is alive and the zero is a finding;
+    #   · the 4 `user_permission_overrides` rows were all granted by
+    #     `admin@testco.com`, an admin, and none is this key.
+    # Nobody real relies on it.
+    #
+    # ⚠️ **THIS CHANGES THE SEED, NOT EXISTING ROWS.** `seed_default_roles`
+    # skips roles that already exist, so `hopkins-fh`'s director role keeps the
+    # `role_permissions` row it has. Removing those would need a migration and
+    # is not done here — the only holders are two demo users on a synthetic
+    # tenant.
+    "settings.permissions.manage",
 })
 
 #: Manager, and Director — both system roles bind this list in
@@ -696,13 +727,15 @@ MANAGER_DEFAULT_PERMISSIONS: list[str] = [
     "payroll.view",
 
     # ── settings (6)
-    #   ⚠️ INCLUDES `settings.permissions.manage`. A manager can edit
-    #   roles. Measured, not chosen — see the docstring: this is a snapshot of
-    #   what the derived list already granted.
+    #   ⚠️ **`settings.permissions.manage` IS NO LONGER HERE — REMOVED
+    #   2026-12-08.** It gates `POST /permissions/users/{id}/grant`, so a holder
+    #   could grant themselves any permission in the registry, including every
+    #   payroll key. James: *"that lets a manager give themselves any
+    #   permission, including payroll. I'd make it admin-only."* It is now in
+    #   ADMIN_GRANTS_ONLY. Measured on production first — see that set's note.
     "settings.billing.edit",
     "settings.billing.view",
     "settings.integrations.manage",
-    "settings.permissions.manage",
     "settings.users.manage",
     "settings.view",
 
@@ -884,6 +917,254 @@ PAYROLL_DEFAULT_PERMISSIONS = [
     "payroll.upload",
 ]
 
+
+#: Funeral director — **its own list since 2026-12-08**, seeded by
+#: `role_service._SYSTEM_ROLES`.
+#:
+#: ⚠️ **IT USED TO BE `MANAGER_DEFAULT_PERMISSIONS`, THE SAME LIST OBJECT.** So
+#: anything added for a manufacturing licensee's manager was granted to every
+#: funeral director at the same moment, and nothing said so. James, 2026-12-08:
+#: *"give directors their own list, copied as it stands today. Then something
+#: added for Sunnycrest's managers can't quietly reach funeral directors."*
+#:
+#: ⚠️ **A BYTE-FOR-BYTE COPY OF THE MANAGER LIST AS IT STANDS AFTER THIS CHANGE
+#: — 205 KEYS, INCLUDING THE SAME REMOVAL OF `settings.permissions.manage`.**
+#: Copied, not reviewed: the two roles are genuinely different jobs and this
+#: list is almost certainly too wide for a funeral director, but narrowing it is
+#: a decision about what a director does, not about decoupling the two. Nobody
+#: has made that decision, and a list that pretended otherwise would be the same
+#: unmeasured assertion the manager snapshot's docstring warns about.
+#:
+#: ⚠️ The two lists are now SEPARATE OBJECTS and `test_permission_coverage.py`
+#: asserts it. Keeping them equal in CONTENT is not the point and is expected to
+#: stop being true; keeping them separate in IDENTITY is.
+DIRECTOR_DEFAULT_PERMISSIONS: list[str] = [
+    # ── financials (19)
+    "financials.ap.action",
+    "financials.ap.view",
+    "financials.ar.action",
+    "financials.ar.view",
+    "financials.invoices.create",
+    "financials.invoices.edit",
+    "financials.invoices.view",
+    "financials.invoices.void",
+    "financials.payments.create",
+    "financials.payments.view",
+    "financials.price_management.edit",
+    "financials.price_management.view",
+    "financials.statements.create",
+    "financials.statements.view",
+    "financials.view",
+    "invoice.approve",
+    "orders.view_from_invoice",
+    "purchase_orders.view_from_ap",
+    "reports.view",
+
+    # ── operations (13)
+    "driver.console.view",
+    "operations.view",
+    "operations_board.edit",
+    "operations_board.view",
+    "order_station.view",
+    "orders.create",
+    "orders.edit",
+    "orders.edit_scheduling_fields",
+    "orders.edit_status",
+    "orders.mark_delivered",
+    "orders.view",
+    "orders.view_assigned",
+    "scheduling_board.view",
+
+    # ── production (25)
+    "cure_schedules.create",
+    "cure_schedules.delete",
+    "cure_schedules.edit",
+    "cure_schedules.view",
+    "mix_designs.create",
+    "mix_designs.delete",
+    "mix_designs.edit",
+    "mix_designs.view",
+    "pour_events.create",
+    "pour_events.edit",
+    "pour_events.view",
+    "production_hub.edit",
+    "production_hub.view",
+    "production_log.create",
+    "production_log.delete",
+    "production_log.edit",
+    "production_log.view",
+    "qc.create",
+    "qc.delete",
+    "qc.edit",
+    "qc.view",
+    "work_orders.create",
+    "work_orders.delete",
+    "work_orders.edit",
+    "work_orders.view",
+
+    # ── crm (6)
+    "crm.call_log.view",
+    "crm.companies.create",
+    "crm.companies.edit",
+    "crm.contacts.create",
+    "crm.contacts.edit",
+    "crm.view",
+
+    # ── legacy (13)
+    "legacy.create",
+    "legacy.review",
+    "legacy.view",
+    "legacy_studio.approve",
+    "legacy_studio.create",
+    "legacy_studio.delete",
+    "legacy_studio.edit",
+    "legacy_studio.send",
+    "legacy_studio.view",
+    "personalization.approve",
+    "personalization.complete",
+    "personalization.create",
+    "personalization.view",
+
+    # ── disinterment (7)
+    "disinterment_settings.manage",
+    "disinterments.manage",
+    "disinterments.schedule",
+    "disinterments.sign",
+    "disinterments.view",
+    "union_rotations.manage",
+    "union_rotations.view",
+
+    # ── knowledge_training (5)
+    "knowledge_base.edit",
+    "knowledge_base.view",
+    "training.admin",
+    "training.edit",
+    "training.view",
+
+    # ── payroll (3)
+    "payroll.approve",
+    "payroll.upload",
+    "payroll.view",
+
+    # ── settings (5)
+    "settings.billing.edit",
+    "settings.billing.view",
+    "settings.integrations.manage",
+    "settings.users.manage",
+    "settings.view",
+
+    # ── other (109)
+    "announcements.create",
+    "announcements.delete",
+    "announcements.edit",
+    "announcements.view",
+    "ap.approve_bill",
+    "ap.create_bill",
+    "ap.create_po",
+    "ap.export",
+    "ap.receive",
+    "ap.record_payment",
+    "ap.view",
+    "ap.void",
+    "ar.create_invoice",
+    "ar.create_order",
+    "ar.create_quote",
+    "ar.record_payment",
+    "ar.update_order",
+    "ar.view",
+    "ar.void",
+    "audit.view",
+    "carriers.create",
+    "carriers.delete",
+    "carriers.edit",
+    "carriers.view",
+    "company.edit",
+    "company.view",
+    "customers.create",
+    "customers.delete",
+    "customers.edit",
+    "customers.view",
+    "dashboard.view",
+    "delivery.assign_driver",
+    "delivery.create",
+    "delivery.delete",
+    "delivery.dispatch",
+    "delivery.edit",
+    "delivery.edit_hole_dug",
+    "delivery.finalize_schedule",
+    "delivery.track",
+    "delivery.view",
+    "departments.create",
+    "departments.delete",
+    "departments.edit",
+    "departments.view",
+    "drivers.create",
+    "drivers.delete",
+    "drivers.edit",
+    "drivers.view",
+    "employees.edit",
+    "employees.view",
+    "employees.view_notes",
+    "equipment.create",
+    "equipment.delete",
+    "equipment.edit",
+    "equipment.view",
+    "fh_cases.aftercare",
+    "fh_cases.create",
+    "fh_cases.delete",
+    "fh_cases.edit",
+    "fh_cases.view",
+    "fh_compliance.view",
+    "fh_invoices.create",
+    "fh_invoices.edit",
+    "fh_invoices.view",
+    "fh_invoices.void",
+    "fh_obituaries.create",
+    "fh_obituaries.edit",
+    "fh_obituaries.view",
+    "fh_portal.manage",
+    "fh_price_list.create",
+    "fh_price_list.edit",
+    "fh_price_list.view",
+    "fh_vault_orders.create",
+    "fh_vault_orders.edit",
+    "fh_vault_orders.view",
+    "inventory.create",
+    "inventory.delete",
+    "inventory.edit",
+    "inventory.view",
+    "products.create",
+    "products.delete",
+    "products.edit",
+    "products.view",
+    "roles.create",
+    "roles.edit",
+    "roles.view",
+    "routes.create",
+    "routes.delete",
+    "routes.dispatch",
+    "routes.edit",
+    "routes.view",
+    "safety.create",
+    "safety.delete",
+    "safety.edit",
+    "safety.trainer.approve",
+    "safety.trainer.generate",
+    "safety.trainer.view",
+    "safety.view",
+    "users.create",
+    "users.edit",
+    "users.view",
+    "vehicles.create",
+    "vehicles.delete",
+    "vehicles.edit",
+    "vehicles.view",
+    "vendors.create",
+    "vendors.delete",
+    "vendors.edit",
+    "vendors.view",
+]
+
 ROLE_DEFAULTS: dict[str, list[str]] = {
     "admin": ADMIN_DEFAULT_PERMISSIONS,
     "accountant": ACCOUNTANT_DEFAULT_PERMISSIONS,
@@ -893,5 +1174,11 @@ ROLE_DEFAULTS: dict[str, list[str]] = {
     "driver": DRIVER_DEFAULT_PERMISSIONS,
     "employee": EMPLOYEE_DEFAULT_PERMISSIONS,
     "manager": MANAGER_DEFAULT_PERMISSIONS,
+    # ⚠️ ADDED 2026-12-08 WITH THE SPLIT. `director` was seeded by
+    # `_SYSTEM_ROLES` and absent from this dict, so the catalog's
+    # `default_for_roles` never listed it and `test_the_two_grant_authorities_
+    # agree_on_registered_keys` had nothing to compare. Harmless while director
+    # shared manager's object; a silent gap the moment it stopped.
+    "director": DIRECTOR_DEFAULT_PERMISSIONS,
     "legacy_designer": LEGACY_DESIGNER_DEFAULT_PERMISSIONS,
 }
