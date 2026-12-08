@@ -38,6 +38,7 @@ import pytest
 
 from app.core.permissions import (
     ADMIN_GRANTS_ONLY,
+    DIRECTOR_DEFAULT_PERMISSIONS,
     MANAGER_DEFAULT_PERMISSIONS,
     ROLE_DEFAULTS,
     get_all_permission_keys,
@@ -166,16 +167,21 @@ def test_admin_grants_only_is_not_empty():
 # ── (c) the mechanism: a literal, not a comprehension ───────────────────────
 
 
-def _manager_assignment() -> ast.AST:
+def _assignment_for(name: str) -> ast.AST:
+    """The AST node assigned to `name` at module level in permissions.py."""
     tree = ast.parse(PERMISSIONS_SRC.read_text())
     for node in tree.body:
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             targets = node.targets if isinstance(node, ast.Assign) else [node.target]
             for t in targets:
-                if isinstance(t, ast.Name) and t.id == "MANAGER_DEFAULT_PERMISSIONS":
+                if isinstance(t, ast.Name) and t.id == name:
                     assert node.value is not None
                     return node.value
-    raise AssertionError("MANAGER_DEFAULT_PERMISSIONS is not assigned at module level")
+    raise AssertionError(f"{name} is not assigned at module level")
+
+
+def _manager_assignment() -> ast.AST:
+    return _assignment_for("MANAGER_DEFAULT_PERMISSIONS")
 
 
 def test_the_manager_list_is_a_literal_and_not_derived_from_the_registry():
@@ -218,10 +224,30 @@ def test_the_ast_reader_can_fail():
     assert isinstance(derived, ast.ListComp)
 
 
+@pytest.mark.parametrize("name,keys", [
+    ("manager", MANAGER_DEFAULT_PERMISSIONS),
+    ("director", DIRECTOR_DEFAULT_PERMISSIONS),
+])
+def test_each_explicit_list_is_a_literal_of_registered_keys(name, keys):
+    """Both lists, not just manager — the shape and the membership.
+
+    ⚠️ Director's list is new and could have acquired the comprehension on the
+    way in; a check that only looked at manager would not have noticed.
+    """
+    value = _assignment_for(f"{name.upper()}_DEFAULT_PERMISSIONS")
+    assert isinstance(value, ast.List), (
+        f"{name} must be a list literal, not {type(value).__name__}")
+    assert all(isinstance(e, ast.Constant) and isinstance(e.value, str)
+               for e in value.elts)
+    assert len(keys) == len(set(keys)), f"{name} has duplicate entries"
+    assert set(keys) <= set(get_all_permission_keys())
+    assert set(keys).isdisjoint(ADMIN_GRANTS_ONLY)
+
+
 def test_the_manager_list_has_no_duplicates_and_is_the_measured_snapshot():
     """Behaviour-preserving: nobody gains or loses a permission on this change.
 
-    ⚠️ **206 IS A MEASUREMENT, NOT A TARGET.** It is `len(get_all_permission_keys())
+    ⚠️ **A MEASUREMENT, NOT A TARGET.** It is `len(get_all_permission_keys())
     - len(ADMIN_GRANTS_ONLY)` as of 2026-12-08, recorded so that a future reader
     can tell a deliberate addition from an accident. It is EXPECTED to stop
     matching the moment somebody deliberately assigns a new key to manager, and
@@ -240,21 +266,55 @@ def test_the_manager_list_has_no_duplicates_and_is_the_measured_snapshot():
     assert set(MANAGER_DEFAULT_PERMISSIONS).isdisjoint(ADMIN_GRANTS_ONLY)
 
 
-def test_both_roles_that_bind_the_manager_list_are_named_in_its_comment():
-    """The list feeds manager AND director, and a reader must not learn that
-    the hard way.
+def test_manager_and_director_are_separate_lists():
+    """⚠️ **THE SPLIT, PINNED AT IDENTITY RATHER THAN AT CONTENT.**
 
-    ⚠️ A key added "for the manager" is granted to every funeral director too.
-    `role_service._SYSTEM_ROLES` is the authority; this asserts the two agree,
-    so decoupling them surfaces here rather than in a tenant's permissions.
+    Until 2026-12-08 `_SYSTEM_ROLES` gave both roles the SAME LIST OBJECT, so a
+    key added for a manufacturing licensee's manager was granted to every
+    funeral director at the same moment and nothing said so.
+
+    ⚠️ Asserted with `is`, NOT `==`. The two lists hold identical CONTENT today
+    — director's is a copy — so an equality-based test would pass against the
+    shared object it exists to forbid, and would then go red the first time
+    somebody legitimately narrows the director list. Identity is the property
+    that matters and content is expected to diverge.
     """
     from app.services.role_service import _SYSTEM_ROLES
 
-    binders = sorted(
-        r["slug"] for r in _SYSTEM_ROLES
+    by_slug = {r["slug"]: r for r in _SYSTEM_ROLES}
+    assert by_slug["manager"]["permissions"] is MANAGER_DEFAULT_PERMISSIONS
+    assert by_slug["director"]["permissions"] is DIRECTOR_DEFAULT_PERMISSIONS
+    assert MANAGER_DEFAULT_PERMISSIONS is not DIRECTOR_DEFAULT_PERMISSIONS
+
+    # Nothing else may bind either list — a third role sharing one re-creates
+    # the coupling under a different name.
+    sharers = sorted(
+        slug for slug, r in by_slug.items()
         if r["permissions"] is MANAGER_DEFAULT_PERMISSIONS
+        or r["permissions"] is DIRECTOR_DEFAULT_PERMISSIONS
     )
-    assert binders == ["director", "manager"], binders
+    assert sharers == ["director", "manager"], sharers
+
+
+def test_editing_roles_is_admin_only():
+    """⚠️ `settings.permissions.manage` gates `POST /permissions/users/{id}/grant`.
+
+    A holder can grant themselves any key in the registry, payroll included —
+    which is what James ruled on after it was found in the manager snapshot.
+
+    Measured read-only on production before the move: `manager` held by ZERO
+    users across four tenants, `director` by two seeded demo users on the
+    synthetic `hopkins-fh` tenant, and **0 of 4,526 audit rows** record a role
+    edit. Nobody real relied on it.
+    """
+    assert "settings.permissions.manage" in ADMIN_GRANTS_ONLY
+    holders = sorted(
+        slug for slug, perms in ROLE_DEFAULTS.items()
+        if "settings.permissions.manage" in perms
+    )
+    assert holders == [], f"still a role default on {holders}"
+    assert "settings.permissions.manage" not in MANAGER_DEFAULT_PERMISSIONS
+    assert "settings.permissions.manage" not in DIRECTOR_DEFAULT_PERMISSIONS
 
 
 # ── the two grant authorities, and keys that are granted but do not exist ────
@@ -280,37 +340,25 @@ def test_the_two_grant_authorities_agree_on_registered_keys():
         f"{only_declared}")
 
 
-#: ⚠️ **TWO GRANTS OF KEYS THAT ARE NOT IN THE REGISTRY, MEASURED 2026-12-08.**
-#: Both appear ONLY in `DRIVER_DEFAULT_PERMISSIONS` and nowhere else in `app/` —
-#: no endpoint gates on either, and `_validate_permission_slug` would refuse
-#: both for a per-user grant. The registry's real key is `orders.mark_delivered`,
-#: which the driver list ALSO holds two lines above, so `delivery.mark_delivered`
-#: reads as that key written under the wrong module.
-#:
-#: They are left in place: removing them changes the `role_permissions` rows
-#: every driver role is seeded with, which is a decision about delivery
-#: permissions rather than about this list's shape. **THE SET MAY ONLY SHRINK.**
-KNOWN_UNREGISTERED_GRANTS = frozenset({
-    "delivery.mark_delivered",
-    "delivery.update_status",
-})
-
-
 def test_no_role_grants_a_permission_key_that_does_not_exist():
-    """The mirror of the coverage gate, ratcheted at today's measurement.
+    """Every key in every role default is a registered permission. **Zero.**
 
-    ⚠️ **SUBSET, NOT EQUALITY.** A ceiling above the real count has stopped
-    ratcheting (CLAUDE.md §11); equality would go red when somebody FIXES one.
-    Subset-of-known goes red on a new ghost key and green on a repair, which is
-    the direction that matters.
+    ⚠️ **THIS WAS A RATCHET AT TWO UNTIL 2026-12-08 AND IS NOW AN ABSOLUTE.**
+    `delivery.mark_delivered` and `delivery.update_status` sat in
+    `DRIVER_DEFAULT_PERMISSIONS` and nowhere else in `app/` or `frontend/src`;
+    confirmed with positive controls (the same scan finds `payroll.view` in 7
+    backend and 5 frontend files, `delivery.view` in 5 and 5) before removing
+    them. James ruled them out once nothing was shown to gate on them.
+
+    A ratchet permits what it has already seen; an absolute does not, and the
+    direction only goes one way now that the count is zero.
     """
     registered = set(get_all_permission_keys())
-    ghosts = (_assigned_by_any_role() - registered)
-    unexpected = sorted(ghosts - KNOWN_UNREGISTERED_GRANTS)
-    assert unexpected == [], (
+    ghosts = sorted(_assigned_by_any_role() - registered)
+    assert ghosts == [], (
         "These keys are granted to a role but are not registered permissions, "
         "so the catalog never creates them and no endpoint can gate on them: "
-        + ", ".join(unexpected))
+        + ", ".join(ghosts))
 
 
 def test_the_ghost_key_scan_is_looking_at_populated_sets():
@@ -328,3 +376,6 @@ def test_the_ghost_key_scan_is_looking_at_populated_sets():
     # The subtraction direction is the one that finds ghosts, not orphans.
     assert "payroll.hours_answer" in registered
     assert "payroll.hours_answer" not in granted
+    # And a key that IS granted really reads as granted, so `granted` is not
+    # some unrelated set that happens to be large.
+    assert "payroll.view" in granted
