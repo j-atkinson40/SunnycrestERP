@@ -142,6 +142,57 @@ def test_the_open_week_line_changes_at_the_expected_time(
     assert absent not in text, f"{shape}: {text}"
 
 
+@pytest.mark.parametrize("frozen,expected,why", [
+    ("2026-11-23 10:00:00", "Payentry needs it by Wednesday 5:00pm.",
+     "Monday — overdue, and the cutoff is still two days away"),
+    ("2026-11-24 10:00:00", "Payentry needs it by Wednesday 5:00pm.",
+     "Tuesday — same"),
+    ("2026-11-25 09:00:00", "Payentry needs it by 5:00pm today.",
+     "⚠️ THE CUTOFF DAY — 'Wednesday 5:00pm' here reads as two days out"),
+    ("2026-11-26 09:00:00", "Payentry's Wednesday 5:00pm cutoff has passed.",
+     "⚠️ THURSDAY — a future-tense deadline here is simply false"),
+    ("2026-11-27 09:00:00", "Payentry's Wednesday 5:00pm cutoff has passed.",
+     "Friday — same"),
+])
+def test_the_overdue_line_carries_the_RELATIVE_deadline_not_a_fixed_one(
+        db, payroll_user, switch, frozen, expected, why):
+    """⚠️ **THE OVERDUE LINE INHERITS #40's THREE TENSES, AND NOTHING PINNED
+    THAT UNTIL NOW.**
+
+    The deadline phrasing was built in #40 precisely because a single "by
+    {weekday} {clock}" form read, on a Friday, as a deadline four days out
+    when it had passed two days earlier. The overdue sentence added in Phase 3
+    is a NEW caller of it, and the Phase 3 tests only asserted that *some*
+    deadline wording was present — so a future edit hard-coding "Wednesday
+    5:00pm" into this branch would have stayed green.
+
+    ⚠️ James asked for this check by name. It needed no fix; it needed a test,
+    which is a different finding and is reported as one.
+
+    The after-cutoff wording is #40's — "Payentry's Wednesday 5:00pm cutoff
+    has passed" rather than "was due Wednesday 5:00pm". Same fact, existing
+    sentence, left alone.
+    """
+    with freeze_time(frozen, tick=True):
+        payload = _one(pd._payroll_week_open_condition(db, user=payroll_user))
+    text = _text(payload)
+    # It really is the overdue branch being exercised, not the open one.
+    assert "haven't arrived from Payentry yet" in text, f"{why}: {text}"
+    assert expected in text, f"{why}: {text}"
+
+
+def test_the_fixed_form_never_appears_on_the_cutoff_day_or_after(
+        db, payroll_user, switch):
+    """⚠️ THE NEGATIVE, because the positives above would all pass against a
+    line that ALSO carried the fixed form somewhere in it."""
+    for frozen in ("2026-11-25 09:00:00", "2026-11-26 09:00:00"):
+        with freeze_time(frozen, tick=True):
+            payload = _one(
+                pd._payroll_week_open_condition(db, user=payroll_user))
+        text = _text(payload)
+        assert "needs it by Wednesday 5:00pm" not in text, (frozen, text)
+
+
 def test_both_sentences_carry_the_cutoff_and_the_week_range(db, payroll_user,
                                                             switch):
     """⚠️ The deadline travels with BOTH, because the cutoff still applies
