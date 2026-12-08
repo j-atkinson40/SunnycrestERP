@@ -198,12 +198,19 @@ def revoke_permission(
 def reset_permission(
     user_id: str,
     slug: str,
+    reason: str | None = None,
     current_user: User = Depends(require_permission("settings.permissions.manage")),
     db: Session = Depends(get_db),
 ):
-    """Remove explicit grant/revoke, returning to role default."""
+    """Remove explicit grant/revoke, returning to role default.
+
+    ⚠️ The actor is passed through so the reset is attributable. A DELETE that
+    erases the only record of an override and records nobody as having done it
+    is the gap this change closes.
+    """
     removed = permission_service.reset_permission(
         db, user_id, slug, current_user.company_id,
+        actor_id=current_user.id, reason=reason,
     )
     return {"status": "reset" if removed else "no_override_found"}
 

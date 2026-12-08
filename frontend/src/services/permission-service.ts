@@ -19,34 +19,46 @@ export interface CustomPermission {
   created_at: string | null;
 }
 
+/** One explicit grant or revoke sitting on a user, as the screen shows it. */
+export interface PermissionOverrideInfo {
+  permission_key: string;
+  granted_by_user_id: string | null;
+  /** ⚠️ Added 2026-12-08. Only the id came back before, and an id is not
+   *  something an admin can read — the line said "Granted 12/8/2026" and could
+   *  not say by whom. */
+  granted_by_name: string | null;
+  notes: string | null;
+  granted_at: string | null;
+}
+
 export interface UserPermissionDetails {
   role_slug: string | null;
   role_name: string | null;
   is_admin: boolean;
   role_permissions: string[];
-  explicit_grants: Array<{
-    permission_key: string;
-    granted_by_user_id: string | null;
-    notes: string | null;
-    granted_at: string | null;
-  }>;
-  explicit_revokes: Array<{
-    permission_key: string;
-    granted_by_user_id: string | null;
-    notes: string | null;
-    granted_at: string | null;
-  }>;
+  explicit_grants: PermissionOverrideInfo[];
+  explicit_revokes: PermissionOverrideInfo[];
   effective_permissions: string[];
 }
 
 export interface PermissionAuditEntry {
   permission_key: string;
   permission_name: string;
-  granted: boolean;
+  /** ⚠️ `null` for a reset, which is NEITHER granted nor revoked — it hands the
+   *  answer back to the role, and the role's answer may be either. */
+  granted: boolean | null;
+  effect: "granted" | "revoked" | "reset_to_role_default" | string;
   change: string;
   granted_by: string;
   granted_at: string | null;
   notes: string | null;
+  /** Only a reset carries this: the override it deleted. That row is gone, so
+   *  this is the only remaining record of what was overridden. */
+  previous: {
+    granted: boolean;
+    reason: string | null;
+    granted_by_user_id: string | null;
+  } | null;
 }
 
 export interface RoleWithPermissions {

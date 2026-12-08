@@ -135,6 +135,6 @@ def set_role_permissions(
 ):
     role = role_service.set_role_permissions(
         db, role_id, data.permission_keys, current_user.company_id,
-        actor_id=current_user.id,
+        actor_id=current_user.id, reason=data.reason,
     )
     return _role_to_response(role)

@@ -76,6 +76,10 @@ class RoleResponse(BaseModel):
 
 class RolePermissionUpdate(BaseModel):
     permission_keys: list[str]
+    #: Optional, and it reaches the audit row rather than any column. Why a
+    #: role's permissions changed is the part a later reader cannot reconstruct
+    #: from the before/after sets.
+    reason: str | None = None
 
 
 class UserPermissionOverrideRequest(BaseModel):
