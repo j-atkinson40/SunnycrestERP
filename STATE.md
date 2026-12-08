@@ -2,6 +2,54 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-08 — PAYROLL 6 PHASE 3: the note says which state the week is in
+
+  **Two rules, not one stated twice** — the correction a Phase 0 report got
+  wrong and James made on 2026-12-07:
+
+      hours_expected_by   Monday 09:00   when Payentry's EMAIL should have
+                                         arrived for the week that ended Sat
+      payentry_cutoff     Wednesday 17:00  when payroll must be ENTERED
+
+  Both `assumed`, both code-defaults with their own `DEFAULT_RULE_PROVENANCE`
+  entry, neither in `RULE_FIELDS` — no column, no migration. ⚠️ Derived from
+  opposite ends of the week: the expected time runs FORWARD from the week's
+  end, the cutoff BACKWARD from the check date. That is what makes them
+  different facts rather than one.
+
+  **Four lines, all `area="payroll"`, all `payroll.view`:**
+  · before the expected time — "Week 49 (Nov 29–Dec 5) has no hours yet."
+  · after it — "…hours haven't arrived from Payentry yet." + the cutoff
+  · arrived — "Week 49 hours arrived by email, Mon 6:02am." (non-prompt)
+  · after Thursday — "Nov 26 register arrived Fri 9:14pm; every deduction
+    matches" or the mismatches, naming who and both figures (non-prompt)
+
+  ⚠️ **THE SOURCE IS READ FROM THE LINK, NOT FROM A MISSING UPLOADER.**
+  `uploaded_by_user_id IS NULL` also means a seed or a backfill;
+  `payroll_inbound_attachments.import_id` is the only thing that knows. And
+  the time is the MESSAGE's `received_at`, not the import's `created_at` —
+  on a redelivery those differ and only one is what the sentence claims.
+
+  ⚠️ **THE WALK FOUND A CONTRADICTION NO TEST DID.** With hours imported but
+  no `payroll_weeks` row, the note rendered "Week 49 hours haven't arrived
+  from Payentry yet" directly above "Week 49 hours arrived by email, Mon
+  6:02am". Each line was right about what it consulted — one the week row's
+  status, the other the import. The open-week line now asks about the HOURS,
+  which is what it claims. Test added.
+
+  ⚠️ **DEVIATIONS FROM JAMES'S EXAMPLE SENTENCE, both stated in the code:**
+  the overdue line KEEPS the date range (his example drops it; a prior ruling
+  put it there so "Week 47" is unambiguous on a Wednesday), and the action
+  label stays "Upload hours" rather than "Upload them" (a link is also read
+  detached, which is the reasoning that produced that label on 2026-11-18).
+
+  **Walks:** `payroll-week-states-walkthrough.spec.ts`, driven by
+  `scripts/walk_payroll_week_states.py --state open|overdue|arrived|register`.
+  ⚠️ The state is arranged in the database rather than waited for. `open` is
+  not reachable on a day past Monday 09:00 and the script SAYS so rather than
+  faking it.
+
+
   ## 2026-12-07 — THE UNKNOWN-EMPLOYEE RULE: a new hire no longer blocks a week
 
   **James, 2026-12-07.** Payroll 3's identity check blocked a week on ANY

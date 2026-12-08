@@ -96,6 +96,28 @@ class PayrollRules:
     payentry_cutoff_weekday: int = 2
     payentry_cutoff_time: time = time(17, 0)
 
+    #: ⚠️ **WHEN PAYENTRY'S EMAIL SHOULD HAVE ARRIVED — A DIFFERENT FACT FROM
+    #: THE CUTOFF ABOVE, AND THE TWO WERE ONCE READ AS ONE.** James,
+    #: 2026-12-07, correcting a Phase 0 report that treated them as one rule
+    #: stated twice:
+    #:
+    #:     hours_expected_by   Monday 09:00 — when Payentry's email for the
+    #:                         week that ended Saturday should have arrived
+    #:     payentry_cutoff     Wednesday 17:00 — when payroll has to be
+    #:                         ENTERED in Payentry
+    #:
+    #: Missing the first is "chase Payentry"; missing the second is "payroll
+    #: is late". A note that conflated them would tell Susan the wrong thing
+    #: on Monday morning and again on Wednesday afternoon.
+    #:
+    #: ⚠️ Status `assumed`, like the cutoff, and for the same reason — stated
+    #: and not yet checked against a real send. Weekday is Python's: Monday=0.
+    #: ⚠️ **DELIBERATELY NOT IN `RULE_FIELDS`**, so no column and no
+    #: migration. It earns one the day somebody settles it, which is when
+    #: per-tenant variation becomes expressible rather than pretended.
+    hours_expected_weekday: int = 0
+    hours_expected_time: time = time(9, 0)
+
     # Under review — see module docstring. Defaults reproduce the workbook.
     sick_in_dues_wage: bool = False
     sick_in_dues_hours: bool = True
@@ -271,6 +293,13 @@ VACATION_HOURS_PER_DAY = Decimal("8")
 #: that column exists to remove — so it is declared here and merged into what
 #: `GET /rules` serves.
 DEFAULT_RULE_PROVENANCE: dict[str, dict[str, str]] = {
+    "hours_expected_by": rule_provenance(
+        "assumed",
+        "James, 2026-12-07: Payentry mails Employee Hours and Punch Location "
+        "every Monday morning for the week that ended Saturday, so 09:00 "
+        "Monday is when they should have arrived. Stated, not yet checked "
+        "against a real send — the first real email settles it.",
+    ),
     "payentry_cutoff": rule_provenance(
         "assumed",
         "James, 2026-11-17: Payentry cutoff is Wednesday 17:00. Stated, not "

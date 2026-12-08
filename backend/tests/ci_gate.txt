@@ -900,3 +900,10 @@ tests/test_payroll_attachment_retention.py
 # is the half that must not have moved: relaxing the rule is only safe while
 # the mis-read it was built for still stops the import.
 tests/test_payroll_unknown_employee.py
+
+# The payroll note lines (2026-12-08) — hours_expected_by Monday 09:00 and
+# payentry_cutoff Wednesday 17:00 are TWO rules, not one stated twice, and the
+# note says a different thing for each. Every clock here is frozen: these
+# lines are about WHEN, so a test reading the real date would exercise
+# whichever state the day supplied.
+tests/test_payroll_note_lines.py

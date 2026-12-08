@@ -171,6 +171,16 @@ the seed. It says so when the finding is already answered.
       "src/pages/payroll/payroll-setup.tsx": "ae53627753e4b80723a02992961c96bf7a1adf73cbb7776408aba9d238db6eb8",
       "tests/local/payroll-inbound-walkthrough.spec.ts": "a58b3c40f77edac0c8c4061c3d29c17837b7012a3a777f885f35d0c3378eb703"
     }
+  },
+  {
+    "walk": "payroll-week-states-walkthrough.spec.ts",
+    "what": "The note's payroll line across the week's states: open (before Monday 09:00), overdue (after it, carrying the Wednesday cutoff too), arrived (naming email or upload and when), register (after Thursday's cheques). The state is arranged in the database by walk_payroll_week_states.py, not waited for \u2014 a walk that only ran 'today' would show whichever state the calendar supplied.",
+    "verified_on": "2026-12-08",
+    "verified_at_commit": "18eb657d65f52ba7718b36793f7fbe1fc8be8f09",
+    "fingerprints": {
+      "src/pages/note/NotePage.tsx": "f09773b2350e5acf865653c0616a418ba92c7fbed6c4f8064535a35e683d5e7b",
+      "tests/local/payroll-week-states-walkthrough.spec.ts": "e7b960fe13d72f0804b71efe29f7efc7b795dfb1a7a6fcdd682b412d2ae37c78"
+    }
   }
 ]
 ```

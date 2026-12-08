@@ -99,6 +99,8 @@ WEEKLY_DUES = "weekly_dues"
 PAYROLL_WEEK_OPEN = "payroll_week_open"
 PAYROLL_UNION_FORM = "payroll_union_form_due"
 PAYROLL_VACATION_PAY = "payroll_vacation_pay"
+PAYROLL_HOURS_ARRIVED = "payroll_hours_arrived"
+PAYROLL_REGISTER_MATCHED = "payroll_register_matched"
 
 
 # ── (2) CONDITIONS ───────────────────────────────────────────────────
@@ -653,6 +655,7 @@ def _payroll_week_open_condition(
     """
     from app.models.company import Company
     from app.models.payroll_report import PayrollWeek
+    from app.services.payroll.arrival import describe_hours_arrival
     from app.services.payroll.data_gate import is_payroll_data_enabled
     from app.services.payroll.rules import DEFAULT_RULES
     from app.services.payroll.week_calendar import current_payroll_week
@@ -669,6 +672,8 @@ def _payroll_week_open_condition(
         today,
         cutoff_weekday=DEFAULT_RULES.payentry_cutoff_weekday,
         cutoff_time=DEFAULT_RULES.payentry_cutoff_time,
+        expected_weekday=DEFAULT_RULES.hours_expected_weekday,
+        expected_time=DEFAULT_RULES.hours_expected_time,
     )
     row = (
         db.query(PayrollWeek)
@@ -680,6 +685,22 @@ def _payroll_week_open_condition(
     # creates the week; treating its mere existence as done would withdraw the
     # line while the hours were still missing.
     if row is not None and row.status not in ("awaiting_hours", "created"):
+        return []
+
+    # ⚠️ **AND THE HOURS THEMSELVES ARE ASKED ABOUT, NOT ONLY THE WEEK ROW —
+    # FOUND BY THE WALK, NOT BY A TEST.** With an hours import present but no
+    # `payroll_weeks` row, the note rendered BOTH "Week 49 hours haven't
+    # arrived from Payentry yet" AND "Week 49 hours arrived by email, Mon
+    # 6:02am", one above the other. Each line was correct about what it
+    # consulted; together they contradicted each other on the surface a person
+    # reads first.
+    #
+    # This line's claim is about THE HOURS, so it asks about the hours. The
+    # status check above stays: a row that exists with nothing in it is still
+    # a week with no hours, and that is a different question from whether a
+    # file arrived.
+    if describe_hours_arrival(db, tenant_id=user.company_id,
+                              week_end_date=week.week_end_date) is not None:
         return []
 
     # ⚠️ BOTH PHRASINGS ARE MODULE-LEVEL PURE FUNCTIONS — see their
@@ -707,13 +728,44 @@ def _payroll_week_open_condition(
     #
     # When the hours land, `weekly_dues` takes over and ITS total is genuinely
     # measured — it links to the report that produced it.
-    spans = [
-        plain(
-            f"Week {week.week_number} "
-            f"({week_range_words(week.week_start_date, week.week_end_date)}) "
-            f"has no hours yet. {deadline}"
-        ),
-    ]
+    # ⚠️ **TWO RULES, TWO SENTENCES, AND THE DIFFERENCE IS WHAT TO DO.**
+    # James, 2026-12-07, correcting a report that read them as one rule stated
+    # twice: `hours_expected_by` is when Payentry's email should have ARRIVED;
+    # `payentry_cutoff` is when payroll must be ENTERED. Before the first, the
+    # week is simply open. After it, the email is LATE and that is a different
+    # thing to say — "chase Payentry" rather than "payroll is due".
+    #
+    # ⚠️ Both are `assumed`. Both spans stay `plain` for the reason set out
+    # above: a measured span without a reference is a claim wearing a
+    # provenance mark it has not earned, and an unconfirmed rule has not
+    # earned one.
+    expected_at = week.hours_expected_at
+    overdue = expected_at is not None and datetime.now() >= expected_at
+    if overdue:
+        # The combined line: what is missing, and the deadline that still
+        # applies. One sentence, because they are read in one glance.
+        # ⚠️ **THE DATE RANGE IS KEPT, AND JAMES'S EXAMPLE SENTENCE DOES NOT
+        # HAVE IT.** His wording was "Week 47's hours haven't arrived from
+        # Payentry · Upload them." Dropping the range would reverse a
+        # deliberate earlier decision — the range is what makes "Week 46"
+        # unambiguous to somebody reading on a Wednesday, and a test added
+        # with that ruling asserts it. Kept, and the deviation is stated
+        # rather than taken silently.
+        spans = [
+            plain(
+                f"Week {week.week_number} "
+                f"({week_range_words(week.week_start_date, week.week_end_date)}) "
+                f"hours haven't arrived from Payentry yet. {deadline}"
+            ),
+        ]
+    else:
+        spans = [
+            plain(
+                f"Week {week.week_number} "
+                f"({week_range_words(week.week_start_date, week.week_end_date)}) "
+                f"has no hours yet. {deadline}"
+            ),
+        ]
     return [
         FragmentInstance(
             # (5) IDENTITY: the WEEK, by its end date — which exists before any
@@ -728,6 +780,15 @@ def _payroll_week_open_condition(
                 # hours go rather than what this line is asking for. The
                 # sentence says the week has no hours; the link says
                 # "Upload hours".
+                # ⚠️ **ONE LABEL FOR BOTH STATES, AND JAMES'S EXAMPLE SAYS
+                # "Upload them".** His sentence reads "…haven't arrived from
+                # Payentry · Upload them", where "them" has the hours right
+                # beside it. A link label is also read DETACHED — in a list,
+                # in a capability, in a screen reader's link rollup — and
+                # "Upload them" means nothing there. That is the exact
+                # reasoning that produced this label on 2026-11-18: the link
+                # names the REQUEST, because "Open Weekly payroll" named the
+                # surface instead. Deviation stated rather than taken quietly.
                 action_label="Upload hours",
                 # ⚠️ NO DEFERRAL PAST THE CUTOFF, AND NONE AT ALL ONCE IT IS
                 # TODAY OR GONE. "See again — Tomorrow · Next week · Next
@@ -1042,6 +1103,166 @@ def _payroll_vacation_pay_condition(
     return out
 
 
+def _payroll_hours_arrived_condition(
+    db: Session, *, user: User
+) -> Sequence[FragmentInstance]:
+    """The week's hours are in, and this says HOW they got here.
+
+    ⚠️ **A NON-PROMPT, WHICH IS WHAT MAKES IT SAY ITSELF ONCE.** There is no
+    decision in it and no end transition — it is an observation, so it renders
+    on CHANGE against the previous note's digest for this subject and then
+    stops. A prompt would repeat every morning for a week that was already
+    filed, which is the opposite of what an arrival line is for.
+
+    ⚠️ **AND THE SOURCE IS READ FROM THE LINK, NOT FROM AN ABSENCE.** See
+    `arrival.describe_hours_arrival`: `uploaded_by_user_id IS NULL` also means
+    a seed or a backfill, and reporting those as "arrived by email" would be a
+    confident wrong sentence on a morning when nothing arrived.
+    """
+    from app.models.company import Company
+    from app.services.payroll.arrival import arrival_words, describe_hours_arrival
+    from app.services.payroll.data_gate import is_payroll_data_enabled
+    from app.services.payroll.rules import DEFAULT_RULES
+    from app.services.payroll.week_calendar import current_payroll_week
+
+    company = db.query(Company).filter(Company.id == user.company_id).first()
+    if company is None or not is_payroll_data_enabled(company):
+        return []
+
+    today = date.today()
+    week = current_payroll_week(
+        today,
+        cutoff_weekday=DEFAULT_RULES.payentry_cutoff_weekday,
+        cutoff_time=DEFAULT_RULES.payentry_cutoff_time,
+    )
+    arrival = describe_hours_arrival(db, tenant_id=user.company_id,
+                                     week_end_date=week.week_end_date)
+    if arrival is None:
+        return []
+
+    spans = [plain(
+        f"Week {week.week_number} hours arrived {arrival_words(arrival)}."
+    )]
+    return [
+        FragmentInstance(
+            subject_id=week.week_end_date.isoformat(),
+            payload=compose(
+                spans,
+                title="This week",
+                priority=70,
+                # ⚠️ The TARGET lives on the declaration, not here — `compose`
+                # builds the payload a surface renders, and where it opens is
+                # a property of the fragment type rather than of one instance.
+                action_label="Review the week",
+            ),
+            # (3) PREDICATE — carried into the Focus. `week_end`, not a row
+            # id, for the same reason the open-week line uses it.
+            predicate={"week_end": week.week_end_date.isoformat()},
+            condition_inputs={
+                "week_end": week.week_end_date.isoformat(),
+                "source": arrival.source,
+                # ⚠️ THE TIME IS PART OF THE IDENTITY. A re-sent file arriving
+                # Tuesday is a DIFFERENT arrival from Monday's, and a digest
+                # that ignored it would render the first one and swallow the
+                # correction.
+                "at": arrival.at.isoformat(),
+            },
+        )
+    ]
+
+
+def _payroll_register_matched_condition(
+    db: Session, *, user: User
+) -> Sequence[FragmentInstance]:
+    """After Thursday's cheques: did every deduction match what we computed?
+
+    ⚠️ **THE ANSWER IS THE WHOLE LINE, not a prompt to go and look.** "Every
+    deduction matches" is the sentence worth reading on a Friday morning; the
+    mismatches are worth reading because they name who. Either way the work is
+    already done, so this is an observation.
+    """
+    from app.models.company import Company
+    from app.models.payroll_report import PayrollCheck, PayrollRegisterImport
+    from app.services.payroll.data_gate import is_payroll_data_enabled
+    from app.services.payroll.register_dues import dues_for_check
+    from app.services.payroll.rules import DEFAULT_RULES
+    from app.services.payroll.week_calendar import current_payroll_week
+
+    company = db.query(Company).filter(Company.id == user.company_id).first()
+    if company is None or not is_payroll_data_enabled(company):
+        return []
+
+    today = date.today()
+    week = current_payroll_week(
+        today,
+        cutoff_weekday=DEFAULT_RULES.payentry_cutoff_weekday,
+        cutoff_time=DEFAULT_RULES.payentry_cutoff_time,
+    )
+    # The cheques for the week being worked land on its check date. Nothing to
+    # say before they have.
+    if today < week.check_date:
+        return []
+
+    checks = (db.query(PayrollCheck)
+              .filter(PayrollCheck.tenant_id == user.company_id,
+                      PayrollCheck.check_date == week.check_date)
+              .all())
+    if not checks:
+        return []
+
+    latest = (db.query(PayrollRegisterImport)
+              .filter(PayrollRegisterImport.tenant_id == user.company_id)
+              .order_by(PayrollRegisterImport.created_at.desc())
+              .first())
+    if latest is None:
+        return []
+
+    # ⚠️ ONLY THE CHECKS THAT CARRY DUES. A salaried check with no `Union`
+    # line is not a mismatch; counting it would report a disagreement where
+    # there is no claim.
+    rows = [dues_for_check(c, DEFAULT_RULES) for c in checks]
+    dues_rows = [r for r in rows if r.actual or r.computed.dues]
+    if not dues_rows:
+        return []
+    mismatched = [r for r in dues_rows if not r.matches]
+
+    when = latest.created_at
+    hour = when.hour % 12 or 12
+    clock = f"{hour}:{when:%M}{'am' if when.hour < 12 else 'pm'}"
+    arrived = f"{week.check_date:%b %-d} register arrived {when:%a} {clock}"
+
+    if not mismatched:
+        spans = [plain(f"{arrived}; every deduction matches.")]
+    else:
+        who = ", ".join(
+            f"#{r.emp_id} ({r.computed.dues} computed, {r.actual} charged)"
+            for r in mismatched[:4])
+        more = (f" and {len(mismatched) - 4} more"
+                if len(mismatched) > 4 else "")
+        spans = [plain(
+            f"{arrived}; {len(mismatched)} of {len(dues_rows)} deductions "
+            f"disagree — {who}{more}."
+        )]
+    return [
+        FragmentInstance(
+            subject_id=week.check_date.isoformat(),
+            payload=compose(
+                spans,
+                title="The register",
+                priority=75 if mismatched else 60,
+                action_label="Check the deductions",
+            ),
+            predicate={"week_end": week.week_end_date.isoformat()},
+            condition_inputs={
+                "check_date": week.check_date.isoformat(),
+                "import_id": latest.id,
+                "mismatched": len(mismatched),
+                "dues_rows": len(dues_rows),
+            },
+        )
+    ]
+
+
 def seed() -> None:
     """Register the platform fragment types. Called by `registry._ensure_seeded`."""
 
@@ -1169,6 +1390,43 @@ def seed() -> None:
                             "{actor} uploaded week {count}'s hours"),
                 ),
             ),
+        )
+    )
+
+    register_fragment(
+        FragmentDeclaration(
+            fragment_id=PAYROLL_HOURS_ARRIVED,
+            label="This week",
+            # (1) AUDIENCE — the same permission the Focus and the page use.
+            audience=Audience(required_permission="payroll.view"),
+            # (6) AREA — payroll. ⚠️ The composed-surface rule: anything shown
+            # outside the setup page is payroll-area only, so an area-limited
+            # payroll user sees it and nobody else's note acquires a payroll
+            # line.
+            area="payroll",
+            # ⚠️ **NON-PROMPT, AND THE CHOICE IS THE WHOLE BEHAVIOUR.** It
+            # carries no decision and has no end transition — it is an
+            # observation, so it renders on CHANGE and then stops. As a prompt
+            # it would repeat every morning for a week already filed.
+            kind="non_prompt",
+            condition=_payroll_hours_arrived_condition,
+            target_surface="focus",
+            target_key="weekly-payroll",
+            subject_kind="payroll_week_end",
+        )
+    )
+
+    register_fragment(
+        FragmentDeclaration(
+            fragment_id=PAYROLL_REGISTER_MATCHED,
+            label="The register",
+            audience=Audience(required_permission="payroll.view"),
+            area="payroll",
+            kind="non_prompt",
+            condition=_payroll_register_matched_condition,
+            target_surface="focus",
+            target_key="weekly-payroll",
+            subject_kind="payroll_week_end",
         )
     )
 
