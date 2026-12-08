@@ -208,6 +208,20 @@ def _note(client, token):
     return r.json()
 
 
+#: ⚠️ **TWO SENTENCES NOW, BECAUSE THERE ARE TWO RULES.** Before
+#: `hours_expected_by` existed the open week always read "has no hours yet";
+#: past Monday 09:00 it reads "haven't arrived from Payentry yet", which is a
+#: different thing to do about it. A test matching only one string passes on
+#: whichever day it happens to run — which is the calendar defect of
+#: 2026-12-07 in a new place.
+OPEN_WEEK_PHRASES = ("no hours yet", "haven't arrived from payentry")
+
+
+def _is_open_week_line(blob: str) -> bool:
+    low = blob.lower()
+    return any(phrase in low for phrase in OPEN_WEEK_PHRASES)
+
+
 def _all_text(payload) -> str:
     """Every rendered string in the note, flattened.
 
@@ -242,7 +256,7 @@ def test_the_note_carries_the_CURRENT_WEEK_when_there_are_no_hours(
     want = str(_desc(date.today()).week_number)
     assert f"Week " in text, text[:400]
     assert want in text, f"week {want} not in the note: {text[:400]}"
-    assert "no hours yet" in text.lower(), text[:400]
+    assert _is_open_week_line(text), text[:400]
 
 
 def test_the_note_line_addresses_the_week_by_its_END_not_by_a_row_id(
@@ -267,7 +281,7 @@ def test_the_note_line_addresses_the_week_by_its_END_not_by_a_row_id(
     # `standing_set`. A guessed key gave an empty list and an assertion that
     # read as "the line is absent" while the line was right there.
     items = [i for i in (payload.get("prose") or [])
-             if "no hours yet" in json.dumps(i)]
+             if _is_open_week_line(json.dumps(i))]
     assert items, f"the open-week line is absent: {_all_text(payload)[:400]}"
     item = items[0]
     assert item["subject_kind"] == "payroll_week_end", item
@@ -294,7 +308,7 @@ def test_the_note_says_NOTHING_about_payroll_while_the_switch_is_off(
     that rendered unconditionally would satisfy both tests above — and would
     invite a tenant holding no payroll data to go and load some."""
     text = _all_text(_note(client, token))
-    assert "no hours yet" not in text.lower(), text[:400]
+    assert not _is_open_week_line(text), text[:400]
 
 
 # ── The copy fixes, as served (2026-11-18) ───────────────────────────────
@@ -332,7 +346,7 @@ def test_the_served_line_carries_TODAYS_wording_and_its_deadline(
         payload = _note(client, token)
         today = date.today()
     items = [i for i in (payload.get("prose") or [])
-             if "no hours yet" in json.dumps(i)]
+             if _is_open_week_line(json.dumps(i))]
     if not items:
         pytest.skip("testco already holds the current week; this asserts the "
                     "no-hours state")
@@ -387,7 +401,7 @@ def test_the_served_line_offers_NO_deferral_once_the_cutoff_is_here(
 
     payload = _note(client, token)
     items = [i for i in (payload.get("prose") or [])
-             if "no hours yet" in json.dumps(i)]
+             if _is_open_week_line(json.dumps(i))]
     if not items:
         pytest.skip("testco already holds the current week; this asserts the "
                     "no-hours state")

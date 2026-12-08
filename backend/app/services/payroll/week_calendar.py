@@ -61,8 +61,12 @@ class PayrollWeekDescriptor:
     week_start_date: date
     week_end_date: date
     check_date: date
-    #: When Payentry must have it. See `PayrollRules.payentry_cutoff_*`.
+    #: When payroll must be ENTERED in Payentry. `PayrollRules.payentry_cutoff_*`.
     cutoff_at: datetime
+    #: When Payentry's email should have ARRIVED. A different fact — see
+    #: `hours_expected_at`. ⚠️ Optional so every existing caller of
+    #: `describe_week` keeps working without passing a rule it does not use.
+    hours_expected_at: datetime | None = None
 
     def as_dict(self) -> dict:
         return {
@@ -71,10 +75,33 @@ class PayrollWeekDescriptor:
             "week_end_date": self.week_end_date.isoformat(),
             "check_date": self.check_date.isoformat(),
             "cutoff_at": self.cutoff_at.isoformat(),
+            "hours_expected_at": (self.hours_expected_at.isoformat()
+                                  if self.hours_expected_at else None),
         }
 
 
-def describe_week(week_end: date, *, cutoff_weekday: int, cutoff_time: time
+def hours_expected_at(week_end: date, *, expected_weekday: int,
+                      expected_time: time) -> datetime:
+    """When Payentry's email for this week should have arrived.
+
+    ⚠️ **FORWARD FROM THE WEEK'S END, NOT BACK FROM THE CHECK DATE — and that
+    is what makes it a different fact from the cutoff.** The week ends
+    Saturday; the report covering it is mailed on the first named weekday
+    AFTER that. The cutoff, by contrast, is derived backwards from the check
+    date, because it is about getting payroll entered in time for those
+    cheques. Two facts about the same week, measured from opposite ends.
+
+    ⚠️ **STRICTLY AFTER THE END, so a week ending Saturday is never "expected"
+    on the Saturday itself.** `% 7` on a zero difference would return the same
+    day; `or 7` moves it to the following week.
+    """
+    forward = ((expected_weekday - week_end.weekday()) % 7) or 7
+    return datetime.combine(week_end + timedelta(days=forward), expected_time)
+
+
+def describe_week(week_end: date, *, cutoff_weekday: int, cutoff_time: time,
+                  expected_weekday: int | None = None,
+                  expected_time: time | None = None
                   ) -> PayrollWeekDescriptor:
     """Everything derivable about a week from its end date.
 
@@ -88,12 +115,17 @@ def describe_week(week_end: date, *, cutoff_weekday: int, cutoff_time: time
     # the Wednesday before them.
     back = (check.weekday() - cutoff_weekday) % 7
     cutoff_day = check - timedelta(days=back)
+    expected = None
+    if expected_weekday is not None and expected_time is not None:
+        expected = hours_expected_at(week_end, expected_weekday=expected_weekday,
+                                     expected_time=expected_time)
     return PayrollWeekDescriptor(
         week_number=week_number_for(week_end),
         week_start_date=start,
         week_end_date=week_end,
         check_date=check,
         cutoff_at=datetime.combine(cutoff_day, cutoff_time),
+        hours_expected_at=expected,
     )
 
 
@@ -110,8 +142,12 @@ def current_week_end(today: date) -> date:
     return today - timedelta(days=(today.weekday() - WEEK_END_WEEKDAY) % 7)
 
 
-def current_payroll_week(today: date, *, cutoff_weekday: int, cutoff_time: time
+def current_payroll_week(today: date, *, cutoff_weekday: int, cutoff_time: time,
+                         expected_weekday: int | None = None,
+                         expected_time: time | None = None
                          ) -> PayrollWeekDescriptor:
     """The week Susan is working today — the one that ended most recently."""
     return describe_week(current_week_end(today),
-                         cutoff_weekday=cutoff_weekday, cutoff_time=cutoff_time)
+                         cutoff_weekday=cutoff_weekday, cutoff_time=cutoff_time,
+                         expected_weekday=expected_weekday,
+                         expected_time=expected_time)
