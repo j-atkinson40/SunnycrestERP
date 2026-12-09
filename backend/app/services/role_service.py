@@ -425,6 +425,7 @@ def set_role_permissions(
     permission_keys: list[str],
     company_id: str,
     actor_id: str | None = None,
+    reason: str | None = None,
 ) -> Role:
     role = get_role(db, role_id, company_id)
 
@@ -469,6 +470,12 @@ def set_role_permissions(
                 "permission_keys": {"before": old_keys, "after": new_keys},
                 "granted": sorted(set(new_keys) - set(old_keys)),
                 "revoked": sorted(set(old_keys) - set(new_keys)),
+                # ⚠️ **THE ONLY FIELD THIS PATH WAS MISSING, ADDED 2026-12-08.**
+                # Who, which role, which keys, granted-or-revoked and when were
+                # all here already — this path was audited properly while the
+                # per-USER path wrote nothing at all. James asked for an
+                # optional reason on both; it is the whole of the change here.
+                "reason": reason or None,
             },
         )
 

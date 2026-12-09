@@ -116,6 +116,30 @@ const TOGGLE_SECTIONS: Array<{
     ],
   },
   {
+    // ⚠️ **ADDED 2026-12-08, AND ITS ABSENCE WAS BLOCKING.** `TOGGLE_SECTIONS`
+    // is a HAND-CURATED list — 44 slugs of the 209 the registry holds — and it
+    // had no payroll entry at all. So the screen an admin uses to grant
+    // `payroll.hours_answer` could neither show it nor toggle it, and an
+    // override on any payroll key rendered as nothing: no row, no
+    // "Granted by …" line, no sign it existed.
+    //
+    // ⚠️ The general shape is a sibling of the derived manager list: a
+    // hand-maintained list that silently omits every permission added after it
+    // was written. Nothing reconciles these 44 against the registry. Flagged,
+    // not fixed here — deciding which of the other 165 belong on a per-user
+    // toggle screen is a separate question from making this one work.
+    title: "Payroll",
+    permissions: [
+      { slug: "payroll.view", label: "Can view payroll" },
+      { slug: "payroll.approve", label: "Can approve a payroll week" },
+      { slug: "payroll.upload", label: "Can upload hours and registers" },
+      {
+        slug: "payroll.hours_answer",
+        label: "Answer hours questions (hours and punches only, never pay)",
+      },
+    ],
+  },
+  {
     title: "Settings",
     permissions: [
       { slug: "settings.view", label: "Can view settings" },
@@ -331,9 +355,26 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                       </p>
                     )}
                     {info?.granted_at && (
-                      <p className="text-xs text-muted-foreground">
-                        {enabled ? "Granted" : "Revoked"}{" "}
-                        {new Date(info.granted_at).toLocaleDateString()}
+                      <p
+                        className="text-xs text-muted-foreground"
+                        data-testid={`override-provenance-${perm.slug}`}
+                      >
+                        {/* ⚠️ "Granted by James, Dec 8" — the WHO was the
+                            missing half. The line said "Granted 12/8/2026",
+                            which tells an admin that somebody made an
+                            exception for this person and not who to ask about
+                            it. The name falls back to "someone no longer
+                            listed" rather than to a blank, because a missing
+                            grantor is a fact and an empty gap is not. */}
+                        {enabled ? "Granted" : "Revoked"}
+                        {" by "}
+                        {info.granted_by_name ?? "someone no longer listed"}
+                        {", "}
+                        {new Date(info.granted_at).toLocaleDateString(
+                          undefined,
+                          { month: "short", day: "numeric" },
+                        )}
+                        {info.notes ? ` — ${info.notes}` : ""}
                       </p>
                     )}
                   </div>
@@ -411,6 +452,7 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                   <TableHead>Permission</TableHead>
                   <TableHead>Change</TableHead>
                   <TableHead>By</TableHead>
+                  <TableHead>Reason</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -425,11 +467,18 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                       {entry.permission_name}
                     </TableCell>
                     <TableCell>
+                      {/* ⚠️ THREE STATES, NOT TWO. `granted === null` is a
+                          reset — neither granted nor revoked — and folding it
+                          into the red "revoked" badge would say the opposite of
+                          what happened half the time, since a reset hands the
+                          answer back to the role. */}
                       <Badge
                         className={
-                          entry.granted
+                          entry.granted === true
                             ? "bg-green-100 text-green-800 dark:bg-green-900 dark:text-green-200"
-                            : "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                            : entry.granted === false
+                              ? "bg-red-100 text-red-800 dark:bg-red-900 dark:text-red-200"
+                              : "bg-muted text-muted-foreground"
                         }
                       >
                         {entry.change}
@@ -437,6 +486,9 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                     </TableCell>
                     <TableCell className="text-sm text-muted-foreground">
                       {entry.granted_by}
+                    </TableCell>
+                    <TableCell className="text-sm text-muted-foreground">
+                      {entry.notes ?? "—"}
                     </TableCell>
                   </TableRow>
                 ))}
