@@ -206,6 +206,7 @@ import RouteDetailPage from "@/pages/delivery/route-detail";
 import CarriersPage from "@/pages/delivery/carriers";
 import PayrollHome from "@/pages/payroll/payroll-home";
 import PayrollSetup from "@/pages/payroll/payroll-setup";
+import HoursQuestionsPage from "@/pages/payroll/hours-questions";
 import SchedulingBoardPage from "@/pages/delivery/scheduling-board";
 import BOMListPage from "@/pages/bom/bom-list";
 import BOMDetailPage from "@/pages/bom/bom-detail";
@@ -666,6 +667,27 @@ export function renderTenantSlugRoutes(
                       responsibility held alongside it. */}
                   <Route element={<ProtectedRoute adminOnly />}>
                     <Route path="payroll/setup" element={<PayrollSetup />} />
+                  </Route>
+
+                  {/* Tom's screen. ⚠️ GATED ON `payroll.hours_answer`, NOT
+                      `payroll.view` — the whole point of the permission is
+                      that the person answering never sees pay. A holder of
+                      `payroll.view` does NOT land here; she has the Focus.
+
+                      The server is the real gate, as always: the five
+                      `/hours-answer/*` routes refuse without an open grant,
+                      and the area guard admits them for a holder through
+                      `GRANT_SCOPED_ROUTES`. This stops Tom arriving somewhere
+                      that would 403 on him. */}
+                  <Route
+                    element={
+                      <ProtectedRoute requiredPermission="payroll.hours_answer" />
+                    }
+                  >
+                    <Route
+                      path="payroll/questions"
+                      element={<HoursQuestionsPage />}
+                    />
                   </Route>
 
                   {/* THE FRONT DOOR (note arc session 5, 2026-09-10).

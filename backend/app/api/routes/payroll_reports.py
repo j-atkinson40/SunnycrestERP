@@ -40,6 +40,7 @@ from sqlalchemy.orm import Session
 from app.api.deps import get_db, require_admin, require_permission
 from app.models.company import Company
 from app.services import audit_service
+from app.services.permission_service import user_has_permission
 from app.services.payroll.rules import DEFAULT_RULES, DEFAULT_RULE_PROVENANCE
 from app.services.payroll.week_calendar import current_payroll_week
 from app.services.payroll.data_gate import (
@@ -59,6 +60,7 @@ from app.models.payroll_report import (
 from app.models.user import User
 from app.services.payroll import service as payroll_service
 from app.services.payroll import hours_answer
+from app.services.payroll import hours_questions
 from app.services.payroll import week_focus
 from app.services.payroll import export_sniff
 from app.services.payroll import inbound
@@ -2881,3 +2883,262 @@ def set_hours_questions_settings(
     db.commit()
 
     return get_hours_questions_settings(current_user=current_user, db=db)
+
+# ───────────────────────────────── asking, and answering (PR B)
+#
+# ⚠️ **TWO SIDES, TWO PERMISSIONS, AND THEY DO NOT OVERLAP.** Susan asks with
+# `payroll.approve` — she is the one deciding the week. The answerer reads and
+# answers with `payroll.hours_answer` and reaches nothing else. Neither can do
+# the other's half.
+
+
+@router.get("/weeks/{week_id}/questions")
+def list_week_questions(
+    week_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Every question about this week, in any state — Susan's side."""
+    week = _get_week(db, week_id, current_user.company_id)
+    return {
+        "week_id": week.id,
+        "questions": hours_questions.for_week(
+            db, tenant_id=current_user.company_id,
+            week_end_date=week.week_end_date),
+        "default_answerer": _default_answerer_payload(db, current_user),
+    }
+
+
+def _default_answerer_payload(db: Session, current_user: User) -> dict:
+    """Who questions go to by default, and whether they can answer.
+
+    ⚠️ `null` means NOBODY IS SET, which is the configured state James chose
+    for a tenant that has not picked: *"Empty means Susan has to pick each
+    time."* The Focus reads this to decide whether its Ask button needs a
+    person chosen first.
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    uid = hours_answer.default_answerer_id(company)
+    if not uid:
+        return {"user_id": None, "name": None, "can_answer": False}
+    who = next((u for u in hours_answer.answerable_users(db, current_user.company_id)
+                if u["user_id"] == uid), None)
+    return {
+        "user_id": uid,
+        "name": who["name"] if who else None,
+        "can_answer": bool(who and who["can_answer"]),
+    }
+
+
+@router.post("/weeks/{week_id}/questions", status_code=201)
+def ask_week_question(
+    week_id: str,
+    finding_key: str = Form(...),
+    finding_code: str = Form(...),
+    question_text: str = Form(...),
+    emp_id: str = Form(""),
+    why: str = Form(""),
+    asked_of_user_id: str = Form(""),
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Put one finding to somebody.
+
+    `asked_of_user_id` empty means "the default person"; if nobody is set the
+    request is refused rather than guessing, because a question sent to nobody
+    is a question Susan believes she asked.
+
+    ⚠️ `why` arrives as newline-separated lines — the "why Opas thinks so"
+    block as the Focus rendered it. Copied, not re-derived: findings are
+    recomputed on every Focus open and a correction entered in between changes
+    what they say. The answerer answered the sentence they were shown.
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+
+    target = (asked_of_user_id or "").strip() or hours_answer.default_answerer_id(company)
+    if not target:
+        raise HTTPException(
+            422,
+            "Nobody is set to receive hours questions, so pick a person. "
+            "Payroll setup, card 6, sets a default.")
+
+    who = db.execute(
+        select(User)
+        .where(User.id == target)
+        .where(User.company_id == current_user.company_id)
+        .where(User.is_active.is_(True))
+        .limit(1)
+    ).scalars().first()
+    if who is None:
+        raise HTTPException(422, "That is not an active user of this company.")
+
+    # ⚠️ **REFUSED, NOT ASKED ANYWAY.** A question put to somebody who cannot
+    # open it is a question that will never be answered, and Susan would wait
+    # on it. The remedy is on another screen, so the sentence names it.
+    if not user_has_permission(who, db, PAYROLL_HOURS_ANSWER):
+        raise HTTPException(
+            422,
+            f"{who.first_name} {who.last_name} cannot answer hours questions "
+            "yet. Give them “Answer hours questions” on their permissions "
+            "screen first.")
+
+    try:
+        row = hours_questions.ask(
+            db, tenant_id=current_user.company_id,
+            week_end_date=week.week_end_date,
+            finding_key=finding_key, finding_code=finding_code,
+            question_text=question_text,
+            why_lines=[ln for ln in (why or "").split("\n") if ln.strip()],
+            emp_id=(emp_id or "").strip() or None,
+            asked_by_user_id=current_user.id, asked_of_user_id=target,
+        )
+    except hours_questions.QuestionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_question_asked",
+        "payroll_hours_question", row.id, user_id=current_user.id,
+        changes={"finding_key": finding_key, "emp_id": row.emp_id,
+                 "week_end_date": week.week_end_date.isoformat(),
+                 "asked_of_user_id": target})
+    db.commit()
+    return hours_questions._shape(db, row, tenant_id=current_user.company_id)
+
+
+@router.post("/weeks/{week_id}/questions/{question_id}/withdraw")
+def withdraw_week_question(
+    week_id: str,
+    question_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Take a question back. The answerer's view of that week closes with it."""
+    _get_week(db, week_id, current_user.company_id)
+    try:
+        row = hours_questions.withdraw(
+            db, tenant_id=current_user.company_id, question_id=question_id)
+    except hours_questions.QuestionError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_question_withdrawn",
+        "payroll_hours_question", row.id, user_id=current_user.id,
+        changes={"finding_key": row.finding_key})
+    db.commit()
+    return hours_questions._shape(db, row, tenant_id=current_user.company_id)
+
+
+# ── the answerer's three ────────────────────────────────────────────────
+
+
+@router.get("/hours-answer/questions")
+def hours_answer_questions(
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """What is waiting on this person. Empty is the normal state and says so."""
+    items = hours_questions.open_for_user(
+        db, tenant_id=current_user.company_id, user_id=current_user.id)
+    return hours_answer.assert_pay_free({
+        "questions": items,
+        "sentence": (
+            "Answer these and Susan can finish the week."
+            if items else "Nothing is waiting on you."
+        ),
+    }, where="GET /hours-answer/questions")
+
+
+@router.post("/hours-answer/questions/{question_id}/answer")
+def answer_hours_question(
+    question_id: str,
+    option_id: str = Form(""),
+    text: str = Form(""),
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """Record the answer. Closes the question and the view of that week."""
+    try:
+        row = hours_questions.answer(
+            db, tenant_id=current_user.company_id, question_id=question_id,
+            user_id=current_user.id,
+            option_id=(option_id or "").strip() or None,
+            text=text,
+        )
+    except hours_questions.QuestionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_question_answered",
+        "payroll_hours_question", row.id, user_id=current_user.id,
+        changes={"finding_key": row.finding_key,
+                 "answer_option_id": row.answer_option_id,
+                 "answer_text": row.answer_text})
+    db.commit()
+    return hours_answer.assert_pay_free(
+        hours_questions._shape(db, row, tenant_id=current_user.company_id),
+        where="POST /hours-answer/.../answer")
+
+
+@router.post("/hours-answer/questions/{question_id}/pass")
+def pass_hours_question(
+    question_id: str,
+    to_user_id: str = Form(...),
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """Hand the question to somebody else. The grant moves with it."""
+    who = db.execute(
+        select(User)
+        .where(User.id == to_user_id)
+        .where(User.company_id == current_user.company_id)
+        .where(User.is_active.is_(True))
+        .limit(1)
+    ).scalars().first()
+    if who is None:
+        raise HTTPException(422, "That is not an active user of this company.")
+    if not user_has_permission(who, db, PAYROLL_HOURS_ANSWER):
+        raise HTTPException(
+            422,
+            f"{who.first_name} {who.last_name} cannot answer hours questions "
+            "yet, so the question would go nowhere.")
+
+    try:
+        row = hours_questions.pass_to(
+            db, tenant_id=current_user.company_id, question_id=question_id,
+            user_id=current_user.id, to_user_id=to_user_id)
+    except hours_questions.QuestionError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_question_passed",
+        "payroll_hours_question", row.id, user_id=current_user.id,
+        changes={"finding_key": row.finding_key,
+                 "from_user_id": row.passed_from_user_id,
+                 "to_user_id": to_user_id})
+    db.commit()
+    # ⚠️ The caller no longer holds this question, so they get the CONFIRMATION
+    # rather than the item — returning the shaped question would render it back
+    # into a list it has just left.
+    return {"status": "passed", "to": f"{who.first_name} {who.last_name}".strip()}
+
+
+@router.get("/hours-answer/can-pass-to")
+def hours_answer_can_pass_to(
+    current_user: User = Depends(require_permission(PAYROLL_HOURS_ANSWER)),
+    db: Session = Depends(get_db),
+):
+    """Who this person may hand a question on to.
+
+    ⚠️ **FILTERED TO HOLDERS, UNLIKE SUSAN'S PICKER.** Susan may ask anybody
+    and grant them the permission afterwards; the answerer cannot grant
+    anything, so offering a name that cannot receive it would be offering a
+    dead end.
+    """
+    return {
+        "people": [
+            {"user_id": u["user_id"], "name": u["name"]}
+            for u in hours_answer.answerable_users(db, current_user.company_id)
+            if u["can_answer"] and u["user_id"] != current_user.id
+        ],
+    }

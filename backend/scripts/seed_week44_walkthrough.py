@@ -184,6 +184,16 @@ def main() -> int:
 
         form_year, form_month = current_form_period(date.today())
         check_dates = check_dates_in(form_year, form_month)
+        # ⚠️ **THE FIXTURE'S SIZE IS A FUNCTION OF THE CALENDAR**, so the seed
+        # states its own totals rather than leaving a walk to hard-code them.
+        # October 2026 has five check dates and November has four; the
+        # union-form walk asserted `13950.00` from a run stamped in a
+        # five-date month and went red on 2026-12-09 in a four-date one
+        # (13950 / 5 * 4 = 11160 exactly). Same class as the six
+        # calendar-dependent backend tests fixed in #56: a check that reads
+        # today's date passes or fails on which month somebody runs it in.
+        _expect_earnings = D("0.00")
+        _expect_dues = D("0.00")
         # Three of the four are paid every check date with dues deducted;
         # Stevenson is on the roster and not paid, so line 1 and line 2 differ
         # and the walk can see a real unit count rather than two equal numbers.
@@ -209,6 +219,8 @@ def main() -> int:
                 db.add(PayrollCheckLine(
                     id=str(uuid.uuid4()), tenant_id=TENANT, check_id=cid,
                     kind="deduction", code="Union", amount=min(a, b) + c))
+                _expect_earnings += wage
+                _expect_dues += min(a, b) + c
 
         hours_import = PayrollHoursImport(
             id=str(uuid.uuid4()), tenant_id=TENANT, source_kind="employee_hours",
@@ -253,6 +265,12 @@ def main() -> int:
         print(f"slug={SLUG}")
         print(f"status={week.status}")
         print(f"flag_codes={','.join(codes) or '(none)'}")
+        # ⚠️ The R-115 figures this fixture implies, stated by the thing that
+        # built it. The union-form walk reads these instead of hard-coding
+        # them — see the note by `check_dates` above for what that cost.
+        print(f"expect_total_earnings={_expect_earnings:.2f}")
+        print(f"expect_total_remittance={_expect_dues:.2f}")
+        print(f"check_dates={len(check_dates)}")
         if "configured_member_missing_from_export" not in codes:
             # ⚠️ A control. The walk is ABOUT this finding; if the fixture
             # stopped producing it the walk would still pass while testing

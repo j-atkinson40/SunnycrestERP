@@ -27,6 +27,10 @@ import {
 } from "@/lib/payroll/failure"
 import { listRegisterImports } from "@/lib/payroll/setup-api"
 import {
+  getHoursQuestions as getHoursQuestionsSettings,
+  type AnswerableUser,
+} from "@/lib/payroll/setup-api"
+import {
   approveWeek,
   getCurrentWeek,
   listWeeks,
@@ -40,6 +44,9 @@ import {
   type WeekFinding,
   type WeekFocus,
   getWeekFocus,
+  askWeekQuestion,
+  getWeekQuestions,
+  type WeekQuestions,
 } from "@/lib/payroll/focus-api"
 import {
   TimecardPaneBody,
@@ -928,6 +935,22 @@ function FindingCard({
         </button>
       ) : null}
 
+      {/* ⚠️ **ASK IS ON EVERY FINDING, INCLUDING THE ONES WITH NO NUMBERED
+          ANSWERS FOR THE ANSWERER.** James: "every finding gets an 'Ask'
+          answer". What varies is what the answerer is OFFERED — a payroll
+          arithmetic question reaches them as free text only, because a yard
+          foreman cannot speak to an OT rate and his answer would carry his
+          authority. The server decides that; this button does not. */}
+      {!readOnly && (
+        <AskRow
+          weekId={weekId}
+          finding={finding}
+          why={WHY[finding.code] ?? null}
+          onAsked={onAnswered}
+          onError={onError}
+        />
+      )}
+
       {readOnly ? (
         <p className="mt-3 text-body-sm text-content-muted">
           Answering a finding needs{" "}
@@ -1483,5 +1506,177 @@ function RegisterSection({
         can currently claim.
       </p>
     </section>
+  )
+}
+
+/**
+ * "Ask" on a finding — to the default person, or somebody chosen once.
+ *
+ * ⚠️ **THE QUESTION CARRIES OPAS'S SENTENCE AND ITS REASONS, COPIED.** Findings
+ * are recomputed on every Focus open (`week_focus.week_focus` runs
+ * `calculate_week(persist=False)`), so a question that merely pointed at a
+ * finding key would re-render tomorrow's wording over yesterday's question —
+ * and a correction entered in between changes what the finding says. The
+ * answerer answered the sentence they were shown.
+ */
+function AskRow({
+  weekId,
+  finding,
+  why,
+  onAsked,
+  onError,
+}: {
+  weekId: string
+  finding: WeekFinding
+  why: string | null
+  onAsked: () => Promise<void> | void
+  onError: (m: string | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [state, setState] = useState<WeekQuestions | null>(null)
+  const [people, setPeople] = useState<AnswerableUser[] | null>(null)
+
+  const empId = finding.file_number ?? finding.employee_id ?? null
+
+  const load = useCallback(async () => {
+    try {
+      setState(await getWeekQuestions(weekId))
+    } catch {
+      setState(null)
+    }
+  }, [weekId])
+
+  useEffect(() => {
+    void load()
+  }, [load])
+
+  const existing = state?.questions.find(
+    (q) => q.finding_key === finding.key && q.status === "open",
+  )
+  const answered = state?.questions.find(
+    (q) => q.finding_key === finding.key && q.status === "answered",
+  )
+
+  async function ask(toUserId: string | null) {
+    setBusy(true)
+    try {
+      await askWeekQuestion(weekId, {
+        finding_key: finding.key,
+        finding_code: finding.code,
+        question_text: finding.message,
+        why: why ? [why] : [],
+        emp_id: empId,
+        asked_of_user_id: toUserId,
+      })
+      onError(null)
+      setOpen(false)
+      await load()
+      await onAsked()
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  // ⚠️ An ANSWER is shown here rather than only in the note, because this is
+  // the screen Susan is on when she decides. PR C turns it into a decision she
+  // can accept in one press; until then it is the sentence and who said it.
+  if (answered) {
+    return (
+      <p className="mt-3 text-body-sm text-content-base" data-testid="finding-answered-by">
+        {answered.answered_by}: {answered.answer_label ?? answered.answer_text}
+        {answered.answer_effect ? ` — ${answered.answer_effect}` : ""}
+      </p>
+    )
+  }
+
+  if (existing) {
+    return (
+      <p className="mt-3 text-body-sm text-content-muted" data-testid="finding-asked">
+        Waiting on {existing.asked_of}.
+      </p>
+    )
+  }
+
+  const fallbackName = state?.default_answerer.name
+  const canUseDefault = Boolean(state?.default_answerer.user_id)
+
+  return (
+    <div className="mt-3" data-testid="finding-ask">
+      {!open ? (
+        <button
+          type="button"
+          data-testid="finding-ask-button"
+          disabled={busy}
+          className="text-body-sm text-steel underline-offset-2 hover:underline disabled:opacity-50"
+          onClick={() => {
+            setOpen(true)
+            if (people === null) {
+              void getHoursQuestionsSettings()
+                .then((s) => setPeople(s.users))
+                .catch(() => setPeople([]))
+            }
+          }}
+        >
+          Ask someone
+        </button>
+      ) : (
+        <div className="space-y-1">
+          {canUseDefault ? (
+            <button
+              type="button"
+              data-testid="finding-ask-default"
+              disabled={busy}
+              className="block w-full rounded-lg border border-border-subtle px-3 py-2 text-left text-body-sm text-content-strong hover:bg-surface-raised disabled:opacity-50"
+              onClick={() => void ask(null)}
+            >
+              Ask {fallbackName}
+            </button>
+          ) : (
+            // ⚠️ Not a silent fallback. A tenant with nobody set must be told
+            // where to set one, not left wondering why the obvious button is
+            // missing.
+            <p className="text-caption text-content-muted" data-testid="finding-ask-nobody">
+              Nobody is set to receive hours questions. Payroll setup, card 6.
+            </p>
+          )}
+
+          <details data-testid="finding-ask-someone-else">
+            <summary className="cursor-pointer text-caption text-content-muted">
+              Ask someone else
+            </summary>
+            <ul className="mt-1 space-y-1">
+              {(people ?? []).map((u) => (
+                <li key={u.user_id}>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    className="block w-full rounded-lg px-3 py-1.5 text-left text-body-sm text-content-strong hover:bg-surface-raised disabled:opacity-50"
+                    onClick={() => void ask(u.user_id)}
+                  >
+                    {u.name}
+                    {/* ⚠️ Named, not hidden. Susan may ask anybody and grant
+                        the permission afterwards — the two live on different
+                        screens, and filtering the list would hide the person
+                        she wants without saying why. */}
+                    {u.can_answer ? "" : " — cannot answer yet"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </details>
+
+          <button
+            type="button"
+            className="text-caption text-content-muted underline-offset-2 hover:underline"
+            onClick={() => setOpen(false)}
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+    </div>
   )
 }

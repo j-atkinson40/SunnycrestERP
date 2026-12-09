@@ -526,19 +526,69 @@ def test_susans_panes_still_carry_the_dues_she_reviews(client, seeded, switch_on
         "the member pane carries no pay-bearing key — the scan is not working"
 
 
-def test_an_area_limited_role_is_refused_even_holding_the_permission(
+def test_an_area_limited_role_HOLDING_the_permission_now_passes_the_guard(
     client, seeded, switch_on
 ):
-    """The area guard answers before the permission, and that is why Tom's role
-    must stay unlimited.
+    """⚠️ **[REVERSED 2026-12-09 BY JAMES'S RULING 3 — THIS TEST USED TO ASSERT
+    THE OPPOSITE AND WAS RIGHT TO.]**
 
-    ⚠️ **DOCUMENTED BEHAVIOUR, NOT A BUG, AND WORTH PINNING BECAUSE IT IS A
-    SILENT ONE.** An admin who grants `hours_answer` to an area-limited role
-    gets a permission that reads as access and produces none — the same shape
-    `PAYROLL_DEFAULT_PERMISSIONS` records for `dashboard.view`. Pinned so the
-    next reader finds it stated rather than discovering it on a Tuesday.
+    It read `test_an_area_limited_role_is_refused_even_holding_the_permission`
+    and asserted 403, with a note that the permission "reads as access and
+    produces none". That was the behaviour, PR A reported it, and James ruled:
+    *"Tom's role isn't limited, so it doesn't matter today, but a future yard
+    lead's might be. Answering is already narrower than any area, since it's
+    one person's one week, so let the question routes through for anyone who
+    holds an open question about them."*
+
+    ⚠️ **PASSING THE GUARD IS NOT SEEING ANYTHING.** The hatch opens the ROUTE;
+    the route still refuses without an open grant. That is what the empty scope
+    below asserts, and what
+    `test_an_area_limited_holder_with_a_grant_sees_exactly_that_person_week`
+    asserts from the other side. A test that only checked the 200 would be
+    celebrating the hatch without checking the thing behind it.
     """
     r = client.get(f"{BASE}/hours-answer/scope", headers=_auth(seeded, "limited"))
+    assert r.status_code == 200, f"{r.status_code} {r.text[:200]}"
+    assert r.json()["people"] == [], "the guard opened AND the route let them in"
+
+
+def test_the_hatch_does_not_open_the_rest_of_payroll_for_a_limited_holder(
+    client, seeded, switch_on
+):
+    """The fifth escape hatch is five exact routes, not a prefix.
+
+    ⚠️ **THE FAILURE A PREFIX WOULD HAVE CAUSED, PINNED.** The guard's own
+    history records it: the common set was a prefix until 2026-11-06, admitted
+    17 unreviewed writes, and that is how `GET /locations/users` disclosed
+    another user's access level. A limited holder must still be refused every
+    payroll route that is not on the list.
+    """
+    for name in ("focus", "union_dues", "weeks", "rules", "report"):
+        r = client.get(_pay_bearing_url(seeded, name),
+                       headers=_auth(seeded, "limited"))
+        assert r.status_code == 403, f"{name}: {r.status_code} {r.text[:160]}"
+
+
+def test_an_unlimited_holder_without_the_permission_gets_nothing_either(
+    client, seeded, switch_on
+):
+    """The hatch is keyed on the PERMISSION, not on the path.
+
+    ⚠️ Without this, a route list that opened for everybody would pass every
+    other test in this file — the limited user holds the permission, and the
+    reviewer is refused by `require_permission` one layer down rather than by
+    the guard. This checks the guard's own condition.
+    """
+    from app.core.areas import GRANT_SCOPED_PERMISSION, is_grant_scoped
+
+    assert GRANT_SCOPED_PERMISSION == "payroll.hours_answer"
+    # Positive control: the matcher really recognises one of the five.
+    assert is_grant_scoped("GET", "/payroll-reports/hours-answer/scope")
+    # And really refuses a sibling nobody listed.
+    assert not is_grant_scoped("GET", "/payroll-reports/weeks")
+    assert not is_grant_scoped("POST", "/payroll-reports/hours-answer/scope")
+
+    r = client.get(f"{BASE}/hours-answer/scope", headers=_auth(seeded, "reviewer"))
     assert r.status_code == 403, f"{r.status_code} {r.text[:200]}"
 
 
@@ -771,41 +821,18 @@ def test_the_scope_lists_the_person_asked_about(
     assert hours_answer.pay_bearing_keys(body) == []
 
 
-def test_NOTHING_IN_PRODUCTION_GRANTS_A_QUESTION_YET():
-    """PR A ships the scope with no writer, and says so out loud.
-
-    ⚠️ **PR B DELETES THIS TEST AS IT ADDS THE CALLER.** A registered function
-    with no caller is indistinguishable at runtime from a working one, so the
-    deferral is pinned rather than described — the same marker Payroll 6 used
-    for `inbound_retention.release_parsed`. Until PR B lands, a holder of
-    `payroll.hours_answer` can read nothing at all in production.
-
-    The scan is over `app/` only: the tests above call `grant` on purpose, and
-    this file must not count itself.
-    """
-    import pathlib
-    import re
-
-    root = pathlib.Path(__file__).resolve().parents[1] / "app"
-    hits = []
-    for path in root.rglob("*.py"):
-        if path.name == "hours_answer.py":
-            continue  # its own definition
-        text_ = path.read_text()
-        if re.search(r"hours_answer\.grant\s*\(", text_):
-            hits.append(str(path.relative_to(root)))
-    assert hits == [], (
-        "hours_answer.grant has a production caller now — that is PR B. "
-        f"Delete this test in the same commit. Callers: {hits}")
-
-    # Positive control: the scan CAN find a call in app/ when there is one.
-    # `may_see` is called by the route added in this change.
-    found = [
-        str(p.relative_to(root)) for p in root.rglob("*.py")
-        if p.name != "hours_answer.py"
-        and re.search(r"hours_answer\.may_see\s*\(", p.read_text())
-    ]
-    assert found, "the scanner matched nothing at all — it cannot see"
+# ⚠️ **`test_NOTHING_IN_PRODUCTION_GRANTS_A_QUESTION_YET` LIVED HERE AND PR B
+# DELETED IT, DELIBERATELY.** It asserted that nothing in `app/` called
+# `hours_answer.grant`, and its own docstring named the commit that would
+# remove it: *"PR B DELETES THIS TEST AS IT ADDS THE CALLER."*
+#
+# The caller is `hours_questions.ask`, which writes the question and the grant
+# in one transaction. It went red on its own the moment that landed — the
+# marker discharged itself rather than being quietly outlived, which is the
+# point of writing the discharge condition INTO a test rather than into a
+# comment. `tests/test_payroll_hours_questions.py` is what replaced it: the
+# grant is now asserted against the question that opened it, and against its
+# revocation when that question closes.
 
 
 # ───────────────────────────────── where hours questions go (the setting)

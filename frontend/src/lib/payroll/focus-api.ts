@@ -711,3 +711,150 @@ export async function approveVacationPay(
   )
   return r.data
 }
+
+// ── hours questions (PR B) ───────────────────────────────────────────────────
+
+/** One numbered answer a question offers, with what it means for the week. */
+export interface QuestionOption {
+  option_id: string
+  label: string
+  /** The sentence Susan reads when the answer comes back. ⚠️ Not a code the
+   *  system acts on — an answer is testimony, and the correction stays hers to
+   *  enter through the path that audits it. */
+  effect: string
+}
+
+export interface HoursQuestion {
+  id: string
+  /** ⚠️ `null` when the week row has gone. The timecard button is hidden on
+   *  null rather than wired to an empty id — "there is no week" and "the id is
+   *  blank" must not render the same. */
+  week_id: string | null
+  week_end_date: string
+  emp_id: string | null
+  person: string | null
+  finding_key: string
+  finding_code: string
+  question: string
+  why: string[]
+  options: QuestionOption[]
+  /** ⚠️ `true` means this kind of finding deliberately has no numbered
+   *  answers — payroll arithmetic a yard foreman cannot speak to. Distinct
+   *  from an empty list nobody has filled in yet, which would render the same. */
+  options_absent_by_design: boolean
+  asked_by: string | null
+  asked_at: string | null
+  asked_of: string | null
+  asked_of_user_id: string
+  passed_from: string | null
+  status: "open" | "answered" | "returned" | "withdrawn"
+  answer_option_id: string | null
+  answer_label: string | null
+  answer_effect: string | null
+  answer_text: string | null
+  answered_by: string | null
+  answered_at: string | null
+}
+
+export interface WeekQuestions {
+  week_id: string
+  questions: HoursQuestion[]
+  /** Where questions go when Susan does not pick. `user_id: null` means nobody
+   *  is set and she must choose each time. */
+  default_answerer: { user_id: string | null; name: string | null; can_answer: boolean }
+}
+
+export async function getWeekQuestions(weekId: string) {
+  const r = await apiClient.get<WeekQuestions>(
+    `${BASE}/weeks/${weekId}/questions`,
+  )
+  return r.data
+}
+
+export async function askWeekQuestion(
+  weekId: string,
+  input: {
+    finding_key: string
+    finding_code: string
+    question_text: string
+    why: string[]
+    emp_id: string | null
+    asked_of_user_id: string | null
+  },
+) {
+  const body = new URLSearchParams()
+  body.append("finding_key", input.finding_key)
+  body.append("finding_code", input.finding_code)
+  body.append("question_text", input.question_text)
+  // ⚠️ Newline-separated, matching the server's `Form(...)`. The reasons are
+  // COPIED rather than re-derived, because findings recompute on every Focus
+  // open and a correction entered in between changes what they say.
+  body.append("why", input.why.join("\n"))
+  body.append("emp_id", input.emp_id ?? "")
+  body.append("asked_of_user_id", input.asked_of_user_id ?? "")
+  const r = await apiClient.post<HoursQuestion>(
+    `${BASE}/weeks/${weekId}/questions`,
+    body,
+    { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
+  )
+  return r.data
+}
+
+// ── the answerer's side ─────────────────────────────────────────────────────
+
+export interface AnswererQuestions {
+  questions: HoursQuestion[]
+  /** Said rather than implied by an empty list: "nothing waiting" and "the
+   *  page failed to load" render identically otherwise. */
+  sentence: string
+}
+
+export async function getMyHoursQuestions() {
+  const r = await apiClient.get<AnswererQuestions>(
+    `${BASE}/hours-answer/questions`,
+  )
+  return r.data
+}
+
+export async function answerHoursQuestion(
+  questionId: string,
+  input: { option_id: string | null; text: string | null },
+) {
+  const body = new URLSearchParams()
+  body.append("option_id", input.option_id ?? "")
+  body.append("text", input.text ?? "")
+  const r = await apiClient.post<HoursQuestion>(
+    `${BASE}/hours-answer/questions/${questionId}/answer`,
+    body,
+    { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
+  )
+  return r.data
+}
+
+export async function passHoursQuestion(questionId: string, toUserId: string) {
+  const body = new URLSearchParams()
+  body.append("to_user_id", toUserId)
+  const r = await apiClient.post<{ status: string; to: string }>(
+    `${BASE}/hours-answer/questions/${questionId}/pass`,
+    body,
+    { headers: { "Content-Type": "application/x-www-form-urlencoded" } },
+  )
+  return r.data
+}
+
+export async function getPassTargets() {
+  const r = await apiClient.get<{ people: { user_id: string; name: string }[] }>(
+    `${BASE}/hours-answer/can-pass-to`,
+  )
+  return r.data
+}
+
+/** One person's week, for an answerer holding an open question about them.
+ *  ⚠️ A DIFFERENT ENDPOINT from `getTimecardPane`, which needs `payroll.view`.
+ *  Same pane, reached through the grant instead of through the whole area. */
+export async function getAnswererTimecard(weekId: string, empId: string) {
+  const r = await apiClient.get<TimecardPane>(
+    `${BASE}/hours-answer/weeks/${weekId}/timecard/${empId}`,
+  )
+  return r.data
+}

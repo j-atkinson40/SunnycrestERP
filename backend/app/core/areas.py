@@ -603,6 +603,82 @@ COMPOSED_ROUTES: tuple[tuple[str, str, str], ...] = (
 )
 
 
+#: ⚠️ **THE ANSWERER'S ROUTES, WHICH A GRANT ADMITS RATHER THAN AN AREA.**
+#:
+#: James, 2026-12-09: *"The answerer routes … are grant-scoped. They pass the
+#: area guard for any holder of payroll.hours_answer with an open grant,
+#: because the grant is narrower than any area."*
+#:
+#: The problem these solve: `payroll.hours_answer` is granted to somebody who
+#: does a different job — Tom is in the yard. His role today is unlimited, so
+#: the guard never looks at him. A future yard lead's role might be limited to
+#: `production`, and the guard would then refuse him the payroll-tagged routes
+#: and the permission would read as access while producing none — the exact
+#: shape `PAYROLL_DEFAULT_PERMISSIONS` already records for `dashboard.view`.
+#:
+#: ⚠️ **THIS WIDENS NOTHING, AND THE ARGUMENT IS NOT "THEY ARE READ-ONLY".** It
+#: is that every route here refuses without an OPEN GRANT, and a grant is one
+#: person's hours for one week, opened by somebody being asked and revoked when
+#: they answer. That is strictly narrower than the `payroll` area, which is a
+#: whole tenant's payroll. The guard steps aside and the ROUTE does the
+#: narrowing, which is the same bargain `COMPOSED_ROUTES` strikes.
+#:
+#: ⚠️ **EXACT (METHOD, TEMPLATE) PAIRS, NOT A PREFIX.** A prefix on
+#: `/payroll-reports/hours-answer` would admit every sibling anybody adds under
+#: it later. The guard's own history says what that costs: the common set was
+#: a prefix until 2026-11-06, admitted 17 unreviewed writes, and that is how
+#: `GET /locations/users` disclosed another user's access level.
+GRANT_SCOPED_ROUTES: tuple[tuple[str, str, str], ...] = (
+    (
+        "GET", "/payroll-reports/hours-answer/scope",
+        "Whose hours this answerer may read right now. Returns only rows from "
+        "their own open grants, so a holder with none gets an empty list.",
+    ),
+    (
+        "GET", "/payroll-reports/hours-answer/questions",
+        "The questions waiting on them. Filtered to `asked_of_user_id = "
+        "caller` in the query, not after it.",
+    ),
+    (
+        "GET", "/payroll-reports/hours-answer/weeks/{week_id}/timecard/{emp_id}",
+        "One person's week — days, hours, punch counts. Refuses without an "
+        "open grant for exactly that person and week, and the payload is "
+        "re-checked for pay-bearing keys before it is sent.",
+    ),
+    (
+        "POST", "/payroll-reports/hours-answer/questions/{question_id}/answer",
+        "Answering closes the question and revokes the grant. Refuses a "
+        "question that is not open WITH THE CALLER.",
+    ),
+    (
+        "POST", "/payroll-reports/hours-answer/questions/{question_id}/pass",
+        "Handing the question on. Same refusal, and the grant moves with it.",
+    ),
+    (
+        "GET", "/payroll-reports/hours-answer/can-pass-to",
+        "Names of other people who hold the permission, so a question can be "
+        "handed on. Carries no payroll data and no employee at all — the "
+        "narrowest thing on this list, and here because without it the Pass "
+        "button has nothing to offer an area-limited answerer.",
+    ),
+)
+
+#: The permission that makes the hatch above available at all. A caller without
+#: it falls through to the ordinary area rules.
+GRANT_SCOPED_PERMISSION = "payroll.hours_answer"
+
+
+def is_grant_scoped(method: str, path: str) -> bool:
+    """Is this exact (method, route template) one the answerer's grant admits?
+
+    Exact matching, like `is_common` and `is_composed`, and for the reason
+    recorded on both.
+    """
+    rel = strip_mount_prefix(path)
+    m = (method or "").upper()
+    return any(m == gm and rel == gp for gm, gp, _reason in GRANT_SCOPED_ROUTES)
+
+
 def is_composed(method: str, path: str) -> bool:
     """Is this exact (method, route template) a surface that filters itself?
 
