@@ -304,6 +304,19 @@ def timecard_pane(db: Session, week: PayrollWeek, emp_id: str) -> dict:
 # ───────────────────────────────────────────────────────────── the Focus itself
 
 
+def _questions_for(db: Session, week: PayrollWeek) -> list[dict]:
+    """Every question about this week, for the Focus to render beside findings.
+
+    Imported inside the function rather than at module scope: `hours_questions`
+    imports `hours_answer`, which imports the grant model, and a top-level
+    import here would make the Focus's module graph depend on the answerer's.
+    """
+    from app.services.payroll import hours_questions
+
+    return hours_questions.for_week(
+        db, tenant_id=week.tenant_id, week_end_date=week.week_end_date)
+
+
 def week_focus(db: Session, week: PayrollWeek) -> dict:
     """The weekly payroll Focus: the dues summary and what is outstanding."""
     from app.services.payroll import new_person
@@ -479,6 +492,12 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             for c in corrections
         ],
         "findings": findings,
+        # ⚠️ **THE ANSWERS, KEYED BY FINDING, SO THE CARD CAN FIND ITS OWN.**
+        # Not merged INTO each finding: findings are recomputed live on every
+        # open and a question outlives the recompute — a question about a
+        # finding that stopped firing (because somebody entered the correction)
+        # must still be visible, or Tom's answer vanishes silently.
+        "questions": _questions_for(db, week),
         "decision_outcomes": DECISION_OUTCOMES,
     }
 

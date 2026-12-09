@@ -7,7 +7,7 @@
  * shape of green that is not evidence.
  */
 
-import { render, screen, waitFor } from "@testing-library/react"
+import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
@@ -116,9 +116,38 @@ const api = vi.hoisted(() => ({
   // mock is a hand-kept list of exports, so every new export lands here.
   getEmployeeStatus: vi.fn(),
   setEmployeeStatus: vi.fn(),
+  // ⚠️ **ADDED 2026-12-09, AND THEIR ABSENCE WAS NOT LOUD.** PR B's `AskRow`
+  // calls `getWeekQuestions` on mount and PR C's accept button calls
+  // `postWeekDecision`; neither export was on this mock and all 106 tests
+  // still passed — the comment above predicts a loud unhandled error, and
+  // these produced a REJECTED PROMISE INSIDE A `.catch(() => …)` instead,
+  // which swallows it. So the Ask path rendered its "could not load" branch in
+  // every test and nothing said so.
+  //
+  // The hand-kept list is still right; what is wrong is assuming the loudness
+  // is uniform. An export reached inside a try/catch fails silently.
+  getWeekQuestions: vi.fn(),
+  askWeekQuestion: vi.fn(),
+  getMyHoursQuestions: vi.fn(),
+  answerHoursQuestion: vi.fn(),
+  passHoursQuestion: vi.fn(),
+  getPassTargets: vi.fn(),
+  getAnswererTimecard: vi.fn(),
 }))
 
-const setupApi = vi.hoisted(() => ({ listRegisterImports: vi.fn() }))
+const setupApi = vi.hoisted(() => ({
+  listRegisterImports: vi.fn(),
+  // ⚠️ **THE LOUD ONE, AND THE CONTRAST IS THE POINT.** `AskRow`'s "Ask
+  // someone else" picker calls this. Omitting it did NOT fail a test — all 40
+  // passed — it raised an UNHANDLED ERROR, and vitest exits 1 on one of those
+  // however many tests passed. That is the CI-dark shape CLAUDE.md records.
+  //
+  // The focus-api exports added above were the opposite: reached inside a
+  // `.catch(() => …)`, so their absence was silent. Same kind of omission,
+  // two completely different failure modes — which is why the fix is to list
+  // every export rather than to rely on noticing.
+  getHoursQuestions: vi.fn(),
+}))
 vi.mock("@/lib/payroll/setup-api", () => setupApi)
 
 vi.mock("@/lib/payroll/focus-api", () => ({
@@ -158,6 +187,17 @@ beforeEach(() => {
   api.listWeeks.mockResolvedValue({ weeks: [] })
   api.getCurrentWeek.mockResolvedValue(PENDING_WEEK)
   setupApi.listRegisterImports.mockResolvedValue({ imports: [], count: 0 })
+  setupApi.getHoursQuestions.mockResolvedValue({
+    default_user_id: "u-tom",
+    default_user_name: "Tom Dalton",
+    default_user_active: true,
+    default_user_can_answer: true,
+    users: [
+      { user_id: "u-tom", name: "Tom Dalton", email: "t@x", can_answer: true },
+      { user_id: "u-pat", name: "Pat Reilly", email: "p@x", can_answer: false },
+    ],
+    permission_key: "payroll.hours_answer",
+  })
   api.postHourCorrection.mockResolvedValue({})
   // No status recorded — which is what every employee on production carries,
   // so it is the right default for a pane test rather than the convenient one.
@@ -168,6 +208,14 @@ beforeEach(() => {
     since: null,
     history: [],
   })
+  // ⚠️ The honest default: nothing has been asked, and a default person is
+  // set. A tenant with nobody set is its own test below.
+  api.getWeekQuestions.mockResolvedValue({
+    week_id: WEEK_ID,
+    questions: [],
+    default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+  })
+  api.askWeekQuestion.mockResolvedValue({})
 })
 
 
@@ -725,5 +773,200 @@ describe("opening the Focus on a week END rather than an id", () => {
     expect(await screen.findByTestId("the-week")).toBeInTheDocument()
     expect(screen.queryByTestId("pending-week")).not.toBeInTheDocument()
     expect(api.getCurrentWeek).not.toHaveBeenCalled()
+  })
+})
+
+
+// ── PR C: the answer comes back ─────────────────────────────────────────────
+
+/** An answered question about the finding the fixture's Focus carries. */
+function answeredQuestion(over: Record<string, unknown> = {}) {
+  const f = FOCUS.findings[0]
+  return {
+    id: "q-1",
+    week_id: WEEK_ID,
+    week_end_date: FOCUS.week_end_date,
+    emp_id: "12008",
+    person: "Staring",
+    finding_key: f.key,
+    finding_code: f.code,
+    question: "Were they let go early?",
+    why: [],
+    options: [],
+    options_absent_by_design: false,
+    asked_by: "Susan",
+    asked_at: "2026-12-07T09:00:00",
+    asked_of: "Tom Dalton",
+    asked_of_user_id: "u-tom",
+    passed_from: null,
+    status: "answered",
+    answer_option_id: "left_on_their_own",
+    answer_label: "They left on their own",
+    answer_effect: "Pay as punched.",
+    answer_text: null,
+    answer_settles: true,
+    decision_label: "Tom Dalton: they left on their own",
+    answered_by: "Tom Dalton",
+    answered_at: "2026-12-08T07:40:00",
+    ...over,
+  }
+}
+
+describe("Tom's answer in Susan's Focus", () => {
+  it("an answer that needs nothing doing is one press, labelled with his words", async () => {
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion()],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    const accept = await screen.findByTestId("finding-accept-answer")
+    expect(accept).toHaveTextContent("Tom Dalton: they left on their own")
+    fireEvent.click(accept)
+
+    await waitFor(() =>
+      // ⚠️ HIS WORDS BECOME THE NOTE, so the week reads back as "settled
+      // because Tom said so" rather than as an unexplained `settled`.
+      expect(api.postWeekDecision).toHaveBeenCalledWith(
+        WEEK_ID,
+        FOCUS.findings[0].key,
+        "settled",
+        "Tom Dalton: they left on their own",
+      ),
+    )
+  })
+
+  it("⚠️ an answer that implies arithmetic is SHOWN and gets no button", async () => {
+    /* "Pay to the end of the shift" means somebody has to enter hours. A
+       one-press `settled` there would record the week as dealt with while the
+       correction had not been made, and nothing downstream would contradict
+       it. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion({
+        answer_option_id: "let_go_early",
+        answer_label: "They were let go early",
+        answer_effect: "Pay to the end of the shift.",
+        answer_settles: false,
+        decision_label: null,
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("finding-answered-by")).toHaveTextContent(
+      "Tom Dalton: They were let go early — Pay to the end of the shift.",
+    )
+    expect(screen.queryByTestId("finding-accept-answer")).toBeNull()
+    // ⚠️ Said, not left blank: "no button because it needs hours" and "the
+    // button failed to render" look identical otherwise.
+    expect(screen.getByTestId("finding-answer-needs-you")).toHaveTextContent(
+      /needs hours entering/i,
+    )
+  })
+
+  it("a free-text answer comes back in his words for her to decide", async () => {
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion({
+        answer_option_id: null,
+        answer_label: null,
+        answer_effect: null,
+        answer_text: "Compressor went, I sent them home.",
+        answer_settles: false,
+        decision_label: null,
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("finding-answered-by")).toHaveTextContent(
+      "Compressor went, I sent them home.",
+    )
+    expect(screen.queryByTestId("finding-accept-answer")).toBeNull()
+    expect(screen.getByTestId("finding-answer-needs-you")).toHaveTextContent(
+      /his own words/i,
+    )
+  })
+
+  it("an OPEN question says who it is with, and offers no Ask", async () => {
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion({
+        status: "open", answer_option_id: null, answer_label: null,
+        answer_effect: null, answer_settles: false, decision_label: null,
+        answered_by: null, answered_at: null,
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("finding-asked")).toHaveTextContent(
+      "Waiting on Tom Dalton",
+    )
+    expect(screen.queryByTestId("finding-ask-button")).toBeNull()
+  })
+
+  it("⚠️ a tenant with nobody set is told where to set one", async () => {
+    /* Not a silent fallback. A missing default must not just hide the obvious
+       button and leave Susan wondering. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [],
+      default_answerer: { user_id: null, name: null, can_answer: false },
+    })
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId("finding-ask-button"))
+    expect(await screen.findByTestId("finding-ask-nobody")).toHaveTextContent(
+      /Payroll setup, card 6/i,
+    )
+    expect(screen.queryByTestId("finding-ask-default")).toBeNull()
+  })
+
+  it("⚠️ the A key cap is bound, because showing it promises it works", async () => {
+    /* A key hint that does nothing, sitting beside working 1/2/3 answers, is a
+       small lie that costs more than the affordance is worth. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion()],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+    await screen.findByTestId("finding-accept-answer")
+
+    fireEvent.keyDown(window, { key: "a" })
+    await waitFor(() =>
+      expect(api.postWeekDecision).toHaveBeenCalledWith(
+        WEEK_ID,
+        FOCUS.findings[0].key,
+        "settled",
+        "Tom Dalton: they left on their own",
+      ),
+    )
+  })
+
+  it("⚠️ and it does NOT fire while somebody is typing", async () => {
+    /* The same guard the digit answers carry: a letter that settles a finding
+       while a reason is being typed into a field is the kind of thing nobody
+       reports — they just stop trusting the keys. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [answeredQuestion()],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+    await screen.findByTestId("finding-accept-answer")
+
+    const field = document.createElement("textarea")
+    document.body.appendChild(field)
+    try {
+      fireEvent.keyDown(field, { key: "a" })
+      await new Promise((r) => setTimeout(r, 50))
+      expect(api.postWeekDecision).not.toHaveBeenCalled()
+    } finally {
+      field.remove()
+    }
   })
 })

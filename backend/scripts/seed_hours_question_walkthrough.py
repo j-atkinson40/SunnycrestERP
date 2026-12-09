@@ -104,18 +104,41 @@ def main() -> int:
                     role_id=ANSWERER_ROLE, company_id=TENANT, is_active=True))
         db.commit()
 
+        # ⚠️ **`--unanswered` LEAVES THE QUESTION OPEN AND SAYS WHEN IT IS
+        # DUE BACK.** The deadline path cannot be walked by waiting until
+        # Wednesday; the walk freezes its own clock and needs the two
+        # timestamps this fixture implies. Printing them here is the same
+        # discipline the union-form seed now follows — the fixture states what
+        # it built rather than a spec file hard-coding a date that drifts.
+        # ⚠️ **THE FINDING IS READ FROM THE WEEK, NOT INVENTED.** The first
+        # version asked about `clustered_early_departure::<week_end>` — a key
+        # the week44 fixture never produces. Tom's own list did not care (it
+        # renders the question, not the finding), so the phone walk passed;
+        # Susan's side joins answers to findings BY KEY, so her card showed
+        # "Ask someone" instead of "Waiting on Tom" and the round-trip walk
+        # timed out on a locator that was correct.
+        #
+        # A fixture that names something the system does not produce is the
+        # same defect as a test asserting a route that was never registered.
+        from app.models.payroll_report import PayrollWeek
+        from app.services.payroll import week_focus as wf
+
+        week_row = db.get(PayrollWeek, week_id)
+        focus = wf.week_focus(db, week_row)
+        finding = next((f for f in focus["findings"] if f.get("file_number")), None)
+        if finding is None:
+            sys.exit("the week has no finding naming a person — re-run the week seed")
+
         row = hours_questions.ask(
             db, tenant_id=TENANT, week_end_date=week_end,
-            finding_key=f"clustered_early_departure::{week_end.isoformat()}",
-            finding_code="clustered_early_departure",
-            question_text=(
-                "Three men clocked out together at 2:12pm on Wednesday, more "
-                "than an hour before the shift ends. Were they let go early?"),
+            finding_key=finding["key"],
+            finding_code=finding["code"],
+            question_text=finding["message"],
             why_lines=[
-                "Three of nine clocked out within four minutes of each other.",
-                "The shift runs to 3:30pm.",
+                "Opas flagged this when the week was calculated.",
+                "You were asked because you were on the floor that week.",
             ],
-            emp_id=emp_id, asked_by_user_id=asker,
+            emp_id=finding["file_number"], asked_by_user_id=asker,
             asked_of_user_id=ANSWERER_ID)
         db.commit()
 
@@ -131,8 +154,24 @@ def main() -> int:
         print(f"answerer_password={ANSWERER_PASSWORD}")
         print(f"question_id={row.id}")
         print(f"week_id={week_id}")
-        print(f"emp_id={emp_id}")
+        print(f"emp_id={row.emp_id}")
+        print(f"finding_code={row.finding_code}")
+        # ⚠️ **WHICH NUMBERED ANSWER SETTLES, 1-BASED, STATED BY THE FIXTURE.**
+        # The round-trip walk needs the option that produces Susan's one-press
+        # decision. My first version clicked option 1 and justified it with
+        # "the first option is always the settling one" — which is FALSE:
+        # `clustered_early_departure`'s settling answer is the SECOND, and two
+        # of the five codes have none at all. A confident wrong sentence in a
+        # comment is worse than no comment, because it is the thing the next
+        # reader checks against instead of the data.
+        opts = hours_questions.ANSWER_OPTIONS.get(row.finding_code, ())
+        settling = next((i for i, o in enumerate(opts, 1) if o.settles), None)
+        print(f"settling_option={settling if settling else ''}")
         print(f"slug={SLUG}")
+        print(f"week_end_date={week_end.isoformat()}")
+        print(f"reminder_at={hours_questions.reminder_due_at(week_end).isoformat()}")
+        print(f"return_at={hours_questions.return_due_at(week_end).isoformat()}")
+        print(f"asker_email={ASKER_EMAIL}")
         return 0
     finally:
         db.close()

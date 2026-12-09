@@ -447,6 +447,25 @@ export default function NotePage() {
               {f.action_label ??
                 `Open ${getFocusConfig(f.target_key)?.displayName ?? "the Focus"}`}
             </a>
+          ) : f.target_surface === "window" && f.target_key.startsWith("/") ? (
+            /* ⚠️ **A `window` TARGET WHOSE KEY IS A PATH, ADDED 2026-12-09 FOR
+                THE ANSWERER'S REMINDER.** Strictly additive: no fragment used
+                `window` before this one, so nothing that renders today
+                changes. The two `peek` fragments stay linkless, which is the
+                established behaviour for a target this surface cannot open.
+
+                The guard is `startsWith("/")`, not a registry lookup, because
+                a window target IS a path — there is no second table to
+                disagree with. A key that is not a path renders as prose with
+                no link, the same way an unregistered Focus key does, rather
+                than as a link that goes nowhere. */
+            <a
+              data-testid={`prose-open-${f.fragment_id}`}
+              href={f.target_key}
+              className="text-caption text-steel underline-offset-2 hover:underline"
+            >
+              {f.action_label ?? "Open it"}
+            </a>
           ) : null}
 
           {/* ⚠️ PROMPTS DEFER. NON-PROMPTS DISMISS, and that path is not here.

@@ -263,6 +263,21 @@ def current_week(
     # The provenance of the cutoff travels with it: it is an ASSUMED default,
     # and a screen that states a deadline should be able to say who said so.
     payload["cutoff_provenance"] = DEFAULT_RULE_PROVENANCE["payentry_cutoff"]
+    # ⚠️ **THE TWO QUESTION DEADLINES, WITH THEIR PROVENANCE, SURFACED HERE AND
+    # NOT BY `GET /rules`.** That endpoint serves provenance per STORED COLUMN,
+    # and these two deliberately have none — so they would silently never
+    # appear there, which is how a rule comes to be stated on a screen with
+    # nobody able to say who decided it. Same treatment as the cutoff above,
+    # for the same reason, and the times come from the resolved rules rather
+    # than from the defaults so a future column is picked up automatically.
+    payload["question_deadlines"] = {
+        "reminder_at": hours_questions.reminder_due_at(
+            desc.week_end_date, rules).isoformat(),
+        "reminder_provenance": DEFAULT_RULE_PROVENANCE["question_reminder"],
+        "return_at": hours_questions.return_due_at(
+            desc.week_end_date, rules).isoformat(),
+        "return_provenance": DEFAULT_RULE_PROVENANCE["question_return"],
+    }
     return payload
 
 

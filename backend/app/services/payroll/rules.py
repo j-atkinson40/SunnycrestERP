@@ -118,6 +118,30 @@ class PayrollRules:
     hours_expected_weekday: int = 0
     hours_expected_time: time = time(9, 0)
 
+    #: ⚠️ **WHEN AN UNANSWERED QUESTION IS CHASED, AND WHEN IT IS TAKEN BACK —
+    #: TWO FACTS AGAIN, NOT ONE.** James, 2026-12-09:
+    #:
+    #:     question_reminder   Tuesday 12:00 — a line appears on the answerer's
+    #:                         note: somebody is waiting on you
+    #:     question_return     Wednesday 09:00 — the question is RETURNED to
+    #:                         Susan and she decides herself
+    #:
+    #: The gap between them is deliberate and it is the whole design: the
+    #: reminder is a nudge with a day of room left before the Wednesday 17:00
+    #: cutoff, and the return is the admission that the nudge did not work
+    #: while there are still eight hours to do something about it. Collapsing
+    #: them would either chase too late to help or give up too early.
+    #:
+    #: ⚠️ Status `assumed`, like the two above, and for the same reason: stated
+    #: by James and not yet checked against a week where somebody actually
+    #: failed to answer in time. ⚠️ **NOT IN `RULE_FIELDS`** — no column, no
+    #: migration, no per-tenant variation pretended. Weekday is Python's:
+    #: Monday=0, so 1 is Tuesday and 2 is Wednesday.
+    question_reminder_weekday: int = 1
+    question_reminder_time: time = time(12, 0)
+    question_return_weekday: int = 2
+    question_return_time: time = time(9, 0)
+
     # Under review — see module docstring. Defaults reproduce the workbook.
     sick_in_dues_wage: bool = False
     sick_in_dues_hours: bool = True
@@ -299,6 +323,21 @@ DEFAULT_RULE_PROVENANCE: dict[str, dict[str, str]] = {
         "every Monday morning for the week that ended Saturday, so 09:00 "
         "Monday is when they should have arrived. Stated, not yet checked "
         "against a real send — the first real email settles it.",
+    ),
+    "question_reminder": rule_provenance(
+        "assumed",
+        "James, 2026-12-09: an unanswered hours question puts a line on the "
+        "answerer's note at Tuesday 12:00. Stated, not yet checked against a "
+        "week where somebody actually left one unanswered — the first one "
+        "settles whether a day and a half is the right amount of room.",
+    ),
+    "question_return": rule_provenance(
+        "assumed",
+        "James, 2026-12-09: at Wednesday 09:00 an unanswered question returns "
+        "to Susan and she decides herself. Stated, not yet checked. Eight "
+        "hours before the Wednesday 17:00 Payentry cutoff, deliberately — "
+        "enough to act on, late enough that the Tuesday nudge has had its "
+        "chance.",
     ),
     "payentry_cutoff": rule_provenance(
         "assumed",
