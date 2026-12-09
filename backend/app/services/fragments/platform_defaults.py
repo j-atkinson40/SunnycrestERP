@@ -1282,7 +1282,21 @@ def _payroll_question_for_you_condition(
                 priority=80,
                 action_label="Answer them",
             ),
-            predicate={},
+            # ⚠️ **(3) SCOPE — AND PR C SHIPPED THIS AS `{}`, WHICH MEANT THE
+            # FRAGMENT NEVER EMITTED AT ALL.**
+            #
+            # `_validate_instance` refuses an empty predicate ("an unscoped
+            # href in a dict"), so every instance this condition produced was
+            # rejected and the reminder reached nobody — not Tom, not anybody.
+            # It failed in the one way the contract's own ERROR line names as
+            # "broken, not quiet", and PR C's tests called `needs_reminder`
+            # directly rather than `emit_for_user`, so nothing read it.
+            #
+            # The scope is WHOSE questions the page will show, which is the
+            # same predicate the asker's waiting line carries — the surface is
+            # scoped by identity, and that is a real scope rather than a
+            # filter the page would have to apply.
+            predicate={"asked_of_user_id": user.id},
             condition_inputs={"open": n},
         )
     ]
@@ -1638,14 +1652,23 @@ def seed() -> None:
             # Susan's note — she is the one waiting, not the one waited on —
             # and left Tom with nothing.
             audience=Audience(required_permission="payroll.hours_answer"),
-            # ⚠️ **AND HERE IS THE ONE PLACE RULING 3 DOES NOT REACH.** The
-            # note filters by AREA, and a role limited to `production` is not
-            # admitted `payroll` — so an area-limited answerer gets his
-            # questions on `/payroll/questions` (the grant hatch admits those
-            # five routes) and NOT this reminder on his note. Tom's role is
-            # unlimited, so this is correct today. It is tagged `payroll`
-            # rather than left untagged because an untagged fragment is
-            # refused to every limited role, which is strictly worse.
+            # ⚠️ **TAGGED `payroll`, AND LISTED IN `GRANT_SCOPED_FRAGMENTS`
+            # SO THE AREA FILTER STEPS ASIDE FOR IT.**
+            #
+            # PR C shipped this tagged `payroll` with the gap written on it: a
+            # role limited to `production` is not admitted `payroll`, so an
+            # area-limited answerer got his questions at `/payroll/questions`
+            # and no reminder they were waiting. James ruled on 2026-12-09 —
+            # *"A reminder about your own open question belongs to you,
+            # whatever area your role is limited to"* — and the hatch is the
+            # question routes' hatch one layer up. See
+            # `GRANT_SCOPED_FRAGMENTS` for why the exemption is a list of
+            # exact ids and not `CROSS_AREA`.
+            #
+            # ⚠️ **STILL `payroll`, NOT `CROSS_AREA`.** The tag is what a
+            # PAYROLL-limited holder is admitted by; `CROSS_AREA` is refused
+            # to every limited role, so retagging would have taken the
+            # reminder away from them to give it to the yard.
             area="payroll",
             kind="prompt",
             condition=_payroll_question_for_you_condition,
