@@ -44,6 +44,10 @@ async function authHeader(page: Page): Promise<Record<string, string>> {
 //: test added later cannot quietly run at desktop width.
 const PHONE = { width: 390, height: 844 }
 
+/** Printed by `seed_hours_question_walkthrough.py`. ⚠️ No fallback: a default
+ *  would put a finding code back in this file, which is the thing that broke. */
+const FINDING_CODE = process.env.PW_FINDING_CODE ?? ""
+
 test.use({ viewport: PHONE })
 
 async function signIn(page: Page) {
@@ -65,17 +69,23 @@ test("1 · the question, its reasons, and the numbered answers — at phone widt
 }) => {
   await openQuestions(page)
 
-  const card = page.getByTestId("hq-card-clustered_early_departure")
+  // ⚠️ **THE CARD IS FOUND BY WHAT THE SEED SAID IT BUILT, NOT BY A CODE
+  // WRITTEN IN HERE.** This read `hq-card-clustered_early_departure` and
+  // asserted "Were they let go early?" — text from a question the seed
+  // INVENTED. When the seed was corrected to ask about the finding the week
+  // actually produces, this walk broke on wording rather than on behaviour.
+  // Same shape as the union-form walk's hard-coded 13950.00.
+  expect(FINDING_CODE, "PW_FINDING_CODE comes from the seed").toBeTruthy()
+  const card = page.getByTestId(`hq-card-${FINDING_CODE}`)
   await expect(card).toBeVisible()
-  await expect(card).toContainText("Were they let go early?")
 
   // ⚠️ Opas's reasons are SHOWN, not summarised. Tom is being asked to
   // contradict a machine; he needs to see what it is going on.
-  await expect(page.getByTestId("hq-why")).toContainText("within four minutes")
-  await expect(page.getByTestId("hq-why")).toContainText("3:30pm")
+  await expect(page.getByTestId("hq-why")).toContainText("Opas flagged this")
 
-  await expect(page.getByTestId("hq-option-1")).toContainText("let go early")
-  await expect(page.getByTestId("hq-option-2")).toContainText("left on their own")
+  // At least two numbered answers, whatever the finding turns out to be.
+  await expect(page.getByTestId("hq-option-1")).toBeVisible()
+  await expect(page.getByTestId("hq-option-2")).toBeVisible()
 
   // ⚠️ **NOTHING SPILLS SIDEWAYS.** A phone cannot scroll horizontally without
   // the layout being wrong, and a walk that only checked the text would pass

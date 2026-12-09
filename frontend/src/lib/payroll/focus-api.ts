@@ -108,6 +108,11 @@ export interface TimecardPane {
 }
 
 export interface WeekFocus {
+  /** Every question about this week, in any state. ⚠️ Carried ALONGSIDE
+   *  `findings`, not merged into them: findings recompute on every open and a
+   *  question outlives them, so a question keyed into the live list would
+   *  vanish the moment its finding stopped firing — taking the answer with it. */
+  questions: HoursQuestion[]
   findings: WeekFinding[]
   week_id: string
   week_number: number
@@ -718,6 +723,8 @@ export async function approveVacationPay(
 export interface QuestionOption {
   option_id: string
   label: string
+  /** True only where the answer plainly means "nothing to change". */
+  settles: boolean
   /** The sentence Susan reads when the answer comes back. ⚠️ Not a code the
    *  system acts on — an answer is testimony, and the correction stays hers to
    *  enter through the path that audits it. */
@@ -738,6 +745,12 @@ export interface HoursQuestion {
   question: string
   why: string[]
   options: QuestionOption[]
+  /** ⚠️ Decided by the SERVER from the option's `settles`, not re-derived
+   *  here. Two copies of "which answers settle" would disagree. */
+  answer_settles: boolean
+  /** "Tom Payroll: they left on their own" — the one-press decision's label,
+   *  or `null` when Susan must pick from the ordinary list herself. */
+  decision_label: string | null
   /** ⚠️ `true` means this kind of finding deliberately has no numbered
    *  answers — payroll arithmetic a yard foreman cannot speak to. Distinct
    *  from an empty list nobody has filled in yet, which would render the same. */

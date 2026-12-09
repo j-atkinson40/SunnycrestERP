@@ -57,6 +57,23 @@ class AnswerOption:
     option_id: str
     label: str
     effect: str
+    #: ⚠️ **TRUE ONLY WHERE THE ANSWER PLAINLY MEANS "NOTHING TO CHANGE".**
+    #: When it is, Susan's Focus offers a one-press decision labelled with
+    #: Tom's words — "Tom: they left on their own" — and records `settled`
+    #: with his sentence as the note.
+    #:
+    #: When it is FALSE the answer still comes back and is still shown; it just
+    #: does not get a button. "Pay to the end of the shift" means somebody has
+    #: to enter hours, and a decision recorded without that correction would
+    #: say the week was settled when it was not.
+    #:
+    #: ⚠️ **THE FALSE CASES ARE FALSE BECAUSE I WOULD BE INVENTING PAYROLL
+    #: SEMANTICS, NOT BECAUSE THEY ARE UNIMPORTANT.** Whether "clocked in early
+    #: but started on time" needs a correction depends on what Payentry's
+    #: export already contains, which nobody has told me. Leaving those to
+    #: Susan is the honest default; narrowing it later is a ruling, not a
+    #: refactor.
+    settles: bool = False
 
 
 #: Keyed by finding code. ⚠️ **A DECLARED SET, AND AN UNKNOWN CODE GETS FREE
@@ -69,7 +86,7 @@ ANSWER_OPTIONS: dict[str, tuple[AnswerOption, ...]] = {
         AnswerOption("let_go_early", "They were let go early",
                      "Pay to the end of the shift."),
         AnswerOption("left_on_their_own", "They left on their own",
-                     "Pay as punched."),
+                     "Pay as punched.", settles=True),
         AnswerOption("sent_home", "Weather or a breakdown sent everyone home",
                      "Pay to the end of the shift."),
     ),
@@ -90,13 +107,13 @@ ANSWER_OPTIONS: dict[str, tuple[AnswerOption, ...]] = {
     ),
     "saturday_overtime_worked": (
         AnswerOption("yes_worked_saturday", "Yes, they worked Saturday",
-                     "The Saturday hours stand."),
+                     "The Saturday hours stand.", settles=True),
         AnswerOption("not_right", "No — that is not right",
                      "Susan checks the punch file."),
     ),
     "configured_member_missing_from_export": (
         AnswerOption("did_not_work", "They did not work this week",
-                     "No hours are owed."),
+                     "No hours are owed.", settles=True),
         AnswerOption("off_sick", "They were off sick", "Susan records sick time."),
         AnswerOption("on_vacation", "They were on vacation",
                      "Susan records vacation."),
@@ -124,7 +141,8 @@ SOMETHING_ELSE = "something_else"
 def options_for(finding_code: str) -> list[dict]:
     """The numbered answers for a finding, as the item renders them."""
     return [
-        {"option_id": o.option_id, "label": o.label, "effect": o.effect}
+        {"option_id": o.option_id, "label": o.label, "effect": o.effect,
+         "settles": o.settles}
         for o in ANSWER_OPTIONS.get(finding_code, ())
     ]
 
@@ -415,7 +433,144 @@ def _shape(db: Session, row: PayrollHoursQuestion, *, tenant_id: str) -> dict:
         "answer_option_id": row.answer_option_id,
         "answer_label": chosen.label if chosen else None,
         "answer_effect": chosen.effect if chosen else None,
+        # ⚠️ **WHAT SUSAN'S FOCUS OFFERS, DECIDED HERE AND NOT IN THE PAGE.**
+        # `settles` true -> a one-press decision labelled with his words.
+        # False, or a free-text answer -> his words are shown and she picks
+        # from the ordinary list. The page must not re-derive this from the
+        # option id; two copies of "which answers settle" would disagree.
+        "answer_settles": bool(chosen and chosen.settles),
+        "decision_label": (
+            f"{_display_name(db, row.answered_by_user_id)}: {chosen.label.lower()}"
+            if chosen and chosen.settles and row.answered_by_user_id else None
+        ),
         "answer_text": row.answer_text,
         "answered_by": _display_name(db, row.answered_by_user_id),
         "answered_at": row.answered_at.isoformat() if row.answered_at else None,
     }
+
+
+# ──────────────────────────── the two deadlines (PR C)
+
+
+def reminder_due_at(week_end_date: date, rules=None) -> datetime:
+    """Tuesday 12:00 after the week ended — when the answerer gets a nudge."""
+    from app.services.payroll.rules import DEFAULT_RULES
+    from app.services.payroll.week_calendar import question_deadline_at
+
+    r = rules or DEFAULT_RULES
+    return question_deadline_at(week_end_date, weekday=r.question_reminder_weekday,
+                                at=r.question_reminder_time)
+
+
+def return_due_at(week_end_date: date, rules=None) -> datetime:
+    """Wednesday 09:00 after the week ended — when it goes back to Susan."""
+    from app.services.payroll.rules import DEFAULT_RULES
+    from app.services.payroll.week_calendar import question_deadline_at
+
+    r = rules or DEFAULT_RULES
+    return question_deadline_at(week_end_date, weekday=r.question_return_weekday,
+                                at=r.question_return_time)
+
+
+def _as_naive_local(when: datetime) -> datetime:
+    """Strip tzinfo for comparison against the rules' naive wall-clock times.
+
+    ⚠️ **THE DEADLINES ARE WALL-CLOCK, NOT INSTANTS.** "Wednesday 09:00" means
+    nine in the morning where the plant is, and `question_deadline_at` returns
+    a naive datetime because the rule has no timezone in it. Comparing an
+    aware `now` against it raises; comparing a UTC `now` against it is worse —
+    it would silently fire four or five hours early depending on the season.
+    The caller converts to tenant-local first and this only drops the marker.
+    """
+    return when.replace(tzinfo=None) if when.tzinfo is not None else when
+
+
+def overdue_for_return(db: Session, *, tenant_id: str,
+                       now_local: datetime) -> list[PayrollHoursQuestion]:
+    """Open questions whose Wednesday 09:00 has passed, oldest week first.
+
+    ⚠️ **BOUNDED BY THE DEADLINE, NOT BY AGE.** A question asked about an old
+    week is overdue the moment that week's Wednesday passes, however recently
+    it was asked — the deadline belongs to the WEEK, not to the asking.
+    """
+    naive = _as_naive_local(now_local)
+    rows = db.execute(
+        select(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == tenant_id)
+        .where(PayrollHoursQuestion.status == OPEN)
+        .order_by(PayrollHoursQuestion.week_end_date,
+                  PayrollHoursQuestion.asked_at)
+    ).scalars().all()
+    return [r for r in rows if return_due_at(r.week_end_date) <= naive]
+
+
+def needs_reminder(db: Session, *, tenant_id: str, user_id: str,
+                   now_local: datetime) -> list[PayrollHoursQuestion]:
+    """This person's open questions past Tuesday 12:00 and not yet returned.
+
+    ⚠️ **AND NOT YET PAST WEDNESDAY EITHER.** Once a question has returned to
+    Susan it is no longer the answerer's to do anything about, and a nudge
+    about it would send him to a page where it is gone. The window is
+    [reminder, return).
+    """
+    naive = _as_naive_local(now_local)
+    rows = db.execute(
+        select(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == tenant_id)
+        .where(PayrollHoursQuestion.asked_of_user_id == user_id)
+        .where(PayrollHoursQuestion.status == OPEN)
+        .order_by(PayrollHoursQuestion.week_end_date)
+    ).scalars().all()
+    return [
+        r for r in rows
+        if reminder_due_at(r.week_end_date) <= naive < return_due_at(r.week_end_date)
+    ]
+
+
+def return_unanswered(db: Session, *, tenant_id: str,
+                      now_local: datetime) -> list[PayrollHoursQuestion]:
+    """Hand every overdue question back to Susan. Does not commit.
+
+    ⚠️ **`returned`, NOT `withdrawn`.** Both close a question and revoke its
+    grant; they answer different questions afterwards. "Nobody answered in
+    time" and "Susan took it back" are different facts about the same row, and
+    the note says a different sentence for each.
+    """
+    out = []
+    for row in overdue_for_return(db, tenant_id=tenant_id, now_local=now_local):
+        row.status = "returned"
+        _close_grants(db, tenant_id=tenant_id, question_id=row.id)
+        out.append(row)
+    return out
+
+
+def waiting_on(db: Session, *, tenant_id: str) -> list[dict]:
+    """Who is being waited on, and for how many questions — Susan's line.
+
+    Grouped by person, because "Waiting on Tom: 2 questions about week 49" is
+    the sentence, and two lines naming Tom twice is not.
+    """
+    rows = db.execute(
+        select(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == tenant_id)
+        .where(PayrollHoursQuestion.status == OPEN)
+        .order_by(PayrollHoursQuestion.asked_at)
+    ).scalars().all()
+
+    by_person: dict[str, dict] = {}
+    for r in rows:
+        who = by_person.setdefault(r.asked_of_user_id, {
+            "user_id": r.asked_of_user_id,
+            "name": _display_name(db, r.asked_of_user_id),
+            "count": 0,
+            "weeks": [],
+            "people": [],
+        })
+        who["count"] += 1
+        wk = r.week_end_date.isoformat()
+        if wk not in who["weeks"]:
+            who["weeks"].append(wk)
+        person = _person_name(db, tenant_id, r.emp_id)
+        if person and person not in who["people"]:
+            who["people"].append(person)
+    return list(by_person.values())

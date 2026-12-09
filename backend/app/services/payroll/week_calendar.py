@@ -99,6 +99,21 @@ def hours_expected_at(week_end: date, *, expected_weekday: int,
     return datetime.combine(week_end + timedelta(days=forward), expected_time)
 
 
+def question_deadline_at(week_end: date, *, weekday: int, at: time) -> datetime:
+    """When something is owed about a question asked on this week.
+
+    ⚠️ **THE SAME ARITHMETIC AS `hours_expected_at`, AND DELIBERATELY NOT A
+    SECOND COPY OF IT** — it delegates. Both answer "the first named weekday
+    strictly after the week ended", and a reminder that drifted a day from the
+    expected-arrival line would be two rules that look like one.
+
+    Used for both the Tuesday 12:00 reminder and the Wednesday 09:00 return;
+    the two differ only in what is passed in.
+    """
+    return hours_expected_at(week_end, expected_weekday=weekday,
+                             expected_time=at)
+
+
 def describe_week(week_end: date, *, cutoff_weekday: int, cutoff_time: time,
                   expected_weekday: int | None = None,
                   expected_time: time | None = None

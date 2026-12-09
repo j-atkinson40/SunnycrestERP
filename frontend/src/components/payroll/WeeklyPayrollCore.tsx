@@ -1536,6 +1536,7 @@ function AskRow({
   const [busy, setBusy] = useState(false)
   const [state, setState] = useState<WeekQuestions | null>(null)
   const [people, setPeople] = useState<AnswerableUser[] | null>(null)
+  const [busyDecide, setBusyDecide] = useState(false)
 
   const empId = finding.file_number ?? finding.employee_id ?? null
 
@@ -1580,15 +1581,85 @@ function AskRow({
     }
   }
 
-  // ⚠️ An ANSWER is shown here rather than only in the note, because this is
-  // the screen Susan is on when she decides. PR C turns it into a decision she
-  // can accept in one press; until then it is the sentence and who said it.
+  const acceptAnswer = useCallback(async (label: string) => {
+    setBusyDecide(true)
+    try {
+      // ⚠️ HIS WORDS BECOME THE NOTE ON THE DECISION, so the week reads back
+      // as "settled because Tom said they left on their own" rather than as an
+      // unexplained `settled`.
+      await postWeekDecision(weekId, finding.key, "settled", label)
+      onError(null)
+      await load()
+      await onAsked()
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusyDecide(false)
+    }
+  }, [weekId, finding.key, load, onAsked, onError])
+
+  // ⚠️ **`A` IS BOUND, BECAUSE THE BUTTON SHOWS THE HINT.** A key cap that
+  // does nothing, sitting beside working 1/2/3 answers, is a small lie that
+  // costs more than the affordance is worth. Same two guards as the digits:
+  // skipped while focus is in a field, and only while an acceptable answer is
+  // on screen.
+  const acceptable = answered?.answer_settles ? answered.decision_label : null
+  useEffect(() => {
+    // ⚠️ No `readOnly` check here, and that is not an omission: `AskRow` is
+    // mounted behind `{!readOnly && …}`, so a read-only Susan never renders
+    // this at all. A second copy of that condition inside would be a guard
+    // whose protection is supplied by a layer above it — the shape §11 names.
+    if (!acceptable) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "a") return
+      const t = e.target as HTMLElement | null
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
+      e.preventDefault()
+      void acceptAnswer(acceptable as string)
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [acceptable, acceptAnswer])
+
+  // ⚠️ **PR C: THE ANSWER IS NOW A DECISION SHE CAN TAKE IN ONE PRESS — BUT
+  // ONLY WHEN IT PLAINLY MEANS "NOTHING TO CHANGE".** `answer_settles` comes
+  // from the server, which owns which options settle; re-deriving it here from
+  // the option id would be a second copy of that judgement.
+  //
+  // An answer that implies arithmetic ("pay to the end of the shift") is SHOWN
+  // and gets no button: somebody has to enter the hours, and a decision
+  // recorded without that correction would say the week was dealt with when it
+  // was not. Same for free text — his words, and she picks.
   if (answered) {
     return (
-      <p className="mt-3 text-body-sm text-content-base" data-testid="finding-answered-by">
-        {answered.answered_by}: {answered.answer_label ?? answered.answer_text}
-        {answered.answer_effect ? ` — ${answered.answer_effect}` : ""}
-      </p>
+      <div className="mt-3 space-y-2" data-testid="finding-answered">
+        <p className="text-body-sm text-content-base" data-testid="finding-answered-by">
+          {answered.answered_by}: {answered.answer_label ?? answered.answer_text}
+          {answered.answer_effect ? ` — ${answered.answer_effect}` : ""}
+        </p>
+        {acceptable ? (
+          <button
+            type="button"
+            data-testid="finding-accept-answer"
+            disabled={busyDecide}
+            className="flex w-full items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-left text-body-sm text-content-strong hover:bg-surface-raised disabled:opacity-50"
+            onClick={() => void acceptAnswer(acceptable)}
+          >
+            <kbd className="rounded border border-border-subtle bg-surface-raised px-1.5 font-mono text-micro">
+              A
+            </kbd>
+            <span>Accept — {acceptable}</span>
+          </button>
+        ) : (
+          /* ⚠️ Said, not left blank. "He answered and there is no button" and
+             "the button failed to render" look identical otherwise. */
+          <p className="text-caption text-content-muted" data-testid="finding-answer-needs-you">
+            {answered.answer_text
+              ? "His own words — decide below."
+              : "That needs hours entering, so decide it below."}
+          </p>
+        )}
+      </div>
     )
   }
 

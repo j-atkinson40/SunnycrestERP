@@ -73,6 +73,7 @@ from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Sequence
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core.areas import CROSS_AREA
@@ -101,6 +102,9 @@ PAYROLL_UNION_FORM = "payroll_union_form_due"
 PAYROLL_VACATION_PAY = "payroll_vacation_pay"
 PAYROLL_HOURS_ARRIVED = "payroll_hours_arrived"
 PAYROLL_REGISTER_MATCHED = "payroll_register_matched"
+PAYROLL_QUESTIONS_WAITING = "payroll_questions_waiting"
+PAYROLL_QUESTION_FOR_YOU = "payroll_question_for_you"
+PAYROLL_QUESTION_RETURNED = "payroll_question_returned"
 
 
 # ── (2) CONDITIONS ───────────────────────────────────────────────────
@@ -1171,6 +1175,176 @@ def _payroll_hours_arrived_condition(
     ]
 
 
+def _payroll_questions_waiting_condition(
+    db: Session, *, user: User
+) -> Sequence[FragmentInstance]:
+    """"Waiting on Tom: 2 questions about week 49." — Susan's side.
+
+    ⚠️ **A PROMPT, UNLIKE THE ARRIVAL LINE.** It carries a bounded decision —
+    chase him, or take the questions back — and it ends when the last one is
+    answered or returned. So it renders whenever it holds, every morning,
+    which is what waiting ON somebody warrants and what an observation does
+    not.
+
+    ⚠️ **GROUPED BY PERSON, NOT ONE LINE PER QUESTION.** "Waiting on Tom" twice
+    is not the sentence. The count and the week come from the group.
+    """
+    from app.models.company import Company
+    from app.services.payroll import hours_questions
+    from app.services.payroll.data_gate import is_payroll_data_enabled
+
+    company = db.query(Company).filter(Company.id == user.company_id).first()
+    if company is None or not is_payroll_data_enabled(company):
+        return []
+
+    waiting = hours_questions.waiting_on(db, tenant_id=user.company_id)
+    out: list[FragmentInstance] = []
+    for who in waiting:
+        n = who["count"]
+        weeks = who["weeks"]
+        # ⚠️ The WEEK is named, because "2 questions" without one sends Susan
+        # looking through every open week for them.
+        where = (
+            f"week ending {weeks[0]}" if len(weeks) == 1
+            else f"{len(weeks)} weeks"
+        )
+        spans = [plain(
+            f"Waiting on {who['name']}: "
+            f"{n} question{'s' if n != 1 else ''} about {where}."
+        )]
+        out.append(FragmentInstance(
+            # ⚠️ KEYED ON THE PERSON. Two people being waited on are two
+            # lines; the same person tomorrow is the same line, so the note
+            # can tell "still waiting" from "a new person was asked".
+            subject_id=who["user_id"],
+            payload=compose(
+                spans,
+                title="Hours questions",
+                priority=60,
+                action_label="Open the week",
+            ),
+            predicate={"asked_of_user_id": who["user_id"]},
+            condition_inputs={
+                "count": n,
+                "weeks": weeks,
+            },
+        ))
+    return out
+
+
+def _payroll_question_for_you_condition(
+    db: Session, *, user: User
+) -> Sequence[FragmentInstance]:
+    """Tuesday 12:00: somebody is waiting on YOU — the answerer's nudge.
+
+    ⚠️ **IT DOES NOT APPEAR THE MOMENT THE QUESTION IS ASKED.** Susan asks on
+    Monday; this says nothing until Tuesday noon. A line that appeared
+    immediately would be a notification, and the page is already where the
+    question is — the point of this one is that time has passed.
+
+    ⚠️ **AND IT STOPS AT WEDNESDAY 09:00.** Once a question has returned to
+    Susan it is no longer his to do anything about, and a nudge about it would
+    send him to a page where it is gone. The window is [reminder, return).
+    """
+    from app.models.company import Company
+    from app.services.payroll import hours_questions
+    from app.services.payroll.data_gate import is_payroll_data_enabled
+    from app.services.payroll.question_sweep import tenant_now
+
+    company = db.query(Company).filter(Company.id == user.company_id).first()
+    if company is None or not is_payroll_data_enabled(company):
+        return []
+
+    due = hours_questions.needs_reminder(
+        db, tenant_id=user.company_id, user_id=user.id,
+        now_local=tenant_now(db, user.company_id))
+    if not due:
+        return []
+
+    n = len(due)
+    people = sorted({
+        hours_questions._person_name(db, user.company_id, q.emp_id)
+        for q in due if q.emp_id
+    })
+    # Name them when there are few enough to name; count them otherwise.
+    who = ", ".join(people) if 0 < len(people) <= 2 else None
+    spans = [plain(
+        f"Susan is waiting on {'your answer' if n == 1 else f'{n} answers'}"
+        + (f" about {who}." if who else ".")
+        + " She has to finish the week by Wednesday."
+    )]
+    return [
+        FragmentInstance(
+            subject_id=sorted({q.week_end_date.isoformat() for q in due})[0],
+            payload=compose(
+                spans,
+                title="Hours questions",
+                priority=80,
+                action_label="Answer them",
+            ),
+            predicate={},
+            condition_inputs={"open": n},
+        )
+    ]
+
+
+def _payroll_question_returned_condition(
+    db: Session, *, user: User
+) -> Sequence[FragmentInstance]:
+    """"Tom hasn't answered about Staring; decide yourself."
+
+    ⚠️ **IT READS THE `returned` STATUS, NOT THE CLOCK.** A line computed from
+    "is it past Wednesday 09:00" would appear while the question was still
+    open and the answerer could still answer it — two surfaces disagreeing
+    about whose question it is. The sweep writes the status and revokes the
+    grant; this says what happened.
+
+    ⚠️ **A PROMPT: there is a decision in it** — Susan has to settle the
+    finding herself — and it ends when she does.
+    """
+    from app.models.company import Company
+    from app.models.payroll_hours_question import PayrollHoursQuestion
+    from app.services.payroll import hours_questions
+    from app.services.payroll.data_gate import is_payroll_data_enabled
+
+    company = db.query(Company).filter(Company.id == user.company_id).first()
+    if company is None or not is_payroll_data_enabled(company):
+        return []
+
+    rows = db.execute(
+        select(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == user.company_id)
+        .where(PayrollHoursQuestion.status == "returned")
+        .order_by(PayrollHoursQuestion.week_end_date)
+    ).scalars().all()
+    if not rows:
+        return []
+
+    out: list[FragmentInstance] = []
+    for row in rows:
+        who = hours_questions._display_name(db, row.asked_of_user_id) or "Nobody"
+        person = hours_questions._person_name(db, user.company_id, row.emp_id)
+        about = f" about {person}" if person else ""
+        spans = [plain(
+            f"{who} hasn't answered{about}; decide yourself."
+        )]
+        out.append(FragmentInstance(
+            # ⚠️ Keyed on the QUESTION, not the week: two returned questions
+            # about the same week are two decisions Susan has to make.
+            subject_id=row.id,
+            payload=compose(
+                spans,
+                title="Hours questions",
+                priority=85,
+                action_label="Decide it",
+            ),
+            predicate={"finding_key": row.finding_key,
+                       "week_end": row.week_end_date.isoformat()},
+            condition_inputs={"question_id": row.id},
+        ))
+    return out
+
+
 def _payroll_register_matched_condition(
     db: Session, *, user: User
 ) -> Sequence[FragmentInstance]:
@@ -1413,6 +1587,121 @@ def seed() -> None:
             target_surface="focus",
             target_key="weekly-payroll",
             subject_kind="payroll_week_end",
+        )
+    )
+
+    register_fragment(
+        FragmentDeclaration(
+            fragment_id=PAYROLL_QUESTIONS_WAITING,
+            label="Hours questions",
+            audience=Audience(required_permission="payroll.view"),
+            area="payroll",
+            # ⚠️ **A PROMPT, AND THE CHOICE IS DELIBERATE.** There is a bounded
+            # decision in it — chase him, or take the question back — and a
+            # declared end: the last question being answered or returned. So
+            # it renders whenever it holds, every morning, which is what
+            # waiting on somebody warrants and what the arrival line's
+            # observation does not.
+            kind="prompt",
+            condition=_payroll_questions_waiting_condition,
+            target_surface="focus",
+            target_key="weekly-payroll",
+            # Keyed on WHO is being waited on, not on the week.
+            subject_kind="user",
+            # ⚠️ **TWO ENDINGS, AND THEY ARE NOT THE SAME EVENT.** He answered,
+            # or the Wednesday deadline took it back. A single phrase would
+            # state one of them falsely about the other — the defect the
+            # plural-outcomes rewrite of this contract exists to prevent.
+            end_transition=EndTransition(
+                entity_kind="payroll_hours_question",
+                resolved_when="payroll_hours_question_closed",
+                outcomes=(
+                    Outcome("answered",
+                            "{actor} answered {count} hours question{plural}"),
+                    Outcome("returned",
+                            "{count} hours question{plural} came back "
+                            "unanswered"),
+                    Outcome("withdrawn",
+                            "{actor} withdrew {count} hours question{plural}"),
+                ),
+            ),
+        )
+    )
+
+    register_fragment(
+        FragmentDeclaration(
+            fragment_id=PAYROLL_QUESTION_FOR_YOU,
+            label="Hours questions",
+            # ⚠️ **THE ANSWERER'S PERMISSION, NOT `payroll.view`.** This is the
+            # only fragment in the platform whose audience is somebody who may
+            # not see pay. Gating it on `payroll.view` would have put it on
+            # Susan's note — she is the one waiting, not the one waited on —
+            # and left Tom with nothing.
+            audience=Audience(required_permission="payroll.hours_answer"),
+            # ⚠️ **AND HERE IS THE ONE PLACE RULING 3 DOES NOT REACH.** The
+            # note filters by AREA, and a role limited to `production` is not
+            # admitted `payroll` — so an area-limited answerer gets his
+            # questions on `/payroll/questions` (the grant hatch admits those
+            # five routes) and NOT this reminder on his note. Tom's role is
+            # unlimited, so this is correct today. It is tagged `payroll`
+            # rather than left untagged because an untagged fragment is
+            # refused to every limited role, which is strictly worse.
+            area="payroll",
+            kind="prompt",
+            condition=_payroll_question_for_you_condition,
+            # ⚠️ **`window`, NOT `focus`, AND NOT BECAUSE IT IS A WINDOW.**
+            # The contract offers peek / focus / window, and Tom's questions
+            # are a page, not a bounded-decision Focus. `focus` with
+            # `weekly-payroll` would have been a link to a 403 — that Focus
+            # needs `payroll.view`, which is the one thing this audience must
+            # not have. `window` carries a path and the note renders it as a
+            # link; see NotePage, where this is the first fragment to use it.
+            target_surface="window",
+            target_key="/payroll/questions",
+            subject_kind="payroll_week_end",
+            # ⚠️ **"RETURNED" IS AN ENDING HE DID NOT CAUSE**, and it still
+            # has to be declared: the prompt leaves his note at Wednesday
+            # 09:00 whether he acted or not, and a contract that only knew
+            # about his answer could not explain its disappearance.
+            end_transition=EndTransition(
+                entity_kind="payroll_hours_question",
+                resolved_when="payroll_hours_question_closed",
+                outcomes=(
+                    Outcome("answered",
+                            "{actor} answered {count} hours question{plural}"),
+                    Outcome("returned",
+                            "{count} hours question{plural} went back to "
+                            "payroll unanswered"),
+                    Outcome("withdrawn",
+                            "{count} hours question{plural} were withdrawn"),
+                ),
+            ),
+        )
+    )
+
+    register_fragment(
+        FragmentDeclaration(
+            fragment_id=PAYROLL_QUESTION_RETURNED,
+            label="Hours questions",
+            audience=Audience(required_permission="payroll.view"),
+            area="payroll",
+            # A decision Susan now has to make herself, ending when she makes
+            # it.
+            kind="prompt",
+            condition=_payroll_question_returned_condition,
+            target_surface="focus",
+            target_key="weekly-payroll",
+            subject_kind="payroll_hours_question",
+            # One ending: Susan settles the finding the question was about.
+            end_transition=EndTransition(
+                entity_kind="payroll_week_decision",
+                resolved_when="payroll_finding_decided",
+                outcomes=(
+                    Outcome("decided",
+                            "{actor} decided {count} finding{plural} "
+                            "without an answer"),
+                ),
+            ),
         )
     )
 

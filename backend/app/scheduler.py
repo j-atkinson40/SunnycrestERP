@@ -281,6 +281,20 @@ def _run_global(job_name: str, func):
 # ---------------------------------------------------------------------------
 
 
+def job_payroll_question_return():
+    """Wednesday 09:00, tenant-local: unanswered hours questions go to Susan.
+
+    ⚠️ **EVERY 15 MINUTES, NOT ONCE A DAY.** The deadline is wall-clock in the
+    tenant's own zone; a single daily trigger fires at one UTC instant and is
+    09:00 for at most one timezone. Briefings' per-user pattern (CLAUDE.md
+    §10): one global trigger, the clock resolved per tenant in code. The sweep
+    only moves `open` rows, so the extra passes find nothing to do.
+    """
+    from app.services.payroll.question_sweep import run_question_return
+
+    _run_per_tenant("PAYROLL_QUESTION_RETURN", run_question_return)
+
+
 def job_ar_aging_monitor():
     from app.services.agent_service import run_ar_aging_monitor
     _run_per_tenant("AR_AGING_MONITOR", run_ar_aging_monitor)
@@ -755,6 +769,7 @@ JOB_REGISTRY: dict[str, callable] = {
     "tax_accumulation": job_tax_accumulation,
     "draft_invoice_generator": job_draft_invoice_generator,
     "network_readiness": job_network_readiness,
+    "payroll_question_return": job_payroll_question_return,
     "ar_aging_monitor": job_ar_aging_monitor,
     "ar_balance_reconciliation": job_ar_balance_reconciliation,
     "discount_expiry_monitor": job_discount_expiry_monitor,
@@ -1239,6 +1254,22 @@ def register_all_jobs():
         CronTrigger(minute=41, timezone=UTC_TZ),
         id="model_failure_watch",
         name="model_failure_watch",
+        replace_existing=True,
+        misfire_grace_time=600,
+    )
+
+    # ⚠️ **EVERY 15 MINUTES, AND THE TIMEZONE HERE IS IRRELEVANT ON PURPOSE.**
+    # The job resolves each tenant's own clock and acts only when that tenant's
+    # Wednesday 09:00 has passed — so this trigger's only job is to come round
+    # often enough that no tenant waits more than a quarter hour past theirs.
+    # A `CronTrigger(day_of_week="wed", hour=9)` would fire at 09:00 in ONE
+    # zone and be wrong everywhere else, which is the still-latent
+    # `time_of_day` defect recorded in WORKFLOW_MIGRATION_TEMPLATE.md §7.5.
+    scheduler.add_job(
+        job_payroll_question_return,
+        CronTrigger(minute="*/15", timezone=UTC_TZ),
+        id="payroll_question_return",
+        name="payroll_question_return",
         replace_existing=True,
         misfire_grace_time=600,
     )
