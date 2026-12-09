@@ -197,6 +197,28 @@ TIERS: dict[str, tuple[str, str]] = {
     # entries above give: the tier is read once per boot and LOGGED WITH THIS
     # REASON, where an in-script skip is silent and would also hide a real
     # misuse.
+    # ⚠️ **DECLARED `manual` BECAUSE IT HAS A PREREQUISITE AND THE RUNNER IS
+    # ALPHABETICAL.** It needs a payroll week, which `seed_week44_walkthrough`
+    # creates — and "h" sorts before "w", so the canonical runner reached this
+    # first, got "no payroll week", and the whole boot failed on it. Measured
+    # on CI run 48324277062: 52 attempted, 50 succeeded, **1 failed**, and the
+    # failure was this.
+    #
+    # ⚠️ `manual` RATHER THAN SOFTENING THE SCRIPT TO EXIT 0 WHEN THERE IS NO
+    # WEEK. An in-script skip is silent and would hide a real misuse — somebody
+    # running this by hand against a tenant with no week would get nothing and
+    # no reason. The tier is read once per boot and LOGGED WITH THIS REASON.
+    "seed_hours_question_walkthrough": (
+        "manual",
+        "Puts one open hours question between a walkthrough asker and a "
+        "walkthrough answerer, for `hours-question-phone-walkthrough.spec.ts` "
+        "to answer at 390x844. Depends on `seed_week44_walkthrough` having "
+        "created the week, the finding and the asking user, so it cannot run "
+        "in an alphabetical sweep. Run it second, by hand, beside two local "
+        "servers: `python scripts/seed_week44_walkthrough.py && python "
+        "scripts/seed_hours_question_walkthrough.py`. See "
+        "frontend/tests/local/WALKS.md.",
+    ),
     "seed_register_backfill_walkthrough": (
         "manual",
         "Stages the register BACKFILL that `register-backfill-walkthrough."
