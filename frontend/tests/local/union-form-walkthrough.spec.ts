@@ -30,6 +30,16 @@ import { expect, test } from "@playwright/test"
 const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com"
 const PASSWORD = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
 const SLUG = process.env.PW_SLUG ?? "testco"
+
+/** Printed by `seed_week44_walkthrough.py` as `expect_total_earnings=` and
+ *  `expect_total_remittance=`. ⚠️ NO FALLBACK: a default would restore the
+ *  hard-coded figure and the calendar dependency with it, silently. */
+const EXPECT_EARNINGS = process.env.PW_EXPECT_EARNINGS ?? ""
+const EXPECT_REMITTANCE = process.env.PW_EXPECT_REMITTANCE ?? ""
+const UNSEEDED =
+  "PW_EXPECT_EARNINGS and PW_EXPECT_REMITTANCE must be the figures printed " +
+  "by seed_week44_walkthrough.py. They depend on how many check dates the " +
+  "form period has, which is why they are not written into this file."
 const SHOTS = "tests/local/shots"
 const PY =
   process.env.PW_PY ?? "/Users/Jimmy1/Projects/SunnycrestERP-5a/backend/.venv/bin/python"
@@ -148,8 +158,26 @@ test("2 · the form shows every numbered line, with 8 and 9 blank", async ({ pag
   const earnings = await page.getByTestId("value-total_earnings").innerText()
   const remittance = await page.getByTestId("value-total_remittance").innerText()
   expect(earnings).not.toEqual(remittance)
-  expect(earnings).toBe("13950.00")
-  expect(remittance).toBe("214.25")
+
+  // ⚠️ **READ FROM THE SEED, NOT HARD-CODED — CORRECTED 2026-12-09.** These
+  // read `expect(earnings).toBe("13950.00")` and `toBe("214.25")`, figures
+  // taken from a run stamped on 2026-11-23. The fixture writes one check per
+  // paid person per CHECK DATE IN THE CURRENT FORM PERIOD, and October 2026
+  // has five check dates while November has four — so the same fixture is
+  // 13950.00 in one month and 11160.00 in the next (13950 / 5 * 4 = 11160
+  // exactly; the remittance scales identically, 214.25 -> 171.40).
+  //
+  // The walk passed in five-date months and failed in four-date ones, with
+  // nothing about the failure saying so. Same class as the six
+  // calendar-dependent backend tests fixed in #56.
+  //
+  // The seed now PRINTS what it built and this reads it, so the expected
+  // value comes from the fixture's own declaration rather than from the
+  // R-115 aggregation under test.
+  expect(EXPECT_EARNINGS, UNSEEDED).toBeTruthy()
+  expect(EXPECT_REMITTANCE, UNSEEDED).toBeTruthy()
+  expect(earnings).toBe(EXPECT_EARNINGS)
+  expect(remittance).toBe(EXPECT_REMITTANCE)
 
   // Blank, not 0.00.
   expect(await page.getByTestId("value-lump_sum").innerText()).toBe("")

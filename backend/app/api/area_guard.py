@@ -54,6 +54,8 @@ from app.core.areas import (
     grant_admits,
     is_common,
     is_composed,
+    is_grant_scoped,
+    GRANT_SCOPED_PERMISSION,
     parse_area_grant,
 )
 from app.core.security import decode_token
@@ -61,6 +63,7 @@ from app.core.two_step import requires_two_step
 from app.database import get_db
 from app.models.role import Role
 from app.models.user import User
+from app.services.permission_service import user_has_permission
 
 logger = logging.getLogger(__name__)
 
@@ -215,6 +218,26 @@ def enforce_area_limit(
     # composed surface must not become the one screen that skips enrolment.
     if not owes_second_step and is_composed(request.method, path):
         return  # (4) the surface filters its own output — see COMPOSED_ROUTES
+
+    # ⚠️ (5) A GRANT IS NARROWER THAN AN AREA, so the guard steps aside for the
+    # answerer's routes — James's ruling of 2026-12-09.
+    #
+    # The holder is somebody who does a different job: Tom is in the yard. His
+    # role today is unlimited and the guard never looks at him, but a future
+    # yard lead's might be limited to `production`, and the permission would
+    # then read as access while producing none.
+    #
+    # ⚠️ **THE PERMISSION IS CHECKED HERE; THE GRANT IS CHECKED BY THE ROUTE.**
+    # This hatch opens only for a holder of `payroll.hours_answer`, and every
+    # route behind it refuses without an open grant for exactly one person and
+    # one week. Checked AFTER the two-step branch, like (4), so this cannot
+    # become the one screen that skips enrolment.
+    if (
+        not owes_second_step
+        and is_grant_scoped(request.method, path)
+        and user_has_permission(user, db, GRANT_SCOPED_PERMISSION)
+    ):
+        return  # (5) the route checks the grant — see GRANT_SCOPED_ROUTES
 
     if area is not None and area in allowed:
         # ⚠️ The LEVEL decides, not just membership. `mfa_enroll` is unioned in
