@@ -63,6 +63,16 @@ from app.core.security import hash_password                        # noqa: E402
 #: carried to the test runner by hand — which is the shape the credentials rule
 #: exists to prevent. Guarded by this script's production refusal.
 WALKTHROUGH_EMAIL = "susan.walkthrough@week44.example.com"
+#: ⚠️ **AN ADMIN FOR THIS TENANT, BECAUSE A WALK NEEDS BOTH IDENTITIES.**
+#: `focus-contrast.spec.ts` opens eleven Focus types: two as the payroll user
+#: and nine `as: "admin"`. While this seed wrote into `testco` it borrowed that
+#: tenant's `admin@testco.com`; on its own tenant there was no admin at all, so
+#: the admin cases signed in nowhere and the kanban case timed out waiting for
+#: a URL that never came. A fixture tenant standing in for testco needs
+#: testco's shapes, not just its payroll user.
+ADMIN_EMAIL = "admin@week44.example.com"
+ADMIN_ID = "walk-week44-admin"
+ADMIN_ROLE_ID = "walk-week44-admin-role"
 WALKTHROUGH_PASSWORD = "WalkThrough123!"
 from app.services.payroll import service as payroll_service            # noqa: E402
 from app.services.payroll.data_gate import PAYROLL_DATA_ENABLED        # noqa: E402
@@ -159,6 +169,12 @@ def main() -> int:
         db.execute(text("DELETE FROM daily_notes WHERE user_id=:u"), {"u": USER_ID})
         db.execute(text("DELETE FROM audit_logs WHERE user_id=:u"), {"u": USER_ID})
         db.execute(text("DELETE FROM users WHERE id=:u"), {"u": USER_ID})
+        db.execute(text("DELETE FROM note_fragment_renders WHERE user_id=:u"), {"u": ADMIN_ID})
+        db.execute(text("DELETE FROM daily_notes WHERE user_id=:u"), {"u": ADMIN_ID})
+        db.execute(text("DELETE FROM audit_logs WHERE user_id=:u"), {"u": ADMIN_ID})
+        db.execute(text("DELETE FROM users WHERE id=:u"), {"u": ADMIN_ID})
+        db.execute(text("DELETE FROM role_permissions WHERE role_id=:r"), {"r": ADMIN_ROLE_ID})
+        db.execute(text("DELETE FROM roles WHERE id=:r"), {"r": ADMIN_ROLE_ID})
         db.execute(text("DELETE FROM role_permissions WHERE role_id=:r"), {"r": ROLE_ID})
         db.execute(text("DELETE FROM roles WHERE id=:r"), {"r": ROLE_ID})
         db.commit()
@@ -177,6 +193,20 @@ def main() -> int:
                     hashed_password=hash_password(WALKTHROUGH_PASSWORD),
                     first_name="Susan", last_name="Walkthrough",
                     role_id=ROLE_ID, company_id=TENANT))
+
+        # ⚠️ **`slug="admin"` AND `is_system=True` ARE WHAT MAKE IT AN ADMIN.**
+        # `permission_service` resolves the wildcard on exactly that pair
+        # (`role.is_system and role.slug == "admin"`), not on a permission row
+        # — so a role named "Admin" with every key listed would still not be
+        # one. Read off the resolver rather than guessed.
+        db.add(Role(id=ADMIN_ROLE_ID, company_id=TENANT, name="Admin",
+                    slug="admin", is_system=True, is_active=True,
+                    limited_to_areas=None))
+        db.flush()
+        db.add(User(id=ADMIN_ID, email=ADMIN_EMAIL,
+                    hashed_password=hash_password(WALKTHROUGH_PASSWORD),
+                    first_name="Admin", last_name="Walkthrough",
+                    role_id=ADMIN_ROLE_ID, company_id=TENANT))
 
         db.add(PayrollRuleSet(id=str(uuid.uuid4()), tenant_id=TENANT,
                               effective_date=date(2026, 1, 1)))
@@ -319,6 +349,7 @@ def main() -> int:
         print(f"user_id={USER_ID}")
         print(f"company_id={TENANT}")
         print(f"slug={SLUG}")
+        print(f"admin_email={ADMIN_EMAIL}")
         print(f"status={week.status}")
         print(f"flag_codes={','.join(codes) or '(none)'}")
         # ⚠️ The R-115 figures this fixture implies, stated by the thing that

@@ -106,6 +106,60 @@ export function fingerprintOf(relPath: string): string {
   return h.digest("hex")
 }
 
+/** Specs that BEHAVE like walks and are not stamped yet, with what it would
+ *  take. ⚠️ **A DECLARED GAP, NOT AN EXEMPTION.**
+ *
+ *  A stamp is a claim that a person watched the walk pass. Stamping one that
+ *  does not pass is the false green `WALKS.md` exists to detect, so a walk
+ *  that cannot currently go green is named here instead — visible, reasoned,
+ *  and counted.
+ *
+ *  ⚠️ `NOT_YET_STAMPED_CEILING` may only ever be edited DOWNWARD, and the
+ *  equality is asserted as well as the bound: a ceiling with slack has stopped
+ *  ratcheting and rejects nothing (CLAUDE.md §11).
+ */
+const NOT_YET_STAMPED: Record<string, string> = {
+  "focus-contrast.spec.ts":
+    "Opens eleven Focus types in two colour schemes. Two identities work — " +
+    "the payroll user and, since 2026-12-10, an admin the week-44 seed " +
+    "creates — but `funeral-scheduling (kanban)` times out waiting for a URL " +
+    "that never comes: it is a funeral-home surface and both candidate " +
+    "tenants (`testco`, `walk-week44`) are `manufacturing`. It was never " +
+    "stamped, so there is no evidence the case has ever passed. It needs a " +
+    "funeral_home tenant to sign into, or that case removed from its list.",
+}
+const NOT_YET_STAMPED_CEILING = 1
+
+/** Every Playwright spec in the walks directory. */
+function allSpecs(): string[] {
+  return readdirSync(WALKS_DIR)
+    .filter((f) => f.endsWith(".spec.ts"))
+    .sort()
+}
+
+/** What a spec DOES, which is what decides whether it is a walk.
+ *
+ *  ⚠️ **THE MARKERS ARE READ OFF THE CORPUS, NOT INVENTED.** All thirteen
+ *  specs in this directory fill the sign-in form's email field through
+ *  `getByLabel(/email…)`; most also read a `PW_*EMAIL` default. Both are
+ *  checked, so a spec that signs in through a helper without the literal is
+ *  still caught by the env name, and vice versa.
+ *
+ *  ⚠️ **AND THIS IS A LOWER BOUND, WHICH IS WHY THE PARTITION TEST EXISTS.** A
+ *  future spec that signs in by some third route would not match either
+ *  marker. The membership test prints what it classified for every spec, so a
+ *  misclassification is visible in the failure rather than silent — and
+ *  `stamps nothing that neither signs in nor runs a seed` means an entry
+ *  cannot be added to paper over a predicate that stopped seeing.
+ */
+function behaviourOf(spec: string): { signsIn: boolean; runsASeed: boolean } {
+  const text = readFileSync(join(WALKS_DIR, spec), "utf8")
+  return {
+    signsIn: /getByLabel\(\/email/i.test(text) || /PW_[A-Z_]*EMAIL\b/.test(text),
+    runsASeed: /seed_[a-z0-9_]+/.test(text),
+  }
+}
+
 function manifest(): WalkEntry[] {
   const text = readFileSync(join(WALKS_DIR, "WALKS.md"), "utf8")
   const m = /<!-- walks:begin -->\s*```json\s*([\s\S]*?)```\s*<!-- walks:end -->/.exec(
@@ -117,22 +171,87 @@ function manifest(): WalkEntry[] {
 
 
 describe("the walk-through manifest", () => {
-  it("is parseable, and holds every walk in the directory", () => {
+  it("is parseable, and holds every spec that BEHAVES like a walk", () => {
     const entries = manifest()
     expect(entries.length).toBeGreaterThan(0)
 
     // ⚠️ MEMBERSHIP, like the backend's CI gate — and for the same reason. A
     // manifest maintained by adding what somebody remembered converges on
-    // covering what somebody remembered. A new walk that lands unstamped is a
-    // walk nothing is watching, so its absence is the failure.
-    const onDisk = readdirSync(WALKS_DIR)
-      .filter((f) => f.endsWith("-walkthrough.spec.ts"))
+    // covering what somebody remembered.
+    //
+    // ⚠️ **BY BEHAVIOUR, NOT BY FILENAME — CHANGED 2026-12-10, AND THE OLD
+    // RULE HAD THREE LIVE VICTIMS.** It matched `*-walkthrough.spec.ts`, so
+    // `dark-mode-probe`, `focus-contrast` and `grey-contrast` were outside the
+    // manifest entirely: they sign in as the walkthrough user, they run
+    // against seeded data, and when `seed_week44_walkthrough` moved tenants
+    // they broke exactly like the five walks did — with nothing watching,
+    // because of what they are called.
+    //
+    // James, 2026-12-10: *"Anything that signs in and runs against seeded data
+    // can go stale the same way, whatever its file is called. Decide what
+    // counts by what a spec does, not by its file name."*
+    const classified = allSpecs().map((f) => ({ spec: f, ...behaviourOf(f) }))
+    const shouldBeStamped = classified
+      .filter((c) => c.signsIn || c.runsASeed)
+      .map((c) => c.spec)
       .sort()
+
+    const expected = shouldBeStamped.filter((f) => !(f in NOT_YET_STAMPED))
+
     expect(
       entries.map((e) => e.walk).sort(),
-      "every *-walkthrough.spec.ts must be stamped in WALKS.md — a walk that " +
-        "is not listed is a walk no check is watching",
-    ).toEqual(onDisk)
+      "every spec that signs in or runs a seed must be stamped in WALKS.md — " +
+        "a spec that is not listed is one no check is watching, and the " +
+        "filename is not what decides.\n\n" +
+        classified
+          .map(
+            (c) =>
+              `  ${c.spec}  signsIn=${c.signsIn}  runsASeed=${c.runsASeed}`,
+          )
+          .join("\n"),
+    ).toEqual(expected)
+
+    // ⚠️ A name in the gap list that is NOT a walk by behaviour would be a
+    // permanent excuse attached to nothing.
+    for (const f of Object.keys(NOT_YET_STAMPED)) {
+      expect(
+        shouldBeStamped,
+        `${f} is declared not-yet-stamped but does not sign in or run a seed`,
+      ).toContain(f)
+    }
+  })
+
+  it("the not-yet-stamped list only shrinks", () => {
+    const n = Object.keys(NOT_YET_STAMPED).length
+    expect(n, "the ceiling may only be edited DOWNWARD").toBeLessThanOrEqual(
+      NOT_YET_STAMPED_CEILING,
+    )
+    expect(
+      n,
+      `${n} unstamped against a ceiling of ${NOT_YET_STAMPED_CEILING}: the ` +
+        `ceiling has slack and has stopped ratcheting. Set it to ${n}.`,
+    ).toBe(NOT_YET_STAMPED_CEILING)
+    for (const [f, why] of Object.entries(NOT_YET_STAMPED)) {
+      expect(why.trim().length, `${f}: say what it would take`).toBeGreaterThan(40)
+    }
+  })
+
+  it("stamps nothing that neither signs in nor runs a seed", () => {
+    // ⚠️ The other direction, so the rule is a PARTITION rather than a floor.
+    // Without it the manifest could quietly accumulate specs the guard has no
+    // reason to watch, and "every stamped entry earns its stamp" would be an
+    // assumption instead of a check.
+    const behaviour = new Map(allSpecs().map((f) => [f, behaviourOf(f)]))
+    for (const e of manifest()) {
+      const b = behaviour.get(e.walk)
+      expect(b, `${e.walk} is stamped but is not a spec on disk`).toBeTruthy()
+      expect(
+        b!.signsIn || b!.runsASeed,
+        `${e.walk} is stamped but neither signs in nor runs a seed — either ` +
+          "it should not be in the manifest, or the behaviour predicates " +
+          "below have stopped seeing what it does",
+      ).toBe(true)
+    }
   })
 
   it("fingerprints each walk's own file and at least one dependency", () => {
