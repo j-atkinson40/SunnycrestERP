@@ -14,7 +14,13 @@
  */
 import { expect, test } from "@playwright/test"
 
-const SLUG = process.env.PW_SLUG ?? "testco"
+// ⚠️ `walk-week44` — this probe signs in as the walkthrough user, which
+// `seed_week44_walkthrough` moved to its own tenant on 2026-12-10.
+// ⚠️ NOT a `*-walkthrough.spec.ts`, so WALKS.md never covered it and the
+// freshness guard still does not: probes are outside the manifest by
+// name. Fixed here because it was broken by the same move; the gap in
+// what the manifest watches is recorded in STATE.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
 const SHOTS = "tests/local/shots/contrast"
 
 /** Every registered Focus id, with the credentials that can open it.
@@ -39,7 +45,7 @@ const FOCUSES = ONLY ? ALL.filter((f) => ONLY.includes(f.id)) : ALL
 
 const WHO = {
   payroll: {
-    email: process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com",
+    email: process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com",
     password: process.env.PW_WALK_PASSWORD ?? "WalkThrough123!",
   },
   admin: {
