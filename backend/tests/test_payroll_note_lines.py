@@ -33,9 +33,57 @@ from app.services.payroll.week_calendar import (
     hours_expected_at,
 )
 from tests._payroll_switch import payroll_switch
-from tests._tenant import TESTCO_ID, make_canonical_tenant_fixture
+from tests._payroll_tenant import create_payroll_tenant, purge_payroll_tenants
 
-_canonical_tenant = make_canonical_tenant_fixture()
+#: ⚠️ **THIS FILE OWNS ITS TENANT. IT USED TO BORROW `testco`.**
+#:
+#: James, 2026-12-10: *"tests that assert money create their own company (or
+#: own a dedicated tenant) with only their rows, never shared testco."*
+#:
+#: Three tests here asserted the register line's sentence — "every deduction
+#: matches", "1 of 1 deductions disagree" — against `testco`, where
+#: `seed_week44_walkthrough` commits its own register checks including a
+#: one-cent disagreement on `#9003`. The line reported "2 of 4 deductions
+#: disagree", truthfully, and the tests failed on every correctly-seeded
+#: database. They were green in CI only because CI runs no seeds.
+#:
+#: ⚠️ Rolling back the session did not save them: rollback protects the
+#: database from the test, not the test from rows that were committed before
+#: it started.
+_TENANT: list = []
+
+
+def _TENANT_ID() -> str:
+    """The isolated tenant's company id.
+
+    A function rather than a module constant because the tenant is created by
+    a fixture at run time; a constant would have to be resolved at import,
+    before any database session exists.
+    """
+    assert _TENANT, "the `tenant` fixture has not run"
+    return _TENANT[0].company_id
+
+
+@pytest.fixture(scope="module", autouse=True)
+def tenant():
+    """One company, its own rule set, its own members, nobody else's rows.
+
+    ⚠️ Purges BEFORE as well as after, unconditionally — a teardown that only
+    ran on the way out can be stopped by the very leak it should clean
+    (CLAUDE.md §11, shape 1).
+    """
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        purge_payroll_tenants(db)
+        t = create_payroll_tenant(db, members={"77": "Test, Person"})
+        _TENANT.append(t)
+        yield t
+    finally:
+        _TENANT.clear()
+        purge_payroll_tenants(db)
+        db.close()
 
 WEEK_END = date(2026, 11, 21)          # a Saturday
 EXPECTED = "2026-11-23 09:00:00"       # Monday 09:00 — when the email is due
@@ -90,7 +138,7 @@ def test_the_two_dates_are_never_the_same_day():
 
 @pytest.fixture
 def switch():
-    with payroll_switch(TESTCO_ID, True):
+    with payroll_switch(_TENANT_ID(), True):
         yield
 
 
@@ -98,7 +146,11 @@ def switch():
 def payroll_user(db):
     from app.models.user import User
 
-    return db.query(User).filter(User.company_id == TESTCO_ID).first()
+    # ⚠️ BY ID, not "the first user of this company". The tenant has two —
+    # a payroll user and an answerer — and `.first()` would be whichever the
+    # database happened to return, so a test asserting a payroll line could
+    # silently be asking the answerer, who must never see pay.
+    return db.query(User).filter(User.id == _TENANT[0].payroll_user_id).one()
 
 
 @pytest.fixture
@@ -235,13 +287,13 @@ def test_the_source_is_read_from_the_LINK_not_from_a_missing_uploader(db):
     from app.services.payroll.arrival import describe_hours_arrival
 
     imp = PayrollHoursImport(
-        tenant_id=TESTCO_ID, source_kind="employee_hours",
+        tenant_id=_TENANT_ID(), source_kind="employee_hours",
         file_sha256=uuid.uuid4().hex * 2, filename="seeded.pdf",
         week_end_date=WEEK_END, uploaded_by_user_id=None)
     db.add(imp)
     db.flush()
     try:
-        got = describe_hours_arrival(db, tenant_id=TESTCO_ID,
+        got = describe_hours_arrival(db, tenant_id=_TENANT_ID(),
                                      week_end_date=WEEK_END)
         # No attachment row links to it, so it is NOT an email arrival —
         # even though nobody uploaded it either.
@@ -263,23 +315,23 @@ def test_an_email_arrival_is_dated_by_the_MESSAGE_not_the_import(db):
 
     sent_at = datetime(2026, 11, 23, 6, 2, tzinfo=None)
     imp = PayrollHoursImport(
-        tenant_id=TESTCO_ID, source_kind="employee_hours",
+        tenant_id=_TENANT_ID(), source_kind="employee_hours",
         file_sha256=uuid.uuid4().hex * 2, filename="hours.pdf",
         week_end_date=WEEK_END)
     db.add(imp)
     db.flush()
     msg = InboundPayrollMessage(
-        tenant_id=TESTCO_ID, outcome="accepted", reason="",
+        tenant_id=_TENANT_ID(), outcome="accepted", reason="",
         from_address="reports@payentry.example.com", received_at=sent_at)
     db.add(msg)
     db.flush()
     db.add(PayrollInboundAttachment(
-        tenant_id=TESTCO_ID, message_id=msg.id, filename="hours.pdf",
+        tenant_id=_TENANT_ID(), message_id=msg.id, filename="hours.pdf",
         sha256="a" * 64, state="released", released_at=sent_at,
         release_reason="parsed", import_id=imp.id))
     db.flush()
     try:
-        got = describe_hours_arrival(db, tenant_id=TESTCO_ID,
+        got = describe_hours_arrival(db, tenant_id=_TENANT_ID(),
                                      week_end_date=WEEK_END)
         assert got.source == "email"
         assert got.at.replace(tzinfo=None) == sent_at
@@ -316,19 +368,19 @@ def test_the_open_line_and_the_arrival_line_are_never_BOTH_shown(
         # Hours imported, and deliberately NO `payroll_weeks` row — the state
         # the walk produced.
         imp = PayrollHoursImport(
-            tenant_id=TESTCO_ID, source_kind="employee_hours",
+            tenant_id=_TENANT_ID(), source_kind="employee_hours",
             file_sha256=uuid.uuid4().hex * 2, filename="hours.pdf",
             week_end_date=week.week_end_date)
         db.add(imp)
         db.flush()
         msg = InboundPayrollMessage(
-            tenant_id=TESTCO_ID, outcome="accepted", reason="",
+            tenant_id=_TENANT_ID(), outcome="accepted", reason="",
             from_address="reports@payentry.example.com",
             received_at=datetime(2026, 11, 23, 6, 2))
         db.add(msg)
         db.flush()
         db.add(PayrollInboundAttachment(
-            tenant_id=TESTCO_ID, message_id=msg.id, filename="hours.pdf",
+            tenant_id=_TENANT_ID(), message_id=msg.id, filename="hours.pdf",
             sha256="b" * 64, state="released",
             released_at=datetime(2026, 11, 23, 6, 2),
             release_reason="parsed", import_id=imp.id))
@@ -395,12 +447,12 @@ def test_a_salaried_check_with_no_dues_is_not_counted_as_a_mismatch(
     chk.lines[-1].amount = dues_for_check(chk, DEFAULT_RULES).computed.dues
 
     salaried = PayrollCheck(
-        tenant_id=TESTCO_ID, emp_id="88", person="Salary, Sam",
+        tenant_id=_TENANT_ID(), emp_id="88", person="Salary, Sam",
         check_number="9901", check_date=CHECK_DATE, source_page=0)
     db.add(salaried)
     db.flush()
     db.add(PayrollCheckLine(
-        tenant_id=TESTCO_ID, check_id=salaried.id, kind="earning",
+        tenant_id=_TENANT_ID(), check_id=salaried.id, kind="earning",
         code="Sal", hours=None, amount=D("2000.00")))
     db.flush()
     try:
@@ -434,12 +486,12 @@ def test_the_denominator_counts_only_checks_that_claim_dues(db, payroll_user,
         dues_for_check(chk, DEFAULT_RULES).computed.dues + D("5.00"))
 
     salaried = PayrollCheck(
-        tenant_id=TESTCO_ID, emp_id="88", person="Salary, Sam",
+        tenant_id=_TENANT_ID(), emp_id="88", person="Salary, Sam",
         check_number="9901", check_date=CHECK_DATE, source_page=0)
     db.add(salaried)
     db.flush()
     db.add(PayrollCheckLine(
-        tenant_id=TESTCO_ID, check_id=salaried.id, kind="earning",
+        tenant_id=_TENANT_ID(), check_id=salaried.id, kind="earning",
         code="Sal", hours=None, amount=D("2000.00")))
     db.flush()
     try:
@@ -462,18 +514,18 @@ def _seed_register(db, *, dues_charged):
     )
 
     db.add(PayrollRegisterImport(
-        tenant_id=TESTCO_ID, filename="register.pdf", pages=1,
+        tenant_id=_TENANT_ID(), filename="register.pdf", pages=1,
         checks_parsed=1, checks_inserted=1, report={}))
     chk = PayrollCheck(
-        tenant_id=TESTCO_ID, emp_id="77", person="Test, Person",
+        tenant_id=_TENANT_ID(), emp_id="77", person="Test, Person",
         check_number="9900", check_date=CHECK_DATE, source_page=0)
     db.add(chk)
     db.flush()
     db.add(PayrollCheckLine(
-        tenant_id=TESTCO_ID, check_id=chk.id, kind="earning", code="Reg",
+        tenant_id=_TENANT_ID(), check_id=chk.id, kind="earning", code="Reg",
         hours=D("40.00"), amount=D("1000.00")))
     db.add(PayrollCheckLine(
-        tenant_id=TESTCO_ID, check_id=chk.id, kind="deduction", code="Union",
+        tenant_id=_TENANT_ID(), check_id=chk.id, kind="deduction", code="Union",
         amount=dues_charged))
     db.flush()
     return chk

@@ -87,6 +87,32 @@ _PURGE_STATEMENTS = [
     #
     # payroll_week_lines / payroll_week_results carry no tenant_id of their own
     # and are reached through payroll_weeks.
+    # ⚠️ **TWO MORE PAYROLL TABLES WITH `ON DELETE NO ACTION` TO `users`, ADDED
+    # 2026-12-10, AND THE ENUMERATION IS THE POINT.** Measured from
+    # `pg_constraint`: of 26 `payroll_*` tables, 21 were absent from this list —
+    # and all but these two were SAFE to omit, because their `tenant_id` FK
+    # cascades from `companies`, so deleting the company removes them. Exactly
+    # three payroll columns reference `users` with NO ACTION and therefore block
+    # the users delete below: `payroll_weeks.approved_by` (already handled by
+    # the four lines beneath), `payroll_hour_corrections.entered_by`, and
+    # `payroll_week_decisions.decided_by`.
+    #
+    # ⚠️ **DEFENSIVE, NOT LOAD-BEARING — MEASURED, AND THE FIRST VERSION OF
+    # THIS COMMENT CLAIMED OTHERWISE.** It said a money test whose tenant
+    # recorded a correction "would fail to tear down" without these lines.
+    # Break-tested 2026-12-10: removed both lines, created a tenant holding a
+    # real `payroll_hour_corrections` row (control: count == 1, non-zero), and
+    # the purge COMPLETED leaving zero rows. The cascade from `companies`
+    # reaches them, so nothing today depends on these two statements.
+    #
+    # Kept anyway, and the reason is stated rather than implied: they make the
+    # purge independent of an `ON DELETE` someone else chose. If either
+    # `tenant_id` FK is ever narrowed to NO ACTION — which §5 records as the
+    # thing a second FK silently does — these lines are what keeps the teardown
+    # working. That is worth two statements; claiming they are protecting
+    # something today is not.
+    "DELETE FROM payroll_hour_corrections WHERE tenant_id = ANY(:ids)",
+    "DELETE FROM payroll_week_decisions WHERE tenant_id = ANY(:ids)",
     "DELETE FROM payroll_week_results WHERE week_id IN (SELECT id FROM payroll_weeks WHERE tenant_id = ANY(:ids))",
     "DELETE FROM payroll_week_lines WHERE week_id IN (SELECT id FROM payroll_weeks WHERE tenant_id = ANY(:ids))",
     "DELETE FROM payroll_weeks WHERE tenant_id = ANY(:ids)",
