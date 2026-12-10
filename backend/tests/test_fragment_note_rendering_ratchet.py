@@ -84,6 +84,12 @@ RENDERED_THROUGH_THE_NOTE: frozenset[str] = frozenset({
     # one that turned out to be broken.
     "weekly_dues",
     "payroll_question_returned",
+    # ⚠️ Added 2026-12-10 per James's ruling 2, all three by
+    # `test_payroll_note_lines_through_the_note.py`, each on the note route as
+    # well as the composer.
+    "payroll_hours_arrived",
+    "payroll_register_matched",
+    "payroll_vacation_pay",
 })
 
 #: Fragments NO test renders. Each entry says what it would take.
@@ -100,26 +106,23 @@ NOT_YET_RENDERED_THROUGH_THE_NOTE: dict[str, str] = {
         "Needs compliance items in a flagged state.",
     "expense_posting_map":
         "Needs an expense category with no GL mapping.",
-    "payroll_hours_arrived":
-        "Needs a week at status `imported`; the week fixtures exist in "
-        "test_payroll_hours_questions.py and are not driven through the note.",
-    "payroll_register_matched":
-        "Needs a register upload whose checks reconcile against the week.",
-    "payroll_vacation_pay":
-        "Needs a vacation row. test_payroll_vacation_5c.py reaches the note "
-        "route but does not assert this fragment id on it.",
 }
 
 #: ⚠️ **MAY ONLY EVER BE EDITED DOWNWARD.** A literal, so lowering it is a
 #: visible decision in a diff rather than a number that drifts. Raising it is
 #: the one edit this file exists to make conspicuous.
 #:
-#: 8 -> 6 on 2026-12-10: `weekly_dues` and `payroll_question_returned` now
-#: render through the note — the two James named as the lines Susan relies on.
-#: ⚠️ Six left, and THREE OF THEM ARE STILL PAYROLL'S: the hours-arrival line,
-#: the register-match line and the vacation-pay line. The two closed here were
-#: the ones named, not the only payroll ones owed.
-CEILING = 6
+#: 8 -> 6 -> 3 on 2026-12-10. First `weekly_dues` and
+#: `payroll_question_returned` — the two James named as the lines Susan relies
+#: on — then, on his ruling 2, the three remaining payroll lines:
+#: `payroll_hours_arrived`, `payroll_register_matched`, `payroll_vacation_pay`.
+#:
+#: ⚠️ **THE THREE LEFT ARE NOT PAYROLL'S AND NOT ANYONE'S YET.**
+#: `anomaly_watchlist`, `compliance_flags` and `expense_posting_map` belong to
+#: the accounting substrate. Every payroll note line now renders through the
+#: note, which is the claim `test_note_composed_by_area.py` has been leaning on
+#: since Payroll 5a.
+CEILING = 3
 
 
 # ── the partition: a new fragment cannot arrive undeclared ─────────────────
