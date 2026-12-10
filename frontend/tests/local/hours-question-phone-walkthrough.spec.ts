@@ -18,8 +18,9 @@
  */
 import { expect, test, type Page } from "@playwright/test"
 
-const SLUG = process.env.PW_SLUG ?? "testco"
-const EMAIL = process.env.PW_ANSWERER_EMAIL ?? "tom.walkthrough@testco.example.com"
+// ⚠️ `walk-week44` — follows the week-44 seed onto its own tenant.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
+const EMAIL = process.env.PW_ANSWERER_EMAIL ?? "tom.walkthrough@week44.example.com"
 const PASSWORD = process.env.PW_ANSWERER_PASSWORD ?? "WalkThrough123!"
 const SHOTS = "tests/local/shots"
 /** ⚠️ **ABSOLUTE, AND POINTED AT THE BACKEND.** A relative `/api/v1/…` in

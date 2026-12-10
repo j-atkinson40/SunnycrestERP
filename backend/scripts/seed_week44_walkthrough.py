@@ -62,14 +62,30 @@ from app.core.security import hash_password                        # noqa: E402
 #: walk has to sign in, and a value generated at seed time would have to be
 #: carried to the test runner by hand — which is the shape the credentials rule
 #: exists to prevent. Guarded by this script's production refusal.
-WALKTHROUGH_EMAIL = "susan.walkthrough@testco.example.com"
+WALKTHROUGH_EMAIL = "susan.walkthrough@week44.example.com"
 WALKTHROUGH_PASSWORD = "WalkThrough123!"
 from app.services.payroll import service as payroll_service            # noqa: E402
 from app.services.payroll.data_gate import PAYROLL_DATA_ENABLED        # noqa: E402
 from sqlalchemy import text                                            # noqa: E402
 
-TENANT = "staging-test-001"           # testco, the canonical local tenant
-SLUG = "testco"
+#: ⚠️ **ITS OWN TENANT, NOT `testco`.**
+#:
+#: James, 2026-12-10: *"The walk-through's demo seed shouldn't write into the
+#: same test company the tests use, and money tests shouldn't share a company
+#: with anything."*
+#:
+#: This script does two things no shared company should suffer: it **wipes** its
+#: tenant's payroll rows — including `payroll_rule_sets`, the accountant's
+#: rulebook — and it **commits** a register containing a deliberate one-cent
+#: disagreement on `#9003`. Pointed at `testco`, the second half broke three
+#: money tests in `test_payroll_note_lines.py` on every correctly-seeded
+#: database (green in CI only because CI runs no seeds), and the first left
+#: testco's rule-set state depending on whether a walk had been staged.
+#:
+#: A FIXED id and slug: the walk signs in by slug, the script is re-run between
+#: attempts, and a per-run slug would be unfindable by the next run's wipe.
+TENANT = "walk-week44"
+SLUG = "walk-week44"
 USER_ID = "walk-payroll-user"
 ROLE_ID = "area-probe-walk-payroll"   # `area-probe-` is exempt from the
                                       # undeclared-areas membership test
@@ -107,10 +123,19 @@ def main() -> int:
     _refuse_production()
     db = SessionLocal()
     try:
+        # ⚠️ **ENSURES ITS OWN TENANT RATHER THAN REQUIRING ONE**, and sets
+        # `vertical`. Omitting the vertical left it NULL, and
+        # `edge_panel_templates` are keyed per vertical — so
+        # `GET /edge-panel/resolve` 404'd and the walk failed its
+        # no-unexpected-failed-requests assertion five steps in, looking like a
+        # product bug. testco is `manufacturing`; this tenant stands in for it.
         co = db.query(Company).filter(Company.id == TENANT).first()
         if co is None:
-            print(f"FAIL: tenant {TENANT} not found — run the role/tenant seed first")
-            return 1
+            co = Company(id=TENANT, name="Week 44 Walkthrough", slug=SLUG,
+                         vertical="manufacturing")
+            db.add(co)
+            db.flush()
+            print(f"created tenant {SLUG}")
 
         # ── wipe anything this script made before ────────────────────────
         db.execute(text("DELETE FROM payroll_hour_corrections WHERE tenant_id=:t"), {"t": TENANT})
@@ -259,6 +284,37 @@ def main() -> int:
 
         focus = wf.week_focus(db, week)
         codes = sorted({f["code"] for f in focus["findings"]})
+
+        # ⚠️ **AND READING THE FOCUS DESTROYED THE WEEK'S STORED RESULTS, SO
+        # THEY ARE RECOMPUTED HERE. THIS IS A WORKAROUND FOR A PRODUCT DEFECT,
+        # NOT A FIX — see the report that goes with this commit.**
+        #
+        # Measured 2026-12-10: 3 rows in `payroll_week_results` immediately
+        # after `calculate_week(... persist=True)`, **0** immediately after
+        # `wf.week_focus(db, week)`, still 0 after a commit and in a fresh
+        # session. The cause is in `payroll_service.calculate_week`: the
+        # `DELETE FROM payroll_week_results WHERE week_id = …` sits OUTSIDE the
+        # `if persist:` guard that controls the re-INSERT. So the read-only
+        # path — which `week_focus` runs on EVERY open of the weekly-payroll
+        # Focus — clears the stored results and writes nothing back.
+        #
+        # The consequence for this fixture: `weekly_dues_detail` had no rows,
+        # so the note's dues line was absent and the walk failed on it. The
+        # consequence in production is the same line disappearing from Susan's
+        # note once anybody opens the Focus, which is why this is reported
+        # rather than patched behind a seed.
+        #
+        # Re-persisting is safe here and is NOT a substitute for the fix: a
+        # seed may legitimately leave its fixture calculated.
+        payroll_service.calculate_week(db, week)
+        db.commit()
+        _results = db.execute(text(
+            "SELECT count(*) FROM payroll_week_results WHERE week_id=:w"),
+            {"w": week.id}).scalar()
+        assert _results > 0, (
+            "the week has no stored results, so the dues line will be absent "
+            "from the note — see the comment above")
+        print(f"week_results={_results}")
         print(f"week_id={week.id}")
         print(f"user_id={USER_ID}")
         print(f"company_id={TENANT}")
@@ -271,6 +327,72 @@ def main() -> int:
         print(f"expect_total_earnings={_expect_earnings:.2f}")
         print(f"expect_total_remittance={_expect_dues:.2f}")
         print(f"check_dates={len(check_dates)}")
+
+        # ── the CURRENT week, awaiting its hours ─────────────────────────
+        #
+        # James, 2026-12-10: *"Make the seed also create the current week
+        # awaiting hours."*
+        #
+        # ⚠️ **AND "AWAITING HOURS" IS THE ABSENCE OF A ROW, NOT A ROW WITH
+        # THAT STATUS.** My first version added a `payroll_weeks` row with
+        # `status="awaiting_hours"` and the insert was REFUSED:
+        # `ck_payroll_week_status` admits only `imported`, `calculated`,
+        # `approved`. The week row is CREATED BY THE UPLOAD — which is what
+        # `_payroll_week_open_condition` already says of its subject ("that
+        # week has no row — the row is created by the upload the line is
+        # asking for").
+        #
+        # ⚠️ **SO THE FRAGMENT'S OWN GUARD HAS AN UNREACHABLE BRANCH, AND IT
+        # IS NOT THIS SCRIPT'S TO FIX.** `platform_defaults.py:691` reads
+        # `row.status not in ("awaiting_hours", "created")` — neither value is
+        # writable, nothing in `app/` or `alembic/` writes either, and the
+        # database holds none. The comment above it describes a row with no
+        # lines still meaning "no hours", which cannot exist. Reported rather
+        # than changed here.
+        #
+        # What this block therefore does is ASSERT the awaiting state rather
+        # than construct it: no row and no import for the current payroll week,
+        # which is what a tenant mid-week actually looks like and what makes
+        # the note's open-week line render and the Focus offer the upload.
+        from app.services.payroll.rules import DEFAULT_RULES
+        from app.services.payroll.week_calendar import current_payroll_week
+
+        _cur = current_payroll_week(
+            date.today(),
+            cutoff_weekday=DEFAULT_RULES.payentry_cutoff_weekday,
+            cutoff_time=DEFAULT_RULES.payentry_cutoff_time,
+            expected_weekday=DEFAULT_RULES.hours_expected_weekday,
+            expected_time=DEFAULT_RULES.hours_expected_time,
+        )
+        if _cur.week_end_date == WEEK_END:
+            # ⚠️ Said out loud rather than skipped silently: for one week a
+            # year the historical fixture IS the current week, and a reader
+            # seeing no `current_week_end` line needs to know why.
+            print("current_week_end=(week 44 IS the current week today)")
+        else:
+            db.execute(text(
+                "DELETE FROM payroll_hours_lines WHERE tenant_id=:t "
+                "AND week_end_date=:w"), {"t": TENANT, "w": _cur.week_end_date})
+            db.execute(text(
+                "DELETE FROM payroll_hours_imports WHERE tenant_id=:t "
+                "AND week_end_date=:w"), {"t": TENANT, "w": _cur.week_end_date})
+            db.execute(text(
+                "DELETE FROM payroll_week_lines WHERE week_id IN (SELECT id "
+                "FROM payroll_weeks WHERE tenant_id=:t AND week_end_date=:w)"),
+                {"t": TENANT, "w": _cur.week_end_date})
+            db.execute(text(
+                "DELETE FROM payroll_weeks WHERE tenant_id=:t "
+                "AND week_end_date=:w"), {"t": TENANT, "w": _cur.week_end_date})
+            db.commit()
+            # The control: it really is absent, so the walk is not told a state
+            # the database does not hold.
+            left = db.execute(text(
+                "SELECT count(*) FROM payroll_weeks WHERE tenant_id=:t "
+                "AND week_end_date=:w"),
+                {"t": TENANT, "w": _cur.week_end_date}).scalar()
+            assert left == 0, f"current week still has {left} row(s)"
+            print(f"current_week_end={_cur.week_end_date.isoformat()}")
+            print("current_week_state=awaiting_hours (no row, no import)")
         if "configured_member_missing_from_export" not in codes:
             # ⚠️ A control. The walk is ABOUT this finding; if the fixture
             # stopped producing it the walk would still pass while testing
