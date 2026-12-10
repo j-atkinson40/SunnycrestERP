@@ -20,9 +20,15 @@
  */
 import { expect, test } from "@playwright/test"
 
-const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com"
+const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const PASSWORD = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
-const SLUG = process.env.PW_SLUG ?? "testco"
+// ⚠️ **`walk-week44` — THIS WALK CONSUMES `seed_week44_walkthrough`'S
+// OUTPUT, AND THAT SEED MOVED TENANTS ON 2026-12-10.** It signs in as
+// the user that seed creates. It was missed when four sibling walks
+// were moved on the same day — found by the guard this commit adds,
+// which is the whole argument for the guard: nothing in the repo
+// related a spec to the seed that builds its world.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
 const SHOTS = "tests/local/shots"
 
 test.describe.configure({ mode: "serial" })

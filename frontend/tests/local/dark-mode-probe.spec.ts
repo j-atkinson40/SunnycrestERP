@@ -5,8 +5,9 @@ for (const scheme of ["light", "dark"] as const) {
   test.describe(`os prefers-color-scheme: ${scheme}`, () => {
     test.use({ colorScheme: scheme })
     test(`signed-in app`, async ({ page }) => {
-      await page.goto("/?slug=testco")
-      await page.getByLabel(/email/i).fill("susan.walkthrough@testco.example.com")
+      // ⚠️ `walk-week44` — the walkthrough user moved tenants 2026-12-10.
+      await page.goto("/?slug=walk-week44")
+      await page.getByLabel(/email/i).fill("susan.walkthrough@week44.example.com")
       await page.getByLabel(/password/i).fill("WalkThrough123!")
       await page.getByRole("button", { name: /sign in/i }).click()
       await page.waitForURL(/\/(home|note)/, { timeout: 30_000 })

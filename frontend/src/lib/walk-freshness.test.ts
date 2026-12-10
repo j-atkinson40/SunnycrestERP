@@ -36,6 +36,25 @@
  * ⚠️ **NO TIME COMPONENT, DELIBERATELY.** "Re-run every N days" would be red
  * whenever nobody happened to run them, which is most weeks — and a check that
  * is usually red is the dark channel again. The trigger is a CHANGE.
+ *
+ * ⚠️ **AND IT WATCHED ONLY THE WALK'S OWN CODE UNTIL 2026-12-10, WHICH LET
+ * FIVE WALKS GO GREEN WHILE POINTED AT A COMPANY HOLDING NONE OF THEIR DATA.**
+ * `seed_week44_walkthrough.py` moved to its own tenant. Five specs sign in as
+ * the user that seed creates — `employee-status`, `union-form`,
+ * `vacation-pay`, `hours-answer-round-trip` and `opas-shell` — and every one
+ * of them was byte-identical, stamped green, and aimed at the wrong tenant.
+ * Nothing in the repo related a spec to the script that builds its world.
+ *
+ * James, 2026-12-10: *"the check that's meant to catch outdated walk-throughs
+ * only watches each walk-through's own code. It doesn't watch the setup
+ * scripts that create the data they use, so when a setup script moved, nothing
+ * noticed."*
+ *
+ * So a walk's seeds are fingerprinted like any other dependency, and
+ * `calls no seed it has not declared` makes the declaration unforgettable:
+ * naming a seed anywhere in the spec without fingerprinting it fails the
+ * build. ⚠️ **THE TWO HALVES ARE BOTH NEEDED.** Fingerprints alone are a list
+ * somebody has to remember to extend — which is how this gap existed.
  */
 import { createHash } from "node:crypto"
 import { readFileSync, readdirSync, statSync } from "node:fs"
@@ -135,6 +154,69 @@ describe("the walk-through manifest", () => {
           "`git rev-parse HEAD` — never typed. It is provenance for a human, " +
           "not an input to this check, because squash-merging discards it.",
       ).toMatch(/^[0-9a-f]{40}$/)
+    }
+  })
+})
+
+
+/** Seed scripts a spec names, by filename, wherever they appear in it.
+ *
+ *  ⚠️ **COMMENTS COUNT, AND THAT IS DELIBERATE.** A walk that says "run
+ *  `seed_x.py` first" in its header depends on `seed_x.py` exactly as much as
+ *  one that shells out to it — the dependency is on the DATA, and the header
+ *  is usually the only place a hand-run seed is named at all. A spec that
+ *  mentions a seed it does not use pays one declaration; a spec that uses one
+ *  it does not declare is the defect this exists to stop.
+ */
+function seedsNamedIn(spec: string): string[] {
+  const text = readFileSync(join(WALKS_DIR, spec), "utf8")
+  return [...new Set(text.match(/seed_[a-z0-9_]+/g) ?? [])].sort()
+}
+
+describe("a walk declares the scripts that build its world", () => {
+  it("calls no seed it has not fingerprinted", () => {
+    const undeclared: string[] = []
+
+    for (const e of manifest()) {
+      // The declaration IS the fingerprint entry. ⚠️ ONE LIST, not a `seeds`
+      // array beside `fingerprints` — two lists of the same thing drift, and
+      // the one that drifts is always the one nothing reads.
+      const declared = Object.keys(e.fingerprints).filter((p) =>
+        /\/seed_[a-z0-9_]+\.py$/.test(p),
+      )
+      for (const seed of seedsNamedIn(e.walk)) {
+        if (!declared.some((p) => p.endsWith(`/${seed}.py`))) {
+          undeclared.push(
+            `${e.walk}\n  names ${seed} but does not fingerprint it — add ` +
+              `"../backend/scripts/${seed}.py" to its fingerprints and re-run ` +
+              "the walk, or this guard cannot see that seed changing",
+          )
+        }
+      }
+    }
+
+    expect(
+      undeclared,
+      "A walk whose seed is not fingerprinted can be byte-identical, stamped " +
+        "green, and building its world from a script that has since moved — " +
+        "which is what happened to five walks on 2026-12-10.\n\n" +
+        undeclared.join("\n\n"),
+    ).toEqual([])
+  })
+
+  it("fingerprints no seed that does not exist", () => {
+    // ⚠️ The other direction. A renamed seed leaves a path that hashes to
+    // nothing; the staleness check below names it, but only once somebody
+    // runs this file — and a declaration pointing at a deleted script is a
+    // dependency nobody is watching either way.
+    for (const e of manifest()) {
+      for (const p of Object.keys(e.fingerprints)) {
+        if (!/\/seed_[a-z0-9_]+\.py$/.test(p)) continue
+        expect(
+          () => fingerprintOf(p),
+          `${e.walk}: declares ${p}, which does not exist`,
+        ).not.toThrow()
+      }
     }
   })
 })
