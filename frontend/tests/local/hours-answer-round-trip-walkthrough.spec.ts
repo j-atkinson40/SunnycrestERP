@@ -25,10 +25,20 @@
  */
 import { expect, test, type Browser, type Page } from "@playwright/test"
 
-const SLUG = process.env.PW_SLUG ?? "testco"
-const SUSAN = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com"
+// ⚠️ **`walk-week44`, NOT `testco` — THIS WALK CONSUMES
+// `seed_week44_walkthrough`'S OUTPUT AND THAT SEED MOVED TENANTS.**
+// It signs in as the user that seed creates, so when the seed moved
+// (2026-12-10) this walk had to move with it or it would sign into a
+// tenant holding none of its data.
+//
+// ⚠️ The freshness guard could NOT have caught this: it fingerprints
+// this spec and the `src/` files it touches, and a seed script is
+// among neither. A walk can be byte-identical, stamped green, and
+// pointed at a tenant that no longer holds its fixture.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
+const SUSAN = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const SUSAN_PW = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
-const TOM = process.env.PW_ANSWERER_EMAIL ?? "tom.walkthrough@testco.example.com"
+const TOM = process.env.PW_ANSWERER_EMAIL ?? "tom.walkthrough@week44.example.com"
 const TOM_PW = process.env.PW_ANSWERER_PASSWORD ?? "WalkThrough123!"
 const WEEK_ID = process.env.PW_WEEK_ID ?? ""
 const RETURN_AT = process.env.PW_RETURN_AT ?? ""
@@ -141,8 +151,17 @@ test("2 · unanswered: Wednesday 09:00 takes it back, on a frozen clock", async 
           "from datetime import datetime",
           "from app.database import SessionLocal",
           "from app.services.payroll import hours_questions as q",
+          "from sqlalchemy import text",
           "db = SessionLocal()",
-          `rows = q.return_unanswered(db, tenant_id='staging-test-001', now_local=datetime.fromisoformat('${RETURN_AT}'))`,
+          // ⚠️ **DERIVED FROM `SLUG`, NOT TYPED.** It read
+          // `tenant_id='staging-test-001'` until 2026-12-10 — a constructed
+          // identifier inside the instrument, which on the week-44 walk meant
+          // writing to one company while the browser was signed into another.
+          // Latent here while this walk still seeds testco; derived so it
+          // cannot come back.
+          `C = db.execute(text("SELECT id FROM companies WHERE slug=:s"), {"s": ${JSON.stringify(SLUG)}}).scalar()`,
+          `assert C, "no company with slug ${SLUG}"`,
+          `rows = q.return_unanswered(db, tenant_id=C, now_local=datetime.fromisoformat('${RETURN_AT}'))`,
           "db.commit()",
           "print('returned=%d' % len(rows))",
         ].join("\n"),

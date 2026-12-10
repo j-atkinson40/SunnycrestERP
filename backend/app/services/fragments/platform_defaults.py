@@ -685,10 +685,20 @@ def _payroll_week_open_condition(
                 PayrollWeek.week_end_date == week.week_end_date)
         .first()
     )
-    # ⚠️ A ROW WITH NO LINES IS STILL "NO HOURS". An upload that parsed nothing
-    # creates the week; treating its mere existence as done would withdraw the
-    # line while the hours were still missing.
-    if row is not None and row.status not in ("awaiting_hours", "created"):
+    # ⚠️ **THE WEEK ROW EXISTING IS THE HOURS HAVING ARRIVED.** The row is
+    # created BY the upload, so there is no state in which it exists and the
+    # hours do not.
+    #
+    # ⚠️ This read `row.status not in ("awaiting_hours", "created")` until
+    # 2026-12-10, and NEITHER VALUE IS WRITABLE: `ck_payroll_week_status`
+    # admits only `imported`, `calculated`, `approved`; nothing in `app/`,
+    # `scripts/` or `alembic/` writes either; the database holds none. So the
+    # condition was always True for a real row and the comment above it — "a
+    # row with no lines is still no hours" — described a row that cannot
+    # exist. Removed rather than corrected, per CLAUDE.md §11: a branch that
+    # cannot be reached is not a guard, and leaving it invited the next reader
+    # to protect a case the schema already forbids.
+    if row is not None:
         return []
 
     # ⚠️ **AND THE HOURS THEMSELVES ARE ASKED ABOUT, NOT ONLY THE WEEK ROW —
