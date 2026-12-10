@@ -913,3 +913,5 @@ tests/test_permission_change_audit.py
 tests/test_payroll_hours_questions.py
 tests/test_payroll_answers_back.py
 tests/test_note_own_questions_regardless_of_area.py
+tests/test_opas_questions_for_me.py
+tests/test_fragment_note_rendering_ratchet.py

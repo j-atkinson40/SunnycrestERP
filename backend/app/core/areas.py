@@ -729,6 +729,48 @@ def is_grant_scoped_fragment(fragment_id: str) -> bool:
     return any(fragment_id == fid for fid, _reason in GRANT_SCOPED_FRAGMENTS)
 
 
+#: ⚠️ **AND THE SAME BARGAIN ON OPAS'S CATALOGUE — THE THIRD AND LAST SURFACE.**
+#:
+#: James, 2026-12-09: *"add one. When Tom opens Opas and types 'questions', he
+#: should get his questions."* and, on the entry: *"Grant-scoped like the
+#: routes."*
+#:
+#: The routes opened the page, `GRANT_SCOPED_FRAGMENTS` opened the reminder that
+#: the page has something on it, and this opens the way to ASK for the page. An
+#: answerer whose role is limited to `production` would otherwise have the
+#: permission, the page, and the note line — and no way to summon it, because
+#: `capabilities_for` filters by area with the note's own predicate.
+#:
+#: ⚠️ **THREE NARROW LISTS RATHER THAN ONE CLEVER ONE, DELIBERATELY.** A route
+#: template, a fragment id and a capability id are different kinds of name, and
+#: a single list keyed by kind would be matched by a single predicate — which is
+#: how one surface's entry silently admits another's. What they share is the
+#: PERMISSION below, and each list's own validation asserts its members require
+#: exactly that.
+GRANT_SCOPED_CAPABILITIES: tuple[tuple[str, str], ...] = (
+    (
+        "payroll_questions_for_me",
+        "Opens `/payroll/questions`, which is one of the grant-scoped routes "
+        "and refuses everything the caller holds no open grant for. The entry "
+        "carries no payroll data itself; its hint is a COUNT of the caller's "
+        "own open questions, which is zero for a holder nobody has asked.",
+    ),
+)
+
+
+def is_grant_scoped_capability(capability_id: str) -> bool:
+    """Is this Opas entry one a holder's own open question admits, whatever their area?
+
+    Exact id matching, like `is_grant_scoped` on routes and
+    `is_grant_scoped_fragment` on fragments, and for the reason recorded there.
+
+    ⚠️ Answers only the AREA question. `capabilities_for` still applies the
+    LEVEL and PERMISSION gates afterwards, and the permission is what makes the
+    grant-scoped claim mean anything.
+    """
+    return any(capability_id == cid for cid, _reason in GRANT_SCOPED_CAPABILITIES)
+
+
 def is_grant_scoped(method: str, path: str) -> bool:
     """Is this exact (method, route template) one the answerer's grant admits?
 

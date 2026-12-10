@@ -29,7 +29,15 @@ from datetime import date
 
 from sqlalchemy.orm import Session
 
-from app.core.areas import CROSS_AREA, allowed_area_grants, area_admits_read
+from app.core import areas as _areas
+from app.core.areas import (
+    CROSS_AREA,
+    GRANT_SCOPED_PERMISSION,
+    allowed_area_grants,
+    area_admits_read,
+    is_grant_scoped_capability,
+)
+from app.services.payroll import hours_questions
 from app.services.payroll.r115_schedule import current_form_period
 from app.services.payroll.week_calendar import current_week_end
 from app.services.permission_service import user_has_permission
@@ -94,6 +102,46 @@ class OpasCapability:
 #: limited user a silent over-grant; see the warning on `COMPOSED_ROUTES`. Other
 #: areas earn entries when their own shell work lands.
 CAPABILITIES: tuple[OpasCapability, ...] = (
+    #: ⚠️ **FIRST, AND THE POSITION IS THE POINT.** For the answerer this is
+    #: the ONLY entry he is given — he holds no `payroll.view` — so it is the
+    #: top of a list of one either way. It is first because `match_phrase`'s
+    #: containment pass walks the registry in order, and `payroll_hours_upload`
+    #: declares the phrase `"hours"`: for an unlimited admin, "the hours
+    #: questions" would otherwise resolve to the UPLOAD. Exact matching still
+    #: wins for both, so "upload hours" is unaffected.
+    OpasCapability(
+        id="payroll_questions_for_me",
+        label="Questions for me",
+        # ⚠️ **FILLED PER CALLER, AND ABSENT WHEN THERE ARE NONE.** See
+        # `capabilities_for`. "0 questions waiting" is a sentence nobody needs,
+        # and the dataclass's own rule is absent-rather-than-empty.
+        hint="{open_questions}",
+        area="payroll",
+        # VIEW: answering is a write, but being shown the way to the page is
+        # not, and the page's own routes refuse without an open grant.
+        level=VIEW,
+        # ⚠️ **THE ANSWERER'S PERMISSION, NOT `payroll.view`.** The only entry
+        # in the catalogue whose holder may never see pay. Gating it on
+        # `payroll.view` would have offered it to Susan, who is the one
+        # waiting, and left Tom with nothing to type.
+        permission=GRANT_SCOPED_PERMISSION,
+        #: ⚠️ **"QUESTIONS" ALONE IS HERE, UNLIKE "FORM" ON THE UNION ENTRY.**
+        #: The union note refuses `"form"` because it is ambiguous across the
+        #: whole platform. `"questions"` is not: nothing else in the catalogue
+        #: is about questions, and for this entry's audience there is nothing
+        #: else in the catalogue at all. James named these five.
+        phrases=(
+            "questions",
+            "my questions",
+            "payroll questions",
+            "hours questions",
+            "questions from susan",
+        ),
+        #: A route, not a Focus. `weekly-payroll` needs `payroll.view`, which
+        #: this audience must not hold — PR B's reason for the note line being
+        #: `window` rather than `focus`, and the same reason here.
+        target="/payroll/questions",
+    ),
     OpasCapability(
         id="payroll_week_review",
         label="This week's payroll",
@@ -177,6 +225,59 @@ CAPABILITIES: tuple[OpasCapability, ...] = (
 )
 
 
+def _validate_registry() -> None:
+    """Checked at IMPORT, so a bad entry fails in CI rather than in front of a user.
+
+    ⚠️ **THE GRANT-SCOPED EXEMPTION IS NOT SELF-SERVICE**, exactly as on the
+    fragment registry. An entry listed in `GRANT_SCOPED_CAPABILITIES` skips the
+    area gate, so the only thing then narrowing it is its PERMISSION. Adding a
+    `payroll.view` id to that tuple would otherwise be a one-line edit that
+    offers a payroll surface to a production-limited role, with the list still
+    reading as narrow.
+
+    ⚠️ **AND A TYPO IN THE TUPLE IS INVISIBLE WITHOUT THE SECOND CHECK**: it
+    matches no entry, the entry keeps being filtered by area, and the list
+    still reads as if it had been extended.
+    """
+    # ⚠️ **READ THROUGH THE MODULE, NOT THROUGH AN IMPORTED NAME.** The loop
+    # below uses `is_grant_scoped_capability`, which reads the areas module's
+    # global at call time; an imported copy of the tuple here would make the
+    # two halves of this function disagree about what is exempt. The first
+    # draft did exactly that, and only one of the two checks could be tested.
+    exempt = _areas.GRANT_SCOPED_CAPABILITIES
+    ids = {e.id for e in CAPABILITIES}
+    for cid, reason in exempt:
+        if cid not in ids:
+            raise ValueError(
+                f"GRANT_SCOPED_CAPABILITIES names {cid!r}, which is not an "
+                f"entry in CAPABILITIES. Known: {sorted(ids)}"
+            )
+        if not reason.strip():
+            raise ValueError(f"{cid} is exempt from the area gate with no stated reason")
+    for entry in CAPABILITIES:
+        if is_grant_scoped_capability(entry.id) \
+                and entry.permission != GRANT_SCOPED_PERMISSION:
+            raise ValueError(
+                f"{entry.id}: listed in GRANT_SCOPED_CAPABILITIES, which "
+                "exempts it from the AREA gate — but it requires "
+                f"{entry.permission!r} rather than {GRANT_SCOPED_PERMISSION!r}. "
+                "The exemption exists because a grant (one person, one week, "
+                "open while the question is) is narrower than any area. An "
+                "entry with a different permission has no grant to be narrowed "
+                "by, so exempting it would widen the area rules rather than "
+                "bypass them."
+            )
+        if "{open_questions}" in (entry.hint or "") \
+                and entry.permission != GRANT_SCOPED_PERMISSION:
+            raise ValueError(
+                f"{entry.id}: its hint counts the CALLER's open questions, "
+                "which is only meaningful for the answerer's permission."
+            )
+
+
+_validate_registry()
+
+
 def _level_admits(entry: OpasCapability, grants: dict[str, str] | None) -> bool:
     """Does the caller's grant on this entry's area reach the entry's level?
 
@@ -217,7 +318,15 @@ def capabilities_for(db: Session, user: User, *, limited_to_areas) -> list[OpasC
 
     out: list[OpasCapability] = []
     for entry in CAPABILITIES:
-        if not area_admits_read(entry.area, grants):
+        # ⚠️ **THE AREA GATE, AND ONE HATCH THROUGH IT.** An entry whose scope
+        # is the caller's own open questions belongs to the caller whatever
+        # their role is limited to — `GRANT_SCOPED_CAPABILITIES` names which,
+        # exactly. The LEVEL and PERMISSION gates below are unmoved, and the
+        # permission is what makes the grant-scoped claim mean anything.
+        if (
+            not area_admits_read(entry.area, grants)
+            and not is_grant_scoped_capability(entry.id)
+        ):
             continue
         if not _level_admits(entry, grants):
             continue
@@ -232,6 +341,18 @@ def capabilities_for(db: Session, user: User, *, limited_to_areas) -> list[OpasC
             y, m = current_form_period(date.today())
             entry = replace(entry, target=entry.target.format(
                 form_period=f"{y}-{m:02d}"))
+        if entry.hint and "{open_questions}" in entry.hint:
+            # ⚠️ **COMPUTED ONLY AFTER THE GATES, NOT BEFORE.** The same
+            # "non-existence, not inert" discipline the note's emission order
+            # keeps: a caller who is not offered this entry must not cause a
+            # payroll read on its behalf.
+            n = hours_questions.open_count_for_user(
+                db, tenant_id=user.company_id, user_id=user.id)
+            entry = replace(
+                entry,
+                hint=(f"{n} question{'' if n == 1 else 's'} waiting"
+                      if n else None),
+            )
         if "{week_end}" in entry.target:
             # ⚠️ REPLACED, NOT APPENDED. The entry is frozen, so this produces a
             # new one; the registry keeps its placeholder and stays declarative.
