@@ -49,7 +49,12 @@ const WHO = {
     password: process.env.PW_WALK_PASSWORD ?? "WalkThrough123!",
   },
   admin: {
-    email: process.env.PW_ADMIN_EMAIL ?? "admin@testco.com",
+    // ⚠️ `admin@week44.example.com` — this probe signs in as TWO
+    // identities, and only the payroll one moved when the seed got its
+    // own tenant. The admin cases signed in nowhere and the kanban case
+    // timed out waiting for a URL that never came. The seed creates this
+    // admin now; see its ADMIN_EMAIL.
+    email: process.env.PW_ADMIN_EMAIL ?? "admin@week44.example.com",
     password: process.env.PW_ADMIN_PASSWORD ?? "TestAdmin123!",
   },
 }
