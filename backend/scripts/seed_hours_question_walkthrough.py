@@ -30,19 +30,22 @@ from app.models.role_permission import RolePermission  # noqa: E402
 from app.models.user import User  # noqa: E402
 from app.services.payroll import hours_answer, hours_questions  # noqa: E402
 
-TENANT = "staging-test-001"
-SLUG = "testco"
+#: ⚠️ Follows `seed_week44_walkthrough` onto its own tenant. This script reads
+#: the week, the finding and the asker that one created, so the two must name
+#: the same company or this exits 1 having found nothing.
+TENANT = "walk-week44"
+SLUG = "walk-week44"
 
 ANSWERER_ID = "walk-hq-answerer"
 ANSWERER_ROLE = "walk-hq-answerer-role"
-ANSWERER_EMAIL = "tom.walkthrough@testco.example.com"
+ANSWERER_EMAIL = "tom.walkthrough@week44.example.com"
 #: ⚠️ A FIXED, PUBLISHED, LOCAL-ONLY WALK CREDENTIAL — the same shape the other
 #: walkthrough seeds use. It is in the repository on purpose: a generated one
 #: would have to be carried from this script's output into the walk, and a
 #: credential that has to be carried is one that ends up in a transcript.
 ANSWERER_PASSWORD = "WalkThrough123!"
 
-ASKER_EMAIL = "susan.walkthrough@testco.example.com"
+ASKER_EMAIL = "susan.walkthrough@week44.example.com"
 
 
 def main() -> int:

@@ -219,6 +219,22 @@ TIERS: dict[str, tuple[str, str]] = {
         "scripts/seed_hours_question_walkthrough.py`. See "
         "frontend/tests/local/WALKS.md.",
     ),
+    "seed_week44_walkthrough": (
+        "manual",
+        "Stages week 44 for `payroll-week44-walkthrough.spec.ts` and for "
+        "`seed_hours_question_walkthrough`, which depends on it. ⚠️ **MANUAL "
+        "BECAUSE IT NOW CREATES A COMPANY**, exactly as "
+        "`seed_register_backfill_walkthrough` does and for the same reason: "
+        "`run_canonical_seeds.sh` runs on every deploy, and a walk fixture has "
+        "no business creating a tenant on a shared environment. It refuses "
+        "ENVIRONMENT=production, so the harm was bounded to staging — bounded "
+        "is not the same as none. ⚠️ Until 2026-12-10 it wrote into `testco` "
+        "and was therefore safe to sweep; that is precisely what made it "
+        "unsafe in the other direction, wiping testco's payroll rows and "
+        "committing a register whose one-cent disagreement broke three money "
+        "tests. Run it by hand beside two local servers: `python "
+        "scripts/seed_week44_walkthrough.py`. See frontend/tests/local/WALKS.md.",
+    ),
     "seed_register_backfill_walkthrough": (
         "manual",
         "Stages the register BACKFILL that `register-backfill-walkthrough."

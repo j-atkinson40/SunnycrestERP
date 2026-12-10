@@ -84,8 +84,8 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "payroll-week44-walkthrough.spec.ts",
     "what": "Susan's week, start to finish: sign in, the note, both entrances, the finding, a correction, approve, the deduction list, the panes. Plus a real Employee Hours export through the real input.",
-    "verified_on": "2026-12-09",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "6ad12cd24a41a6638b0d4d5c00840f4fb87e393f",
     "fingerprints": {
       "src/App.tsx": "5c2970a466725457198a38a2cf67cf87da13a74ed7e612c5151821e43c6677fb",
       "src/components/layout/limited-shell.tsx": "768c5ddc6adc319d9065adc2471c3d44d816c8c2563e47689a2206840d397074",
@@ -95,7 +95,7 @@ the seed. It says so when the finding is already answered.
       "src/components/payroll/panes/VacationPaneBody.tsx": "baa400a5c1b6d6ada22b2b55d7cd79327c68406c26e9b106390fe77bf44dbba5",
       "src/components/payroll/panes/panes.tsx": "06c720cfab5bb57ae3464fb42377a25ae9cd0d84ee20e2ed31d30775fe79ba87",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
-      "tests/local/payroll-week44-walkthrough.spec.ts": "887e2a51fdc8e578d7f878aa6f0e0e97b2e155f3adeb6f55e6467b1ba63ae57b"
+      "tests/local/payroll-week44-walkthrough.spec.ts": "a1926d9f67eacee359355f2cf29775fb878faaf9b83c3481e3349a4a73ef48ce"
     }
   },
   {
@@ -185,13 +185,13 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "hours-question-phone-walkthrough.spec.ts",
     "what": "Tom answers one of Susan's hours questions on a phone (390x844): the question with Opas's reasons, the numbered answers, his tap targets, the hours-only timecard, and that answering shuts the week behind him. Also that he reaches nothing else of payroll.",
-    "verified_on": "2026-12-09",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "6ad12cd24a41a6638b0d4d5c00840f4fb87e393f",
     "fingerprints": {
       "src/App.tsx": "5c2970a466725457198a38a2cf67cf87da13a74ed7e612c5151821e43c6677fb",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
       "src/pages/payroll/hours-questions.tsx": "7c6177253b846e77f4bdf919dfbb4949501b17c94172aacdfd612463310bbcd9",
-      "tests/local/hours-question-phone-walkthrough.spec.ts": "5d66936b6b305f2c669132907e302fdeac794fee1fc38089fc9009f617926964"
+      "tests/local/hours-question-phone-walkthrough.spec.ts": "3112a886cc7da8364e7c193b0daa18a5a77513ee6c9db626cf8d502b1ce36b8b"
     }
   },
   {

@@ -48,8 +48,12 @@ import { execFileSync } from "node:child_process"
 import { expect, test, type Page } from "@playwright/test"
 
 const WEEK_ID = process.env.PW_WEEK_ID ?? ""
-const SLUG = process.env.PW_SLUG ?? "testco"
-const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com"
+// ⚠️ `walk-week44`, not `testco` — the seed writes to its own tenant now, so
+// it stops wiping and committing into the company the tests use. A stale
+// `testco` default here would sign in to a tenant with no week 44 and fail
+// several steps in, looking like a product bug.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
+const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const PASSWORD = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
 const SHOTS = "tests/local/shots"
 const API = process.env.PW_API ?? "http://localhost:8000"
@@ -109,11 +113,30 @@ function sql(snippet: string): string {
   }).trim()
 }
 
+// ⚠️ **`C` IS RESOLVED FROM THE SLUG, NOT TYPED — AND THE TYPED VERSION IS
+// WHAT BROKE TEST 2 BELOW.** It read `C = 'staging-test-001'`, so every
+// `sql()` call in this file wrote to **testco** while the browser was signed
+// in to whatever `SLUG` names. On testco the two agreed and nothing showed;
+// the moment the seed moved tenants, test 2 seeded its roster and deleted its
+// hours import in one company and then waited twenty seconds for an upload
+// card in another. It reads as a product failure and is a constructed
+// identifier — the thing a walk must never do, because the walk is the
+// instrument.
+//
+// Derived from `SLUG` so there is ONE source of truth for which tenant this
+// walk is about, and asserted non-null so a wrong slug fails saying so rather
+// than running every statement against `None`.
+//
+// ⚠️ Four other walks still carry the hardcoded id — employee-status,
+// union-form, vacation-pay and hours-answer-round-trip. All four seed testco
+// today, so the hardcode is latent rather than wrong, and changing them means
+// re-running and re-stamping each. Flagged, not touched.
 const PRELUDE = [
   "from sqlalchemy import text",
   "from app.database import SessionLocal",
   "db = SessionLocal()",
-  "C = 'staging-test-001'",
+  `C = db.execute(text("SELECT id FROM companies WHERE slug=:s"), {"s": ${JSON.stringify(SLUG)}}).scalar()`,
+  `assert C, "no company with slug ${SLUG} — run seed_week44_walkthrough.py"`,
 ].join("\n")
 
 function py(body: string): string {
