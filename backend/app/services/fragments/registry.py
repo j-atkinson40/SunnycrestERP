@@ -33,7 +33,12 @@ from __future__ import annotations
 import logging
 from typing import Mapping
 
-from app.core.areas import CROSS_AREA, KNOWN_AREAS
+from app.core.areas import (
+    CROSS_AREA,
+    GRANT_SCOPED_PERMISSION,
+    KNOWN_AREAS,
+    is_grant_scoped_fragment,
+)
 from app.services.fragments.types import (
     Audience,
     FragmentDeclaration,
@@ -143,6 +148,34 @@ def _validate(decl: FragmentDeclaration) -> None:
             "the fragment would vanish for every limited role and nothing "
             "would look broken."
         )
+
+    # (6) continued — THE GRANT-SCOPED EXEMPTION IS NOT SELF-SERVICE.
+    #
+    # ⚠️ A fragment listed in `GRANT_SCOPED_FRAGMENTS` skips the note's area
+    # filter, so its condition RUNS for a user whose role does not admit its
+    # area. The only thing then narrowing it is its own audience. So the
+    # exemption is admissible for exactly one audience — the permission that
+    # the grant hatch is built around — and that is checked here rather than
+    # trusted.
+    #
+    # Without this, extending the exemption to a `payroll.view` fragment is a
+    # one-line edit to a tuple in `areas.py`, and the result is a payroll
+    # fragment running its query on a production-limited user's note. The list
+    # would still read as narrow. This makes the wrong entry unregisterable
+    # instead of merely discouraged.
+    if is_grant_scoped_fragment(decl.fragment_id):
+        required = decl.audience.required_permission if decl.audience else None
+        if required != GRANT_SCOPED_PERMISSION:
+            raise FragmentDeclarationError(
+                f"{decl.fragment_id}: listed in GRANT_SCOPED_FRAGMENTS, which "
+                "exempts it from the note's AREA filter — but its audience is "
+                f"{required!r} rather than {GRANT_SCOPED_PERMISSION!r}. The "
+                "exemption exists because a grant (one person, one week, open "
+                "while the question is) is narrower than any area. A fragment "
+                "with a different audience has no grant to be narrowed by, so "
+                "exempting it would widen the area rules rather than bypass "
+                "them. Either give it that audience or take it off the list."
+            )
 
     # (4) END TRANSITION — required iff prompt, forbidden otherwise.
     if decl.kind == "prompt" and decl.end_transition is None:

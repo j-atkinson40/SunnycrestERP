@@ -668,6 +668,67 @@ GRANT_SCOPED_ROUTES: tuple[tuple[str, str, str], ...] = (
 GRANT_SCOPED_PERMISSION = "payroll.hours_answer"
 
 
+#: ⚠️ **THE SAME BARGAIN, ONE LAYER UP: FRAGMENTS A GRANT ADMITS RATHER THAN AN
+#: AREA.**
+#:
+#: James, 2026-12-09: *"A reminder about your own open question belongs to you,
+#: whatever area your role is limited to. It's the same reasoning as the
+#: question routes."*
+#:
+#: `GRANT_SCOPED_ROUTES` opened the answerer's PAGE to an area-limited holder
+#: and stopped there, and PR C shipped saying so in terms — the note filters by
+#: area, `CROSS_AREA` is MORE restrictive rather than less, so a yard lead
+#: limited to `production` would get his questions at `/payroll/questions` and
+#: no reminder that they were waiting. The permission would read as access
+#: while the surface that tells him to use it stayed silent.
+#:
+#: ⚠️ **AND `CROSS_AREA` IS NOT THE FIX, WHICH IS WHY THIS LIST EXISTS.** The
+#: obvious move is to retag the fragment cross-area. That makes it worse:
+#: `area_admits_read` refuses `CROSS_AREA` to every limited role by design,
+#: because a fragment that cannot say which area it is in cannot be shown to
+#: someone who may only see one. Retagging would have hidden the reminder from
+#: the limited answerer AND from the payroll-limited one.
+#:
+#: ⚠️ **EXACT FRAGMENT IDS, FOR THE REASON THE ROUTES ARE EXACT PAIRS.** Not a
+#: prefix, not a flag on the declaration that any author can set. A fragment
+#: reaches a note; "payroll_*" or `grant_scoped=True` would let the next
+#: payroll fragment acquire the exemption by being named well or by being
+#: copy-pasted from this one.
+#:
+#: ⚠️ **AN ENTRY HERE IS A PROMISE THAT THE CONDITION FILTERS TO THE CALLER.**
+#: The area check is what otherwise stops a payroll query from running for a
+#: production-limited user at all, so the fragment's own condition becomes the
+#: only narrowing left. Every entry's condition must scope by the CALLER's open
+#: questions in the query — and `_validate` refuses an entry whose audience is
+#: not `GRANT_SCOPED_PERMISSION`, so the exemption cannot be handed to a
+#: `payroll.view` fragment by editing one line here.
+GRANT_SCOPED_FRAGMENTS: tuple[tuple[str, str], ...] = (
+    (
+        "payroll_question_for_you",
+        "The answerer's Tuesday reminder. `needs_reminder` filters to "
+        "`asked_of_user_id = caller` and to questions still open, in the "
+        "query — so the instance it yields is one of his own questions or "
+        "there is no instance. Nothing else from payroll reaches him: the "
+        "other payroll fragments are `payroll.view`, which this audience "
+        "must never hold.",
+    ),
+)
+
+
+def is_grant_scoped_fragment(fragment_id: str) -> bool:
+    """Is this fragment one a holder's own open question admits, regardless of area?
+
+    Exact id matching, like `is_grant_scoped` on routes, and for the reason
+    recorded there.
+
+    ⚠️ This answers only the AREA question. The caller still checks the
+    fragment's audience, so a user without `GRANT_SCOPED_PERMISSION` gets
+    nothing from this — and gets it without the condition running, which is the
+    property the area check was ordered first to preserve.
+    """
+    return any(fragment_id == fid for fid, _reason in GRANT_SCOPED_FRAGMENTS)
+
+
 def is_grant_scoped(method: str, path: str) -> bool:
     """Is this exact (method, route template) one the answerer's grant admits?
 

@@ -40,7 +40,11 @@ from typing import Sequence
 
 from sqlalchemy.orm import Session
 
-from app.core.areas import allowed_area_grants, area_admits_read
+from app.core.areas import (
+    allowed_area_grants,
+    area_admits_read,
+    is_grant_scoped_fragment,
+)
 from app.models.role import Role
 from app.models.user import User
 from app.services.fragments.registry import get_registry
@@ -214,7 +218,23 @@ def emit_for_user(
         # condition for an accounting fragment READS accounting data, and a
         # payroll-limited user's request must not cause that read even if the
         # result would have been discarded.
-        if not area_admits_read(decl.area, grants):
+        # ⚠️ **AND ONE HATCH THROUGH IT, WHICH IS THE PAGE'S HATCH AGAIN.**
+        #
+        # A reminder about the caller's OWN open question belongs to the caller
+        # whatever their role is limited to — `GRANT_SCOPED_FRAGMENTS` says
+        # which, exactly, and why each one's condition is safe to run without
+        # the area check in front of it.
+        #
+        # ⚠️ The ordering above is preserved and is the reason this is safe:
+        # `audience_admits` runs next, so a user who does not hold
+        # `payroll.hours_answer` still never reaches the condition. The
+        # exemption moves the area check out of the way; it does not move the
+        # audience check, and the audience is what makes the condition's
+        # "filtered to the caller" claim mean anything.
+        if (
+            not area_admits_read(decl.area, grants)
+            and not is_grant_scoped_fragment(fragment_id)
+        ):
             continue
 
         # (1) AUDIENCE — non-existence, not inert. The condition below never
