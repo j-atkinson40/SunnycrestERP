@@ -276,20 +276,52 @@ def test_a_no_op_write_changes_nothing_and_records_nothing(client, tokens, _swit
     assert after == before
 
 
-def test_the_switch_is_per_company():
-    """Turning it on for one tenant must not arm another."""
+def _enabled_slugs() -> set[str]:
     from app.database import SessionLocal
-
     db = SessionLocal()
     try:
-        others = db.execute(text(
-            "SELECT count(*) FROM companies "
-            "WHERE id <> :c AND settings_json IS NOT NULL "
-            "AND settings_json::jsonb->>'payroll_data_enabled' = 'true'"
-        ), {"c": TESTCO_ID}).scalar()
+        return {
+            r[0] for r in db.execute(text(
+                "SELECT slug FROM companies WHERE settings_json IS NOT NULL "
+                "AND settings_json::jsonb->>'payroll_data_enabled' = 'true'"
+            )).all()
+        }
     finally:
         db.close()
-    assert others == 0, f"{others} other tenant(s) have payroll data enabled"
+
+
+def test_the_switch_is_per_company():
+    """Turning it on for one tenant must not arm another.
+
+    ⚠️ **THIS ASSERTED A GLOBAL ZERO UNTIL 2026-12-10, AND THAT WAS A CLAIM
+    ABOUT THE DATABASE RATHER THAN ABOUT THE SWITCH.** It read: no company
+    other than `testco` has payroll enabled. True while testco was the only
+    payroll fixture; false the moment `seed_week44_walkthrough` got its own
+    tenant — which it did precisely so a walk fixture would stop writing into
+    the company the tests use. A second payroll tenant is now CORRECT, and the
+    old assertion called it a failure.
+
+    The real claim is about a TRANSITION: enabling one tenant must change the
+    enabled set by exactly that tenant. That is what the switch does, it is
+    independent of how many other tenants legitimately have it on, and it
+    cannot be satisfied by a database that happens to be empty.
+    """
+    before = _enabled_slugs()
+
+    with payroll_switch(TESTCO_ID, True):
+        during = _enabled_slugs()
+    after = _enabled_slugs()
+
+    testco_slug = "testco"
+    assert testco_slug in during, (
+        "enabling the switch for testco did not enable it for testco — the "
+        "control, without which everything below passes on a dead switch")
+    assert during - {testco_slug} == before - {testco_slug}, (
+        f"enabling testco armed another tenant: "
+        f"{sorted((during - {testco_slug}) - (before - {testco_slug}))}")
+    assert after == before, (
+        f"the switch was not put back as it was found: "
+        f"{sorted(after ^ before)}")
 
 
 def test_the_accountant_is_refused_upload_by_the_PERMISSION_gate_not_the_switch(

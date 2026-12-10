@@ -114,39 +114,39 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "union-form-walkthrough.spec.ts",
     "what": "The R-115: filling to sent, the print view, the copies record, and a copy going stale underneath a figure.",
-    "verified_on": "2026-12-09",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "48cc36d3b0f2fab3a38ee819874d8262449d3791",
     "fingerprints": {
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
-      "tests/local/union-form-walkthrough.spec.ts": "16ea68d2800889ace9df6bdff1abce32ca342f529440c96854c3a8ab0196bd44"
+      "tests/local/union-form-walkthrough.spec.ts": "ddbe3013de9413bbab8724275171c0e70f710b61e45c847e130515634dd46713"
     }
   },
   {
     "walk": "employee-status-walkthrough.spec.ts",
     "what": "Recording an employee's payroll status, and the union form's line 1 coming off its check-counting fallback.",
-    "verified_on": "2026-12-09",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "48cc36d3b0f2fab3a38ee819874d8262449d3791",
     "fingerprints": {
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
       "src/components/payroll/panes/EmployeeStatusRow.tsx": "b46eceb5f4abe7c4f725ec7a928711d5df5b3a8ba5dd606293bada9d1ab0f908",
       "src/components/payroll/panes/PayrollPaneStack.tsx": "d4d31133681d201c82d43f3deca9204935257669b29320d2b7294706ec368aba",
       "src/components/payroll/panes/panes.tsx": "06c720cfab5bb57ae3464fb42377a25ae9cd0d84ee20e2ed31d30775fe79ba87",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
-      "tests/local/employee-status-walkthrough.spec.ts": "47c7d40455d76de59142f54834e29a6e6e07d7bdcc8c67d42d8ff0855695ceb5"
+      "tests/local/employee-status-walkthrough.spec.ts": "3820ab76dcecc1e16734cb985495c3a67da61dce2112ab7abe702b50404abde5"
     }
   },
   {
     "walk": "vacation-pay-walkthrough.spec.ts",
     "what": "Vacation pay: the note line, the working with the rate's derivation (900.46 + 75.00 at a rate truncated to 4dp), approving both lines, and the line withdrawing afterwards.",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
-    "verified_on": "2026-12-09",
+    "verified_at_commit": "48cc36d3b0f2fab3a38ee819874d8262449d3791",
+    "verified_on": "2026-12-10",
     "fingerprints": {
       "src/components/payroll/VacationPayCore.tsx": "0a345ca7e9da0c2ffac328d03a37ef0757acb1b1c7dd862982ea79f993a2e528",
       "src/components/payroll/panes/VacationPaneBody.tsx": "baa400a5c1b6d6ada22b2b55d7cd79327c68406c26e9b106390fe77bf44dbba5",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
       "src/pages/note/NotePage.tsx": "29abf70c0d4bfbc5a14c083ef2c306231f78b829884ee59acdcc6062fc6bc8a8",
-      "tests/local/vacation-pay-walkthrough.spec.ts": "4911151e4dae7a0f35d22a52b34cd7cb4dc5a6e0b1472501b5490c8fbd79bf94"
+      "tests/local/vacation-pay-walkthrough.spec.ts": "785bf638960eaeefb815b134b6faa54c8a49484d93dc39a22c3081eb2ce6a2b4"
     }
   },
   {
@@ -197,14 +197,14 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "hours-answer-round-trip-walkthrough.spec.ts",
     "what": "Two users, one question: Susan asks from the weekly Focus, Tom answers in his own browser context at phone width, and his answer comes back as a one-press decision she accepts. Then the unanswered path \u2014 the Wednesday 09:00 return, driven by an injected clock taken from what the seed printed, never by waiting for Wednesday.",
-    "verified_on": "2026-12-09",
-    "verified_at_commit": "4cee44644e4a30211ba7372867f81df38d1aa07e",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "48cc36d3b0f2fab3a38ee819874d8262449d3791",
     "fingerprints": {
       "src/components/payroll/WeeklyPayrollCore.tsx": "7b65cf4a2be13415ba278a828225a092f05a0e8e493ca9656f5b4a710d97d77c",
       "src/lib/payroll/focus-api.ts": "991bd93c09363ea5362993b98cfbd283b20d57a694eee64dfd3e19a09d745d43",
       "src/pages/note/NotePage.tsx": "29abf70c0d4bfbc5a14c083ef2c306231f78b829884ee59acdcc6062fc6bc8a8",
       "src/pages/payroll/hours-questions.tsx": "7c6177253b846e77f4bdf919dfbb4949501b17c94172aacdfd612463310bbcd9",
-      "tests/local/hours-answer-round-trip-walkthrough.spec.ts": "1c31072c64a695b5619f23de0442b8c1ed40c8df65e2001eb181ca417d6bfcf6"
+      "tests/local/hours-answer-round-trip-walkthrough.spec.ts": "59b41ff6cacdd9f41cf926cbd77e5a9e75efc095105ed97f2f8a87abb74a54c0"
     }
   }
 ]

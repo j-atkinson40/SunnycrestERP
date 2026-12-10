@@ -27,9 +27,19 @@ import { execFileSync } from "node:child_process"
 
 import { expect, test } from "@playwright/test"
 
-const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@testco.example.com"
+const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const PASSWORD = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
-const SLUG = process.env.PW_SLUG ?? "testco"
+// ⚠️ **`walk-week44`, NOT `testco` — THIS WALK CONSUMES
+// `seed_week44_walkthrough`'S OUTPUT AND THAT SEED MOVED TENANTS.**
+// It signs in as the user that seed creates, so when the seed moved
+// (2026-12-10) this walk had to move with it or it would sign into a
+// tenant holding none of its data.
+//
+// ⚠️ The freshness guard could NOT have caught this: it fingerprints
+// this spec and the `src/` files it touches, and a seed script is
+// among neither. A walk can be byte-identical, stamped green, and
+// pointed at a tenant that no longer holds its fixture.
+const SLUG = process.env.PW_SLUG ?? "walk-week44"
 
 /** Printed by `seed_week44_walkthrough.py` as `expect_total_earnings=` and
  *  `expect_total_remittance=`. ⚠️ NO FALLBACK: a default would restore the
@@ -69,7 +79,16 @@ const PRELUDE = [
   "from app.database import SessionLocal",
   "from app.services.payroll.r115_schedule import current_form_period, check_dates_in",
   "db = SessionLocal()",
-  "T = 'staging-test-001'",
+  // ⚠️ **DERIVED FROM `SLUG`, NOT TYPED.** It read
+  // `'staging-test-001'` until 2026-12-10. That is a constructed
+  // identifier inside the instrument: every `sql()` call wrote to
+  // testco whatever tenant the browser was signed into, and on the
+  // week-44 walk — the first whose seed moved — it seeded a roster in
+  // one company and then waited twenty seconds for an element in
+  // another, which reads as a product failure. Latent here while this
+  // walk still seeds testco; derived so it cannot come back.
+  `T = db.execute(text("SELECT id FROM companies WHERE slug=:s"), {"s": ${JSON.stringify(SLUG)}}).scalar()`,
+  `assert T, "no company with slug ${SLUG}"`,
   "Y, M = current_form_period(date.today())",
 ].join("\n")
 

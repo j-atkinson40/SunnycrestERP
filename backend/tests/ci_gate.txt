@@ -916,3 +916,4 @@ tests/test_note_own_questions_regardless_of_area.py
 tests/test_opas_questions_for_me.py
 tests/test_fragment_note_rendering_ratchet.py
 tests/test_payroll_note_lines_through_the_note.py
+tests/test_calculate_week_read_only.py

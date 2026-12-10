@@ -262,6 +262,20 @@ class CalculationResult:
 def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> CalculationResult:
     """Compute dues for every line on the week.
 
+    ⚠️ **`persist=False` HAS NO SIDE EFFECTS AT ALL — NO DELETE, NO INSERT,
+    NO UPDATE.** `week_focus` calls it on EVERY open of the weekly-payroll
+    Focus, to recompute the findings read-only.
+
+    Until 2026-12-10 it did not. The `DELETE FROM payroll_week_results` below
+    sat OUTSIDE the `if persist:` guard that controls the re-insert, so
+    *reading* the Focus destroyed the week's stored results and wrote nothing
+    back. Measured: 3 rows after a persisting calculate, **0** immediately
+    after `week_focus`, 0 after commit, 0 in a fresh session. Reports read
+    STORED results by design (`_rows_from_stored` says so in terms), so the
+    dues line vanished from Susan's note the first time she opened her week.
+    James, 2026-12-10: *"anything that only displays must not change stored
+    data."*
+
     ⚠️ **THE INITIATION-FEE DECISIONS ARE ALL MADE BEFORE ANY RESULT IS
     WRITTEN.** "The employee's first dues week" is an aggregate over PRIOR
     results, and SQLAlchemy autoflush would insert this week's pending result
@@ -269,8 +283,22 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
     writes would see the row it is in the middle of creating and conclude this
     was not the first week. The failure is silent and costs exactly one
     initiation fee per member (CLAUDE.md §11 "Money math is hand-proven —
-    including aggregates"). Resolved by computing the whole set up front, under
-    `no_autoflush`, and by deleting prior results for this week first.
+    including aggregates").
+
+    ⚠️ **AND THE DELETE WAS NEVER WHAT PROTECTED THAT, WHICH IS WHY REMOVING
+    IT FROM THE READ PATH IS SAFE.** The old comment claimed it was: *"Clear
+    this week's prior results BEFORE the first-week queries run, so a
+    recalculation cannot see its own previous output as prior history."*
+    `_resolve_initiation_fees` has always filtered
+    `PayrollWeek.week_end_date < week.week_end_date` — strictly EARLIER weeks —
+    so this week's own rows could never be read as its history whether they
+    existed or not. A guard whose protection is supplied by a layer beneath it
+    (CLAUDE.md §11). The real protections are that filter, stated explicitly
+    there, and `no_autoflush` plus in-memory accumulation here.
+
+    Writes now happen in ONE place, at the end, under `if persist:`:
+    delete-then-insert, so a persisting recalculation still replaces the
+    week's rows exactly as before.
     """
     if week.status == "approved":
         raise WeekLocked(
@@ -286,18 +314,16 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
         select(PayrollWeekLine).where(PayrollWeekLine.week_id == week.id)
     ).scalars().all()
 
-    # Clear this week's prior results BEFORE the first-week queries run, so a
-    # recalculation cannot see its own previous output as prior history.
-    db.execute(
-        PayrollWeekResult.__table__.delete().where(PayrollWeekResult.week_id == week.id)
-    )
-    db.flush()
-
+    # ⚠️ NO WRITE HERE. The delete that used to sit on this line is now in the
+    # `if persist:` block at the end — see the docstring for what it cost.
     with db.no_autoflush:
         fee_due = _resolve_initiation_fees(db, week, lines)
 
     flags: list[ValidationFlag] = []
     rows: list[MemberDuesRow] = []
+    #: Built for every line, written only if `persist`. Unattached to the
+    #: session until `add_all` below, so autoflush cannot reach them.
+    pending_results: list[PayrollWeekResult] = []
 
     for line in lines:
         emp = db.get(PayrollReportEmployee, line.employee_id)
@@ -337,8 +363,12 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
             check_date=week.check_date,
         ))
 
-        if persist:
-            db.add(PayrollWeekResult(
+        # ⚠️ **COLLECTED, NOT ADDED.** `db.add` inside this loop made the
+        # pending rows visible to autoflush, which is the hazard the docstring
+        # describes; building them in memory means a `persist=False` call
+        # cannot touch the session at all, rather than merely choosing not to.
+        pending_results.append(
+            PayrollWeekResult(
                 week_id=week.id,
                 employee_id=line.employee_id,
                 report_key=DETAIL_REPORT_KEY,
@@ -359,7 +389,17 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
                 rate_ids=[rate.id],
             ))
 
+    # ⚠️ **EVERY WRITE IN THIS FUNCTION HAPPENS HERE, AND ONLY HERE.**
+    # Delete-then-insert, so a persisting recalculation replaces the week's
+    # rows exactly as it always did. A `persist=False` call reaches none of it
+    # — the point of the whole restructure.
     if persist:
+        db.execute(
+            PayrollWeekResult.__table__.delete()
+            .where(PayrollWeekResult.week_id == week.id)
+        )
+        db.flush()
+        db.add_all(pending_results)
         week.status = "calculated"
         week.calculated_at = _now()
         db.flush()
