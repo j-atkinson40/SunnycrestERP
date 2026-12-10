@@ -186,6 +186,20 @@ def _validate_instance(
         )
 
 
+#: ⚠️ **TEST-ONLY STRICTNESS. SET BY `tests/conftest.py`, NEVER BY APP CODE.**
+#:
+#: When true, a fragment whose instances are ALL rejected raises instead of
+#: logging. See the branch at the bottom of `emit_for_user` for why the log was
+#: not enough, and why production keeps the forgiving behaviour.
+#:
+#: ⚠️ A flag that suppresses a guard is an inherited premise (CLAUDE.md §11),
+#: so this one is the other way round: the default is the PRODUCTION behaviour
+#: and the test harness opts IN. Nothing a session writes can silence a check
+#: by forgetting a variable — forgetting it loses the strictness in tests,
+#: which `test_fragment_note_rendering_ratchet.py` asserts is on.
+_RAISE_ON_TOTAL_REJECTION = False
+
+
 def emit_for_user(
     db: Session,
     *,
@@ -276,14 +290,32 @@ def emit_for_user(
         # is raised to ERROR and named, because it is the one case that is never
         # a quiet day.
         if instances and accepted == 0:
-            logger.error(
-                "fragment %s produced %d instance(s) and ALL were rejected — "
-                "this fragment has emitted nothing and is broken, not quiet. "
-                "A condition that yields instances which never validate is "
-                "indistinguishable from a false condition at every other layer.",
-                fragment_id,
-                len(instances),
+            msg = (
+                f"fragment {fragment_id} produced {len(instances)} instance(s) "
+                "and ALL were rejected — this fragment has emitted nothing and "
+                "is broken, not quiet. A condition that yields instances which "
+                "never validate is indistinguishable from a false condition at "
+                "every other layer."
             )
+            # ⚠️ **AND THE ERROR LOG WAS NOT ENOUGH, WHICH IS WHY THIS RAISES
+            # UNDER TEST.**
+            #
+            # This branch fired correctly for `payroll_question_for_you` from
+            # the day #67 shipped it with `predicate={}` — and the reminder
+            # reached NOBODY'S NOTE for a week, because a log line in a passing
+            # test run is a signal with nothing listening. CLAUDE.md §11 names
+            # that shape in two places ("a monitor whose failure mode is
+            # silence"; "a channel is dark when it cannot report a NEW
+            # failure") and this was an instance of both.
+            #
+            # `_RAISE_ON_TOTAL_REJECTION` is set by `tests/conftest.py`, so a
+            # test run FAILS here instead of logging. ⚠️ It is deliberately NOT
+            # the production behaviour: one malformed fragment must not blank a
+            # user's whole note, which is the same reason a raising condition
+            # is caught and skipped above.
+            if _RAISE_ON_TOTAL_REJECTION:
+                raise FragmentEmissionError(msg)
+            logger.error("%s", msg)
 
     # Urgency order. DECISIONS 2026-09-04 ("two registers"): prose fragments
     # are "composed, ordered by urgency" — unlike the standing set, which is

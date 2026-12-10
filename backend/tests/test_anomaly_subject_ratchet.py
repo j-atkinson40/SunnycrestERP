@@ -173,10 +173,26 @@ def _stub_db_and_user():
     return SimpleNamespace(query=lambda *a, **k: _Q()), \
         SimpleNamespace(id="ratchet-user", company_id="ratchet-co", role_id=None)
 
-def test_a_fragment_whose_instances_all_reject_logs_an_error(caplog):
-    """⚠️ ITEM 5. A fragment yielding nothing is having a quiet day. A fragment
-    yielding instances that ALL fail validation is broken. Both produce an empty
-    note, and before this fix both produced the same log."""
+def test_a_fragment_whose_instances_all_reject_is_LOUD(caplog):
+    """⚠️ ITEM 5, AND IT WAS NOT LOUD ENOUGH — RENAMED AND RE-POINTED 2026-12-09.
+
+    A fragment yielding nothing is having a quiet day. A fragment yielding
+    instances that ALL fail validation is broken. Both produce an empty note,
+    and before Item 5 both produced the same log.
+
+    ⚠️ **ITEM 5 WAS CORRECT AND INSUFFICIENT, WHICH THIS TEST'S OLD NAME
+    RECORDS.** It was called `..._logs_an_error`, and logging an error is
+    exactly what it did when `payroll_question_for_you` shipped broken in #67:
+    the branch fired on the first evaluation, said the right thing, and the
+    Tuesday reminder reached nobody's note for a week, because nothing reads an
+    ERROR line in a green run. James, 2026-12-09: *"test what the user sees."*
+
+    So under test the case now RAISES (`emission._RAISE_ON_TOTAL_REJECTION`,
+    set by `tests/conftest.py`) and this test asserts the raise. ⚠️ Production
+    still LOGS, and the second half below asserts that too — one malformed
+    fragment must not blank a user's whole note, which is the same reason a
+    raising condition is caught and skipped.
+    """
     import logging
 
     from app.services.fragments import (
@@ -212,9 +228,29 @@ def test_a_fragment_whose_instances_all_reject_logs_an_error(caplog):
                 subject_kind="invoice",
             )
         )
-        with caplog.at_level(logging.ERROR):
-            _db, _user = _stub_db_and_user()
-            out = emit_for_user(_db, user=_user, fragment_ids=["all_reject"])
+        import pytest
+
+        from app.services.fragments import emission
+        from app.services.fragments.emission import FragmentEmissionError
+
+        # (a) UNDER TEST: it raises, so a run cannot pass over it.
+        assert emission._RAISE_ON_TOTAL_REJECTION is True, (
+            "the guard is off in this run — tests/conftest.py sets it")
+        _db, _user = _stub_db_and_user()
+        with pytest.raises(FragmentEmissionError, match="ALL were rejected"):
+            emit_for_user(_db, user=_user, fragment_ids=["all_reject"])
+
+        # (b) IN PRODUCTION: it logs and returns empty, because a broken
+        # fragment must not take the rest of the note with it. ⚠️ This half is
+        # also the control for (a): without it, (a) passes against a build that
+        # raises unconditionally, which would blank real notes.
+        token = emission._RAISE_ON_TOTAL_REJECTION
+        emission._RAISE_ON_TOTAL_REJECTION = False
+        try:
+            with caplog.at_level(logging.ERROR):
+                out = emit_for_user(_db, user=_user, fragment_ids=["all_reject"])
+        finally:
+            emission._RAISE_ON_TOTAL_REJECTION = token
         assert out == []
         assert any(
             "ALL were rejected" in r.message or "ALL were rejected" in r.getMessage()

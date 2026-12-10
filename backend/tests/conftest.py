@@ -337,4 +337,27 @@ def _company_litter_tripwire():
 # environment assertions it carries.
 # `docs/investigations/2026-10-12-the-bare-tenant-gap.md` has the per-defect evidence
 # run on both tenants.
+# ⚠️ **A FRAGMENT THAT EMITS NOTHING BECAUSE EVERY INSTANCE WAS REJECTED FAILS
+# THE RUN, RATHER THAN LOGGING AT ERROR INTO A PASSING ONE.**
+#
+# `payroll_question_for_you` shipped in #67 returning `predicate={}`, which
+# `_validate_instance` refuses. The branch in `emit_for_user` detected it
+# correctly and logged it correctly, every time, and the Tuesday reminder
+# reached nobody's note for a week — because nothing reads an ERROR line in a
+# green run. CLAUDE.md §1a now states the rule ("a fragment's tests go through
+# `emit_for_user`"); this is the half that enforces it.
+#
+# ⚠️ Set at COLLECTION time, module-level, not in a fixture. A fixture can be
+# forgotten by a file, and the files that forget it are the ones adding a new
+# fragment. Production keeps the forgiving behaviour: one malformed fragment
+# must not blank a user's whole note.
+def _enable_fragment_strictness() -> None:
+    from app.services.fragments import emission
+
+    emission._RAISE_ON_TOTAL_REJECTION = True
+
+
+_enable_fragment_strictness()
+
+
 pytest_plugins = ("tests._seeded_tenant",)

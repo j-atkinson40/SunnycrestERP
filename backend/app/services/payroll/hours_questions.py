@@ -36,7 +36,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.payroll_hours_question import OPEN, PayrollHoursQuestion
@@ -343,6 +343,27 @@ def open_for_user(db: Session, *, tenant_id: str, user_id: str) -> list[dict]:
         .order_by(PayrollHoursQuestion.asked_at)
     ).scalars().all()
     return [_shape(db, r, tenant_id=tenant_id) for r in rows]
+
+
+def open_count_for_user(db: Session, *, tenant_id: str, user_id: str) -> int:
+    """How many questions are waiting on this person. A COUNT, not a list.
+
+    Opas's "Questions for me" entry shows this number in its hint, and it is a
+    hint — it must not pay for `_shape`, which reads an employee name per row
+    to build a sentence nobody is going to read here.
+
+    ⚠️ **A SECOND QUERY WITH THE SAME THREE PREDICATES IS A SECOND THING TO
+    KEEP IN STEP**, which is how a count and a list come to disagree about the
+    same question. `test_the_count_and_the_list_agree` pins them together, so
+    a predicate added to one and not the other fails rather than drifts.
+    """
+    return db.execute(
+        select(func.count())
+        .select_from(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == tenant_id)
+        .where(PayrollHoursQuestion.asked_of_user_id == user_id)
+        .where(PayrollHoursQuestion.status == OPEN)
+    ).scalar_one()
 
 
 def for_week(db: Session, *, tenant_id: str, week_end_date: date) -> list[dict]:
