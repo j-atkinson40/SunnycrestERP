@@ -76,6 +76,14 @@ RENDERED_THROUGH_THE_NOTE: frozenset[str] = frozenset({
     "payroll_union_form_due",
     "payroll_week_open",
     "tasks_due_today",
+    # ⚠️ Added 2026-12-10, both by `test_payroll_note_lines_through_the_note.py`.
+    # James: *"Those are the lines Susan relies on, so test them through the
+    # note now instead of waiting."* `weekly_dues` is the fragment the area
+    # suite names as THE payroll fragment while asserting it from the
+    # registry; `payroll_question_returned` shipped in the same commit as the
+    # one that turned out to be broken.
+    "weekly_dues",
+    "payroll_question_returned",
 })
 
 #: Fragments NO test renders. Each entry says what it would take.
@@ -95,25 +103,23 @@ NOT_YET_RENDERED_THROUGH_THE_NOTE: dict[str, str] = {
     "payroll_hours_arrived":
         "Needs a week at status `imported`; the week fixtures exist in "
         "test_payroll_hours_questions.py and are not driven through the note.",
-    "payroll_question_returned":
-        "Needs a question returned by the Wednesday sweep. ⚠️ Shipped in the "
-        "same commit as the fragment that was found broken; its predicate was "
-        "read by hand and not exercised.",
     "payroll_register_matched":
         "Needs a register upload whose checks reconcile against the week.",
     "payroll_vacation_pay":
         "Needs a vacation row. test_payroll_vacation_5c.py reaches the note "
         "route but does not assert this fragment id on it.",
-    "weekly_dues":
-        "Needs a calculated week with union members. ⚠️ The fragment "
-        "test_note_composed_by_area.py names as THE payroll fragment, and it "
-        "is asserted there from the REGISTRY rather than from a note.",
 }
 
 #: ⚠️ **MAY ONLY EVER BE EDITED DOWNWARD.** A literal, so lowering it is a
 #: visible decision in a diff rather than a number that drifts. Raising it is
 #: the one edit this file exists to make conspicuous.
-CEILING = 8
+#:
+#: 8 -> 6 on 2026-12-10: `weekly_dues` and `payroll_question_returned` now
+#: render through the note — the two James named as the lines Susan relies on.
+#: ⚠️ Six left, and THREE OF THEM ARE STILL PAYROLL'S: the hours-arrival line,
+#: the register-match line and the vacation-pay line. The two closed here were
+#: the ones named, not the only payroll ones owed.
+CEILING = 6
 
 
 # ── the partition: a new fragment cannot arrive undeclared ─────────────────
