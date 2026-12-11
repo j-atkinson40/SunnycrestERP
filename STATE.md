@@ -2,6 +2,90 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-11 (second) — THE SEED CONDITION, DARK MODE, AND A BLANK IMAGE THAT CANNOT SCORE
+
+  **PR `contrast-and-seed-fixed-point`.** James's three rulings on #77.
+
+  ### 1. The seed-subject licence now has a condition, and it caught one
+
+  Accepted *"with a condition: those suites may change platform rows only by
+  running the canonical seed, and the guard asserts the post-module state equals
+  a fresh seed's state (same md5 per row)."* Implemented as
+  `seed_fixed_point_drift`: after such a module, **re-run its declared seed and
+  require it to change nothing**. Each of the six entries now carries the seed
+  it writes through, mirroring that module's OWN setup fixture rather than a
+  guess.
+
+  ⚠️ **AND IT IMMEDIATELY REJECTED ONE OF THE SIX, CORRECTLY.**
+  `test_demo_artifact_focuses_seed`'s `db` teardown executed hand-written
+  `DELETE`s against `focus_templates` and `focus_cores` **by the seed's own
+  slugs** — measured taking both tables from **3 rows to 1, every run.** That is
+  exactly the "any other way" the ruling names: the licence covers running the
+  seed, not deleting its output. The deletions are removed; leaving the rows IS
+  a fresh seed's state, so not deleting them is both the fix and the thing the
+  guard checks. 2 passed, and the tables stay at 3/3.
+
+  ⚠️ **THE CONDITION WAS UNACHIEVABLE AS LITERALLY STATED, FOR A REASON THAT
+  TURNED OUT TO BE ONE COLUMN.** Two of the six failed the fixed-point check,
+  and before calling them offenders I ran the seeds twice against a quiet
+  database: **`seed_demo_artifact_focuses` is not row-stable on its own
+  output** — two consecutive runs ALTERED the same 4 rows. Diffing field by
+  field, the difference is **`updated_at` and nothing else**: a seed
+  re-asserting its own row bumps the write timestamp. `updated_at` is now
+  excluded from the digest, and only that column — it records WHEN a row was
+  written, not what it says, and two rows differing only there carry identical
+  platform data. Both seeds then measured ROW-STABLE and the real violation
+  above was left standing alone.
+  ⚠️ Same shape as the `xmin` correction one PR earlier, one layer up: a
+  bookkeeping field moving made an idempotent operation look like damage. The
+  difference is that this time I checked whether the SEED could satisfy the
+  check before concluding the SUITE had failed it.
+
+  ### 2. Dark mode is strict
+
+  Ruled: *"assert every core in dark mode; the expected-fail list applies to
+  light mode only and may only shrink."* Done — the excusal is now
+  `scheme === "light" && EXPECTED_FAIL.has(id)`. **27 passed:** all thirteen
+  cores meet the floor in dark, the eleven excused still miss it in light, and
+  both payroll cores pass in both. A dark-mode regression in ANY Focus now turns
+  the walk red rather than only in the payroll two.
+
+  The cross-mode results ledger from #77 is **deleted** — it existed only
+  because the excusal spanned both modes, and a mechanism kept past its reason
+  is the unprovisioned-machinery shape in CLAUDE.md §11. The inline assertion
+  now carries the ratchet; the ceiling equality is still asserted from vitest,
+  where CI can see it.
+
+  ### 3. A blank capture can no longer pass or fail anything
+
+  Ruled: *"the contrast reader errors on a degenerate capture (darkest ==
+  lightest, or an image under a size threshold) instead of reporting a ratio,
+  with a control proving a blank capture errors."* The reader now throws on
+  three shapes — **under 3px**, **all pixels transparent**, and **flat** (hi −
+  lo < 1e-4) — so the walk goes red on the INSTRUMENT rather than on the Focus.
+
+  ⚠️ **THE THRESHOLD IS CALIBRATED AGAINST A REAL MEASUREMENT, NOT PICKED.** The
+  lowest ratio this spec has ever read from a genuine element is 1.13:1, which
+  is a luminance gap of ~0.007 — seventy times the epsilon. The element filter
+  already demands 8×8 CSS px, so a clip under 3px means the coordinates were
+  wrong, not that the text is small.
+
+  **The control asserts BOTH directions** (`test("the contrast reader refuses a
+  blank capture and reads a real one")`): flat and tiny images are rejected, and
+  a two-tone image of the same size returns **21:1**, the WCAG maximum — so the
+  refusal is proven to reject blankness specifically rather than everything.
+  The images are built in-page with `OffscreenCanvas` and encoded to real PNG
+  bytes, so they travel the same path a probe screenshot does. Runs in 213ms
+  with no servers.
+
+  ### Verification
+
+  Guard controls **11 passed** (two new: a row written outside the seed is
+  caught; a raising seed is a finding, not a silence). Seed-subject + fixed +
+  membership modules **68 passed, 0 findings**. `focus-contrast` **27 passed,
+  exit 0**; re-stamped. Walk guard **11 passed**. tsc clean.
+
+
   ## 2026-12-11 — PLATFORM ROWS TO ZERO, AND THE CONTRAST CHECK LEARNS TO FAIL
 
   **PR `platform-rows-to-zero`**, James's rulings 2 and 3 from 2026-12-11.

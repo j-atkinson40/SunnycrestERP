@@ -493,24 +493,109 @@ _PLATFORM_GUARD_EXEMPT_TABLES: frozenset[str] = frozenset(
 # two that were broken and inapplicable to these six, which were measured to be
 # seed-subject tests after the ruling was written. The offender ceiling IS at
 # zero; whether these six belong in a category at all is his call.
-_PLATFORM_SEED_SUBJECT_MODULES: dict[str, frozenset[str]] = {
-    "test_demo_artifact_focuses_seed": frozenset(
-        {"focus_cores", "focus_templates"}
+#
+# ⚠️ AND EACH ENTRY CARRIES THE SEED IT IS ALLOWED TO WRITE THROUGH, because
+# being a seed test is a licence to run A SEED and nothing else. James's
+# condition, 2026-12-11: "those suites may change platform rows only by running
+# the canonical seed, and the guard asserts the post-module state equals a fresh
+# seed's state (same md5 per row)." After the module, the guard re-runs that
+# seed and requires it to change NOTHING — see
+# tests/_platform_rows.py::seed_fixed_point_drift, which also states what a
+# fixed-point check cannot see.
+#
+# Each reseed mirrors the module's OWN setup, read off its fixtures rather than
+# guessed.
+
+
+def _reseed_demo_artifact_focuses(db) -> None:
+    from scripts.seed_demo_artifact_focuses import seed as seed_focuses
+    from scripts.seed_moc_manufacturing import seed as seed_moc
+
+    seed_focuses(db)
+    seed_moc(db)
+
+
+def _reseed_moc_fh_map(db) -> None:
+    from app.data.seed_workflows import seed_default_workflows
+    from scripts.seed_moc_backfill_workflow_mirrors import seed as seed_mirrors
+    from scripts.seed_moc_funeral_home import seed as seed_fh_map
+
+    seed_default_workflows(db)
+    db.commit()
+    seed_mirrors(db)
+    seed_fh_map(db)
+
+
+def _reseed_moc_mfg(db) -> None:
+    from app.data.seed_workflows import seed_default_workflows
+    from scripts import seed_demo_artifact_focuses as demo
+    from scripts.seed_moc_backfill_workflow_mirrors import seed as seed_mirrors
+    from scripts.seed_moc_manufacturing import seed as seed_mfg
+
+    seed_default_workflows(db)
+    db.commit()
+    seed_mirrors(db)
+    demo.seed(db)
+    seed_mfg(db)
+
+
+def _reseed_moc_mirrors(db) -> None:
+    from app.data.seed_workflows import seed_default_workflows
+    from scripts.seed_moc_backfill_workflow_mirrors import seed as seed_mirrors
+
+    seed_default_workflows(db)
+    db.commit()
+    seed_mirrors(db)
+
+
+def _reseed_map_accounting(db) -> None:
+    from app.data.seed_workflows import seed_default_workflows
+    from scripts.seed_accounting_jobs import main as seed_jobs
+    from scripts.seed_moc_backfill_workflow_mirrors import seed as seed_mirrors
+    from scripts.seed_plaid_b2 import main as seed_plaid
+    from scripts.seed_suite_jobs import main as seed_suite
+
+    seed_default_workflows(db)
+    db.commit()
+    seed_mirrors(db)
+    seed_jobs()
+    seed_suite()
+    seed_plaid()
+
+
+def _reseed_platform_tax_rates(db) -> None:
+    from scripts.seed_platform_tax_rates import seed
+
+    seed(apply=True)
+
+
+_PLATFORM_SEED_SUBJECT_MODULES: dict[str, tuple[frozenset[str], object]] = {
+    "test_demo_artifact_focuses_seed": (
+        frozenset({"focus_cores", "focus_templates"}),
+        _reseed_demo_artifact_focuses,
     ),
-    "test_moc_fh_map": frozenset({"focus_cores", "focus_templates"}),
-    "test_moc_mfg_focuses_backport": frozenset(
-        {"focus_cores", "focus_templates"}
+    "test_moc_fh_map": (
+        frozenset({"focus_cores", "focus_templates"}),
+        _reseed_moc_fh_map,
     ),
-    # ⚠️ `moc_job` added 2026-12-11 after a no-seed run reported
-    # `moc_job: 11 left behind; moc_job_ref: 17 left behind`. The first set was
-    # measured on a SEEDED dev database where those moc_job rows already
-    # existed, so the module's own insert produced no delta and the table was
-    # invisible. The guard's per-table scoping is what surfaced it — a listed
-    # module touching a new table still fails.
-    "test_map_accounting_content_r157": frozenset({"moc_job", "moc_job_ref"}),
-    "test_moc_workflow_mirrors": frozenset({"moc_job_ref"}),
-    "test_platform_tax_rates": frozenset({"platform_tax_rates"}),
+    "test_moc_mfg_focuses_backport": (
+        frozenset({"focus_cores", "focus_templates"}),
+        _reseed_moc_mfg,
+    ),
+    "test_map_accounting_content_r157": (
+        frozenset({"moc_job", "moc_job_ref"}),
+        _reseed_map_accounting,
+    ),
+    "test_moc_workflow_mirrors": (
+        frozenset({"moc_job_ref"}),
+        _reseed_moc_mirrors,
+    ),
+    "test_platform_tax_rates": (
+        frozenset({"platform_tax_rates"}),
+        _reseed_platform_tax_rates,
+    ),
 }
+
 
 # ⚠️ EMPTY, AND RATCHETED AT ZERO (James, 2026-12-11: "bring the count to
 # zero"). Both modules that genuinely mishandled platform rows are fixed in
@@ -578,11 +663,13 @@ def _platform_row_drift_guard(
 
     module = getattr(request.module, "__name__", "<unknown module>")
     short = module.rsplit(".", 1)[-1]
-    allowed = _KNOWN_PLATFORM_OFFENDERS.get(
-        short, frozenset()
-    ) | _PLATFORM_SEED_SUBJECT_MODULES.get(short, frozenset())
+    seed_subject = _PLATFORM_SEED_SUBJECT_MODULES.get(short)
+    allowed = _KNOWN_PLATFORM_OFFENDERS.get(short, frozenset()) | (
+        seed_subject[0] if seed_subject else frozenset()
+    )
     unrecorded = touched - allowed
     if not unrecorded:
+        _assert_seed_shaped(short, seed_subject, _platform_tables)
         return
 
     findings = "; ".join(p for p in (destroyed, added) if p)
@@ -605,3 +692,48 @@ def _platform_row_drift_guard(
         "tests/_edge_panel_scope.py for the worked fix.",
         pytrace=False,
     )
+
+def _assert_seed_shaped(short, seed_subject, platform_tables) -> None:
+    """A seed-subject module's rows must be what a fresh seed would produce.
+
+    James's condition on accepting the category, 2026-12-11. The module is
+    allowed to have moved rows in its declared tables; what it is NOT allowed to
+    do is leave them in a state the canonical seed disagrees with. Re-running
+    that seed must change nothing.
+
+    ⚠️ This runs ONLY when the module actually moved rows in those tables. A
+    seed test that touched nothing has nothing to be seed-shaped about, and
+    re-running every canonical seed after every such module would cost the gate
+    real time for no signal.
+    """
+    if seed_subject is None or platform_tables is None:
+        return
+
+    from tests._platform_rows import seed_fixed_point_drift
+
+    tables, reseed = seed_subject
+    watched = [(t, pk) for (t, pk) in platform_tables if t in tables]
+    if not watched:
+        return
+
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        drift = seed_fixed_point_drift(watched, lambda: reseed(db))
+    finally:
+        db.close()
+
+    if drift:
+        pytest.fail(
+            f"PLATFORM ROWS NOT SEED-SHAPED after {short}: re-running the "
+            f"canonical seed changed {drift}. This module is excused from the "
+            "platform-row guard because running the seed IS its subject — that "
+            "licence covers the seed and nothing else. Rows a fresh seed would "
+            "change were written some other way: a hand-built insert, or an "
+            "edited value. Write them by running the seed, or the module is an "
+            "offender like any other. See "
+            "tests/_platform_rows.py::seed_fixed_point_drift for what this "
+            "check cannot see.",
+            pytrace=False,
+        )

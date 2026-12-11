@@ -29,7 +29,12 @@ import uuid
 
 from sqlalchemy import text
 
-from tests._platform_rows import describe_drift, platform_tables, row_map
+from tests._platform_rows import (
+    describe_drift,
+    platform_tables,
+    row_map,
+    seed_fixed_point_drift,
+)
 
 _PROBE_KEY_PREFIX = "platform_row_guard_probe_"
 
@@ -325,7 +330,7 @@ def test_seed_subject_modules_actually_run_a_seed():
     tests_dir = Path(__file__).parent
     imports_a_seed = re.compile(r"(?:from|import)\s+scripts\.seed_[a-z0-9_]+")
 
-    for name, tables in _PLATFORM_SEED_SUBJECT_MODULES.items():
+    for name, (tables, reseed) in _PLATFORM_SEED_SUBJECT_MODULES.items():
         path = tests_dir / f"{name}.py"
         assert path.exists(), f"{name} is listed but does not exist"
         assert imports_a_seed.search(path.read_text()), (
@@ -338,6 +343,13 @@ def test_seed_subject_modules_actually_run_a_seed():
         assert tables, (
             f"{name} is listed with an EMPTY table set, which permits "
             "everything"
+        )
+        # ⚠️ AND IT MUST NAME THE SEED IT WRITES THROUGH (James's condition,
+        # 2026-12-11). Without a reseed there is nothing to compare the
+        # post-module state against, and the entry would be a bare exemption.
+        assert callable(reseed), (
+            f"{name} declares no canonical seed to re-run, so the guard "
+            "cannot check its rows are seed-shaped"
         )
 
     # THE OTHER DIRECTION: the two modules fixed in this PR move platform rows
@@ -381,3 +393,78 @@ def test_the_exemption_does_not_hide_other_tables():
         "the watched surface should be every platform table minus the exempt "
         f"ones; it is {len(watched)} of {len(tables)}"
     )
+
+
+def test_a_row_written_outside_the_seed_is_caught():
+    """Control 9: the seed fixed-point check fires on a non-seed write.
+
+    James's condition on the seed-subject category, 2026-12-11: those suites
+    "may change platform rows only by running the canonical seed, and the guard
+    asserts the post-module state equals a fresh seed's state". That assertion
+    is `seed_fixed_point_drift`, and an assertion nobody has seen fail is
+    documentation (CLAUDE.md §11).
+
+    The reseed here is a STUB that writes a known row, standing in for a
+    canonical seed. Using a real seed would make the control depend on that
+    seed's idempotence, which is a different claim; what is under test is
+    whether the comparison NOTICES a row the seed disagrees with.
+    """
+    from app.database import SessionLocal
+
+    tables = platform_tables()
+    assert tables is not None
+    watched = [(t, pk) for (t, pk) in tables if t == "feature_flags"]
+    assert watched, "feature_flags is not in the platform surface"
+
+    db = SessionLocal()
+    try:
+        # A row the "seed" did not write, sitting in a watched table.
+        rogue = _insert_probe_flag(db, f"{_PROBE_KEY_PREFIX}rogue")
+        try:
+            created: list[str] = []
+
+            def _reseed_that_corrects() -> None:
+                # Stands in for a canonical seed that reasserts its own rows:
+                # it writes one, and in doing so disagrees with what is there.
+                created.append(
+                    _insert_probe_flag(db, f"{_PROBE_KEY_PREFIX}reseeded")
+                )
+
+            drift = seed_fixed_point_drift(watched, _reseed_that_corrects)
+            # NON-ZERO: the stub really ran and really wrote.
+            assert len(created) == 1
+            assert drift is not None, (
+                "the fixed-point check did not notice a row the seed wrote "
+                "over the top — then a seed-subject module could leave "
+                "anything behind and stay excused"
+            )
+            assert "feature_flags" in drift
+            for flag_id in created:
+                assert _delete_probe_flag(db, flag_id) == 1
+        finally:
+            _delete_probe_flag(db, rogue)
+
+        # THE OTHER DIRECTION: a seed that changes nothing reports nothing, so
+        # the check is not simply always-positive.
+        quiet = seed_fixed_point_drift(watched, lambda: None)
+        assert quiet is None
+    finally:
+        db.close()
+
+
+def test_a_raising_seed_is_a_finding_not_a_silence():
+    """Control 10: if the canonical seed cannot run, that IS the finding.
+
+    A reseed that raises must not be swallowed into a pass — that would be the
+    monitor-whose-failure-mode-is-silence shape in CLAUDE.md §11.
+    """
+    tables = platform_tables()
+    assert tables is not None
+    watched = [(t, pk) for (t, pk) in tables if t == "feature_flags"]
+
+    def _boom() -> None:
+        raise RuntimeError("the seed could not run")
+
+    drift = seed_fixed_point_drift(watched, _boom)
+    assert drift is not None
+    assert "RuntimeError" in drift and "could not run" in drift

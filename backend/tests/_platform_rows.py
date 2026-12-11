@@ -145,8 +145,29 @@ def _row_map_sql(tables: list[tuple[str, str | None]]) -> text:
         # a COLD measurement. Warm, over 640 rows in 41 tables, the md5 union
         # is ~160ms against xmin's ~40ms: roughly two minutes across a 330-file
         # gate, for a signal that does not cry wolf.
+        # ⚠️ `updated_at` IS EXCLUDED FROM THE DIGEST, AND THE COLUMN WAS
+        # MEASURED RATHER THAN GUESSED AT.
+        #
+        # A canonical seed re-asserting its own row bumps the write timestamp
+        # even when every value is identical, so a digest over the whole row
+        # makes an idempotent seed look like a change — the same defect `xmin`
+        # had, one layer up. Measured 2026-12-11: running
+        # `seed_demo_artifact_focuses` twice in a row ALTERS 2 focus_cores and
+        # 2 focus_templates, and diffing the rows field by field shows the
+        # difference is `updated_at` and NOTHING else. Without this exclusion
+        # James's condition — post-module state equals a fresh seed's state —
+        # is unachievable by any suite using that seed, through no fault of the
+        # suite.
+        #
+        # `updated_at` records WHEN a row was last written, not what it says.
+        # Two rows differing only there carry identical platform data, which is
+        # what this guard claims to be about. Only that one column is dropped;
+        # widening the exclusion without measuring it would be the speculative
+        # move this comment exists to refuse. `to_jsonb(t) - 'key'` is a no-op
+        # on the tables that have no such column.
         parts.append(
-            f"SELECT '{table}' AS t, {key} AS pk, md5({table}::text) AS d "
+            f"SELECT '{table}' AS t, {key} AS pk, "
+            f"md5((to_jsonb({table}) - 'updated_at')::text) AS d "
             f"FROM {table}"
         )
     return text(" UNION ALL ".join(parts))
@@ -241,3 +262,53 @@ def describe_drift(
         "; ".join(added_parts) if added_parts else None,
         touched,
     )
+
+
+def seed_fixed_point_drift(
+    tables: list[tuple[str, str | None]],
+    reseed,
+) -> str | None:
+    """Is the current state a FIXED POINT of the canonical seed?
+
+    Ruled by James, 2026-12-11, as the condition on the seed-subject category:
+    *"those suites may change platform rows only by running the canonical seed,
+    and the guard asserts the post-module state equals a fresh seed's state
+    (same md5 per row). A seed-subject suite that writes platform rows any other
+    way is still an offender."*
+
+    So: snapshot the declared tables, RUN THE SEED AGAIN, snapshot again. An
+    idempotent seed over seed-shaped rows changes nothing, and the two
+    snapshots are identical per row. If the module wrote a row some other way
+    — a hand-built insert, an edited value — the seed either corrects it (the
+    md5 moves) or inserts alongside it (a row appears), and either way this
+    reports.
+
+    Returns a description of what moved, or None.
+
+    ⚠️ WHAT THIS CANNOT SEE, STATED RATHER THAN IMPLIED. A row the seed SKIPS
+    rather than corrects is invisible to a fixed-point check, and at least one
+    canonical seed skips deliberately: `seed_platform_tax_rates` leaves a
+    locally-changed rate alone on purpose, because it cannot tell an operator's
+    correction from an authority's change (its "Option A"). A doctored rate
+    therefore survives this check. The seed's own `{inserted, updated, skipped,
+    unchanged}` report would catch it, but those return shapes differ across
+    the seeds this covers, so it is not read here. This is a real hole and it
+    is narrower than no check at all.
+    """
+    before = row_map(tables)
+    if before is None:
+        return None
+    try:
+        reseed()
+    except Exception as exc:  # noqa: BLE001 — the failure IS the finding
+        return (
+            f"re-running the canonical seed raised {type(exc).__name__}: {exc}"
+        )
+    after = row_map(tables)
+    if after is None:
+        return None
+
+    destroyed, added, touched = describe_drift(before, after)
+    if not touched:
+        return None
+    return "; ".join(p for p in (destroyed, added) if p)
