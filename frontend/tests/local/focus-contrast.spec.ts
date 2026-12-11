@@ -61,6 +61,15 @@ const FOCUSES = ONLY ? ALL.filter((f) => ONLY.includes(f.id)) : ALL
 const AA_BODY = 4.5
 const AA_LARGE = 3.0
 
+/** ⚠️ A capture smaller than this, or flatter than FLAT_EPSILON, is REFUSED
+ *  rather than scored — see `contrastFromPng`. The element filter already
+ *  requires 8x8 CSS px, so a clip below 3px means the coordinates were wrong,
+ *  not that the text is tiny. FLAT_EPSILON is well under the luminance gap of
+ *  any real glyph against any real surface: the lowest ratio this spec has ever
+ *  measured on a genuine element is 1.13:1, which is a gap of ~0.007. */
+const MIN_PROBE_PX = 3
+const FLAT_EPSILON = 1e-4
+
 /** ⚠️ CORES KNOWN TO FAIL THE FLOOR — AN EXPECTED-FAIL LIST THAT MAY ONLY
  *  SHRINK.
  *
@@ -98,18 +107,6 @@ const EXPECTED_FAIL = new Set([
 ])
 const EXPECTED_FAIL_CEILING = 11
 
-/** Where each (mode, core) run records how many elements missed the floor.
- *
- *  ⚠️ THE RATCHET NEEDS DATA FROM MORE THAN ONE TEST, BECAUSE FAILURE IS
- *  PER-MODE AND THE LIST IS PER-CORE. Measured 2026-12-11: every one of the
- *  eleven excused cores misses the floor in LIGHT mode, and
- *  `funeral-scheduling` MEETS it in DARK — so "this core still fails" is a
- *  claim about the pair of runs, not about either one. Asserting it inside a
- *  single mode's test would turn the walk red for a Focus that had got BETTER
- *  in one scheme, which is the opposite of what the ratchet is for.
- *
- *  So each run appends its count here and a final test reads them all. */
-const RESULTS = "tests/local/output/contrast-results.json"
 
 /** ⚠️ MEASURED FROM THE PIXELS, IN THE BROWSER, WITH NO NEW DEPENDENCY.
  *
@@ -131,7 +128,12 @@ async function contrastFromPng(
   page: import("@playwright/test").Page,
   png: Buffer,
 ): Promise<number> {
-  return page.evaluate(async (b64: string) => {
+  return page.evaluate(async (args: {
+    b64: string
+    MIN_PROBE_PX: number
+    FLAT_EPSILON: number
+  }) => {
+    const { b64, MIN_PROBE_PX, FLAT_EPSILON } = args
     const bin = atob(b64)
     const bytes = new Uint8Array(bin.length)
     for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i)
@@ -152,17 +154,51 @@ async function contrastFromPng(
       return 0.2126 * ch(r) + 0.7152 * ch(g) + 0.0722 * ch(b)
     }
 
+    // ⚠️ A DEGENERATE CAPTURE IS REFUSED, NOT SCORED. Ruled by James,
+    // 2026-12-11, after the near-miss this spec nearly reported as a finding:
+    // a flat image has darkest == lightest, which arithmetically yields
+    // exactly 1.00:1 — indistinguishable from catastrophically bad contrast and
+    // in fact a BLANK PHOTOGRAPH. Eighteen of twenty-eight elements on
+    // `weekly-payroll` were reported below the floor at precisely 1.00 by a
+    // capture bug, contradicting a premise James had stated. Returning a number
+    // for an image that cannot carry one is the whole defect, so the reader
+    // now throws and the walk goes red on the INSTRUMENT rather than on the
+    // Focus. A blank capture can neither pass nor fail anything.
+    if (bmp.width < MIN_PROBE_PX || bmp.height < MIN_PROBE_PX) {
+      throw new Error(
+        `DEGENERATE CAPTURE: ${bmp.width}x${bmp.height}px is below the ` +
+          `${MIN_PROBE_PX}px floor — too little image to read a contrast ` +
+          "ratio from. This is a capture fault, not a contrast result.",
+      )
+    }
+
     let lo = 1
     let hi = 0
+    let opaque = 0
     for (let i = 0; i < data.length; i += 4) {
       if (data[i + 3] < 255) continue // ignore transparent edges
+      opaque += 1
       const l = lum(data[i], data[i + 1], data[i + 2])
       if (l < lo) lo = l
       if (l > hi) hi = l
     }
-    if (hi < lo) return 0
+    if (opaque === 0) {
+      throw new Error(
+        "DEGENERATE CAPTURE: every pixel is transparent — nothing was " +
+          "photographed. This is a capture fault, not a contrast result.",
+      )
+    }
+    if (hi - lo < FLAT_EPSILON) {
+      throw new Error(
+        `DEGENERATE CAPTURE: the image is FLAT (darkest and lightest ` +
+          `luminance differ by ${(hi - lo).toFixed(5)}, under ` +
+          `${FLAT_EPSILON}). A flat image scores exactly 1.00:1, which looks ` +
+          "like the worst possible contrast and is actually a blank " +
+          "photograph. This is a capture fault, not a contrast result.",
+      )
+    }
     return (hi + 0.05) / (lo + 0.05)
-  }, png.toString("base64"))
+  }, { b64: png.toString("base64"), MIN_PROBE_PX, FLAT_EPSILON })
 }
 
 const WHO = {
@@ -221,26 +257,6 @@ async function signIn(
 // does nothing. Playwright defaults to light, which is why an earlier run of
 // this spec only ever saw light and a sibling spec wrongly concluded dark
 // mode was broken in the app.
-async function recordResult(key: string, failures: number, measured: number) {
-  const fs = await import("node:fs/promises")
-  await fs.mkdir("tests/local/output", { recursive: true })
-  let data: Record<string, { failures: number; measured: number }> = {}
-  try {
-    data = JSON.parse(await fs.readFile(RESULTS, "utf8"))
-  } catch {
-    data = {}
-  }
-  data[key] = { failures, measured }
-  await fs.writeFile(RESULTS, JSON.stringify(data, null, 1))
-}
-
-// Start each run from an empty ledger, so a verdict is never built on counts
-// left behind by a previous run against different code.
-test.beforeAll(async () => {
-  const fs = await import("node:fs/promises")
-  await fs.rm(RESULTS, { force: true })
-})
-
 const MODES = ["light", "dark"] as const
 
 for (const scheme of MODES) {
@@ -444,17 +460,29 @@ for (const scheme of MODES) {
         "the Focus did not render, or every box failed to resolve.",
     ).toBeGreaterThan(0)
 
-    await recordResult(`${scheme}:${f.id}`, failures.length, measured)
-
-    if (EXPECTED_FAIL.has(f.id)) {
-      // Excused for now. Whether it is STILL failing is checked across both
-      // modes by the final test, not here — see RESULTS.
+    // ⚠️ THE EXCUSAL IS LIGHT-MODE ONLY. Ruled by James, 2026-12-11: "assert
+    // every core in dark mode; the expected-fail list applies to light mode
+    // only and may only shrink." Measured the same day: all thirteen cores
+    // meet the floor in DARK and eleven miss it in LIGHT, so the open contrast
+    // item is a light-mode problem and dark has nothing to excuse. Asserting
+    // dark strictly means a dark-mode regression in ANY Focus turns the walk
+    // red, not only in the payroll two.
+    if (scheme === "light" && EXPECTED_FAIL.has(f.id)) {
+      // ⚠️ THE RATCHET: an excused core that now meets the floor in light has
+      // been fixed and must come OFF the list, or the list grows stale and
+      // stops describing anything — the ceiling-with-slack failure in
+      // CLAUDE.md §11, which rejects nothing while looking like a constraint.
+      expect(
+        failures.length,
+        `${f.id} is on EXPECTED_FAIL but all ${measured} of its measured ` +
+          "text elements now meet the floor in LIGHT mode. Delete it from " +
+          "EXPECTED_FAIL and lower EXPECTED_FAIL_CEILING by one, in the same " +
+          "commit — that is the only direction this list moves.",
+      ).toBeGreaterThan(0)
       return
     }
 
-    // Not excused: every measured element meets its floor, in THIS mode. Both
-    // payroll cores are deliberately outside EXPECTED_FAIL so a regression in
-    // them turns the walk red rather than being absorbed by a list.
+    // Everything else — every core in dark, and the unexcused cores in light.
     expect(
       failures,
       `${f.id} (${scheme}) has text below the WCAG AA floor:\n  ` +
@@ -466,53 +494,61 @@ for (const scheme of MODES) {
 }
 
 /**
- * ⚠️ THE EXPECTED-FAIL LIST MAY ONLY SHRINK, AND THIS IS WHAT ENFORCES IT.
+ * ⚠️ THE CONTROL FOR THE DEGENERATE-CAPTURE REFUSAL. Ruled by James,
+ * 2026-12-11: the reader must error on a blank image "with a control proving a
+ * blank capture errors".
  *
- * Ruled by James, 2026-12-11. A core excused from the floor that now meets it
- * in EVERY mode it was measured in has been fixed, and must come off the list —
- * otherwise the list grows stale and stops describing anything, which is the
- * ceiling-with-slack failure in CLAUDE.md §11: it would reject nothing while
- * looking like a constraint.
+ * Without this the refusal is an untested branch, and an untested branch that
+ * guards a measurement is the shape CLAUDE.md §11 calls documentation rather
+ * than coverage. It is asserted in BOTH directions: a flat image must throw,
+ * and a two-tone image of the same size must return a sane ratio — so the
+ * check is proven to reject blankness specifically, rather than everything.
  *
- * ⚠️ It reads the ledger rather than re-measuring, so it only judges cores this
- * run actually opened. A `PW_FOCUS_ONLY` run says nothing about the cores it
- * skipped, and this test does not pretend otherwise.
+ * The images are built in the page with OffscreenCanvas and encoded to real
+ * PNG bytes, so they travel the same path a probe screenshot does.
  */
-test("the expected-fail list may only shrink", async () => {
-  const fs = await import("node:fs/promises")
-  let data: Record<string, { failures: number; measured: number }> = {}
-  try {
-    data = JSON.parse(await fs.readFile(RESULTS, "utf8"))
-  } catch {
-    data = {}
+test("the contrast reader refuses a blank capture and reads a real one", async ({
+  page,
+}) => {
+  await page.goto("about:blank")
+
+  async function pngOf(kind: "flat" | "two-tone" | "tiny"): Promise<Buffer> {
+    const b64 = await page.evaluate(async (k: string) => {
+      const size = k === "tiny" ? 2 : 20
+      const canvas = new OffscreenCanvas(size, size)
+      const ctx = canvas.getContext("2d")
+      if (!ctx) throw new Error("no 2d context")
+      ctx.fillStyle = "#808080"
+      ctx.fillRect(0, 0, size, size)
+      if (k === "two-tone") {
+        // Black on white: a ratio any real glyph would envy.
+        ctx.fillStyle = "#ffffff"
+        ctx.fillRect(0, 0, size, size)
+        ctx.fillStyle = "#000000"
+        ctx.fillRect(0, 0, size, Math.floor(size / 2))
+      }
+      const blob = await canvas.convertToBlob({ type: "image/png" })
+      const buf = new Uint8Array(await blob.arrayBuffer())
+      let out = ""
+      for (const byte of buf) out += String.fromCharCode(byte)
+      return btoa(out)
+    }, kind)
+    return Buffer.from(b64, "base64")
   }
 
-  // NON-ZERO: a ledger with nothing in it would satisfy every check below
-  // vacuously, which is exactly the absent-signal shape this guards against.
-  expect(
-    Object.keys(data).length,
-    "no contrast results were recorded, so this ratchet checked nothing",
-  ).toBeGreaterThan(0)
+  // A flat image is REFUSED, not scored 1.00:1.
+  await expect(contrastFromPng(page, await pngOf("flat"))).rejects.toThrow(
+    /DEGENERATE CAPTURE.*FLAT/s,
+  )
 
-  expect(
-    EXPECTED_FAIL.size,
-    "EXPECTED_FAIL_CEILING has slack, so it has stopped ratcheting",
-  ).toBe(EXPECTED_FAIL_CEILING)
+  // Too small to read is refused on its own terms.
+  await expect(contrastFromPng(page, await pngOf("tiny"))).rejects.toThrow(
+    /DEGENERATE CAPTURE/,
+  )
 
-  const fixed: string[] = []
-  for (const id of EXPECTED_FAIL) {
-    const runs = Object.entries(data).filter(([k]) => k.endsWith(`:${id}`))
-    if (runs.length === 0) continue // not opened in this run
-    const stillFails = runs.some(([, v]) => v.failures > 0)
-    if (!stillFails) fixed.push(`${id} (${runs.map(([k]) => k).join(", ")})`)
-  }
-
-  expect(
-    fixed,
-    "these cores are on EXPECTED_FAIL but now meet the floor in every mode " +
-      `measured:\n  ${fixed.join("\n  ")}\n` +
-      "Delete each from EXPECTED_FAIL and lower EXPECTED_FAIL_CEILING by the " +
-      "same number, in the same commit. That is the only direction this list " +
-      "moves.",
-  ).toEqual([])
+  // THE OTHER DIRECTION, so the refusal is not simply "reject everything":
+  // black on white is 21:1, the WCAG maximum.
+  const real = await contrastFromPng(page, await pngOf("two-tone"))
+  expect(real).toBeGreaterThan(20)
+  expect(real).toBeLessThanOrEqual(21.1)
 })

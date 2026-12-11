@@ -32,31 +32,28 @@ def db():
     s = SessionLocal()
     yield s
     s.rollback()
-    # teardown: tasks (cascade joins) → templates → cores. Leave the page (its
-    # now-orphaned focus refs resolve muted; a later seed re-resolves).
+    # teardown: the task-catalog joins only.
+    #
+    # ⚠️ THE focus_templates AND focus_cores DELETIONS WERE REMOVED 2026-12-11.
+    # They deleted the rows THE SEED CREATES, by slug — platform rows with no
+    # tenant column that every tenant resolves against. Measured: this module
+    # took `focus_cores` and `focus_templates` from 3 rows to 1, each run.
+    #
+    # Ruled by James the same day, as the condition on excusing seed-subject
+    # suites from the platform-row guard: such a suite "may change platform
+    # rows only by running the canonical seed, and the guard asserts the
+    # post-module state equals a fresh seed's state". A hand-written DELETE of
+    # the seed's own output is exactly the "any other way" that ruling names,
+    # and leaving the rows IS a fresh seed's state — so not deleting them is
+    # both the fix and the thing the guard now checks.
+    #
+    # The tests here do not need the rows gone: they assert ONE ACTIVE row per
+    # slug after seeding, and the seed adopts by slug rather than inserting
+    # blindly, so they hold whether or not the rows were already there.
     for name in TASK_NAMES:
         s.execute(
             sql_text("DELETE FROM moc_task_catalog WHERE vertical = :v AND name = :n"),
             {"v": VERT, "n": name},
-        )
-    for slug in TEMPLATE_SLUGS:
-        s.execute(
-            sql_text(
-                "DELETE FROM focus_templates WHERE template_slug = :s AND vertical = :v"
-            ),
-            {"s": slug, "v": VERT},
-        )
-    for slug in CORE_SLUGS:
-        # FK-safe (FH stamp): OTHER lineages' templates may pin retained
-        # version rows of these cores (e.g. a V-1 variation created from
-        # decision-triage-core). Delete only the unreferenced rows; the
-        # referenced snapshots stay and the seed re-adopts by slug.
-        s.execute(
-            sql_text(
-                "DELETE FROM focus_cores WHERE core_slug = :s AND id NOT IN "
-                "(SELECT inherits_from_core_id FROM focus_templates)"
-            ),
-            {"s": slug},
         )
     s.commit()
     s.close()
