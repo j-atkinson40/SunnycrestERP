@@ -234,6 +234,46 @@ Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end 
   `test_moc_mfg_focuses_backport`, `test_moc_workflow_mirrors`), which is why
   the ratchet rather than a hard fail was the only shippable shape today.
 
+  ⚠️ **AND RUNNING THE GATE FOUND THE GUARD OVER-REPORTING ON `job_runs`,
+  WHICH THE 79% SWEEP HAD NOT SEEN.** Three gate modules —
+  `test_capture_endpoints` (4 rows appended), `test_clean_run_does_not_park`
+  and `test_epd_ar_account_ar0` (one row's status updated each) — tripped on the
+  SCHEDULER'S OWN RUN LOG. `job_runs` carries no tenant column so the FK walk
+  calls it platform-level, but no company reads another company's run records as
+  configuration: appending a row, and moving its status from running to success,
+  is what triggering a job DOES. All three modules are innocent. `job_runs` is
+  now exempt alongside `platform_users`, with the measurement recorded at the
+  exemption. ⚠️ The `moc_job*` tables are deliberately NOT exempted on the same
+  reasoning — they were measured being DELETED rather than appended, and a test
+  deleting another run's records is something this guard should keep saying out
+  loud.
+
+  ⚠️ **THE SWEEP DID NOT SEE THIS BECAUSE THE SWEEP'S GUARD COMPARED COUNTS AND
+  DIGESTS, AND THE SHIPPED ONE COMPARES ROW VERSIONS.** An `UPDATE` that leaves
+  a value unchanged still bumps `xmin`, which is the over-reporting direction the
+  helper's docstring declares. The 79% inventory is therefore a floor for
+  DESTRUCTION and not a complete account of what the shipped guard will flag; the
+  first full gate run is a baseline, not a confirmation.
+
+  **`tests/test_platform_row_guard.py` is in `ci_gate.txt`** —
+  `test_ci_membership` requires every backend test file to be in exactly one of
+  the gate and `ci_excluded.txt`, and it caught the new file immediately.
+
+  ⚠️ **THE FOUR FIXED EDGE-PANEL SUITES ARE NOT IN THE GATE, AND I DID NOT PUT
+  THEM THERE.** They sit in `ci_excluded.txt`, which is not a verdict — it was
+  generated 2026-10-06 as `set(all) - set(gate)` — but **widening the gate is
+  PARKED (STATE 2026-10-06) with a declared trigger**, and its length is
+  ratcheted so moving them out means lowering `_EXCLUDED_CEILING` in the same
+  diff. So the ruling's own four suites are verified LOCALLY (62 tests, twice)
+  and are **not covered by CI**: a regression to the delete-everything fixture
+  would not be caught there. Moving them into the gate is a one-line change
+  against a parked decision and is James's call, not mine.
+
+  **Control 6 was made seed-independent** — it asserted "there are rows to have
+  noticed" against whatever the database happened to hold, and CI runs
+  migrations with NO seeds, where that is a vacuous pass over zero rows. It now
+  creates its own row first.
+
 
   ## 2026-12-08 — PAYROLL 6 PHASE 3: the note says which state the week is in
 

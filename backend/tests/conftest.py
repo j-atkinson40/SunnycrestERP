@@ -396,14 +396,33 @@ def _platform_tables():
     return platform_tables()
 
 
-# ⚠️ `platform_users` IS DELIBERATELY OUT OF THIS GUARD'S SCOPE. It already has
-# a better-targeted instrument two fixtures up: `_platform_user_run_tripwire`
-# plus `_platform_user_run_teardown`, which delete this run's rows at SESSION
-# end and fail if any survive. Per-module leakage of platform_users is
-# therefore expected by design, and seven modules do it (3 to 11 rows each).
-# Reporting it here would mean two instruments on one table disagreeing about
-# whether it is a defect, and the noisier one would win.
-_PLATFORM_GUARD_EXEMPT_TABLES: frozenset[str] = frozenset({"platform_users"})
+# ⚠️ TWO TABLES ARE DELIBERATELY OUT OF THIS GUARD'S SCOPE, each for its own
+# measured reason. Neither is "a module we gave up on" — they are tables where
+# a write is the system working.
+#
+# `platform_users` already has a better-targeted instrument two fixtures up:
+# `_platform_user_run_tripwire` plus `_platform_user_run_teardown`, which
+# delete this run's rows at SESSION end and fail if any survive. Per-module
+# leakage is therefore expected by design, and seven modules do it (3 to 11
+# rows each). Reporting it here would mean two instruments on one table
+# disagreeing about whether it is a defect, and the noisier one would win.
+#
+# `job_runs` is the SCHEDULER'S OWN RUN LOG — one row per job execution, with
+# a status that moves from running to success as the job finishes. It carries
+# no tenant column, so the FK walk classifies it as platform-level, but no
+# company reads another company's run records as configuration: appending to
+# it, and updating a row's status, is what triggering a job DOES. Measured
+# 2026-12-10: three gate modules trip on it and all three are innocent —
+# `test_capture_endpoints` (4 rows appended), `test_clean_run_does_not_park`
+# and `test_epd_ar_account_ar0` (1 row's status updated each).
+#
+# ⚠️ The `moc_job*` tables are NOT exempted on this reasoning even though they
+# are also job logs, because they were measured being DELETED rather than
+# appended, and a test that deletes another run's records is doing something
+# this guard should keep saying out loud. They stay in the ratchet below.
+_PLATFORM_GUARD_EXEMPT_TABLES: frozenset[str] = frozenset(
+    {"platform_users", "job_runs"}
+)
 
 # ⚠️ MODULES MEASURED TO MOVE PLATFORM ROWS, RECORDED BY TABLE.
 #

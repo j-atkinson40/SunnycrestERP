@@ -245,12 +245,31 @@ def test_nothing_moved_reports_nothing():
     direction — that an unchanged database produces no finding — so a green
     run is evidence rather than the guard's only possible output.
     """
+    from app.database import SessionLocal
+
     tables = platform_tables()
     assert tables is not None
-    snapshot = row_map(tables)
-    assert snapshot is not None
-    assert len(snapshot) > 0  # NON-ZERO: there are rows to have noticed.
-    assert describe_drift(snapshot, snapshot) == (None, None, frozenset())
+    db = SessionLocal()
+    try:
+        # ⚠️ A ROW IS CREATED FIRST RATHER THAN ASSUMED. CI runs migrations
+        # with no seeds, so the platform surface can legitimately be empty
+        # there — and "no drift over zero rows" is the vacuous pass this
+        # control exists to rule out.
+        flag_id = _insert_probe_flag(db, f"{_PROBE_KEY_PREFIX}quiet")
+        try:
+            snapshot = row_map(tables)
+            assert snapshot is not None
+            # NON-ZERO: there is something to have noticed.
+            assert len(snapshot) > 0
+            assert describe_drift(snapshot, snapshot) == (
+                None,
+                None,
+                frozenset(),
+            )
+        finally:
+            assert _delete_probe_flag(db, flag_id) == 1
+    finally:
+        db.close()
 
 
 def test_the_known_offender_list_is_a_ratchet():
@@ -297,11 +316,15 @@ def test_the_known_offender_list_is_a_ratchet():
     )
 
     # The exemption is one table with its own instrument, not an escape hatch.
-    assert _PLATFORM_GUARD_EXEMPT_TABLES == frozenset({"platform_users"}), (
+    assert _PLATFORM_GUARD_EXEMPT_TABLES == frozenset(
+        {"platform_users", "job_runs"}
+    ), (
         "the exempt-table set changed. platform_users is exempt because "
-        "_platform_user_run_tripwire + _platform_user_run_teardown already "
-        "own it at session scope. Anything else added here is a table with "
-        "NO instrument watching it."
+        "_platform_user_run_tripwire + _platform_user_run_teardown already own "
+        "it at session scope; job_runs is the scheduler's own run log, where "
+        "appending a row and updating its status is what triggering a job "
+        "does. Anything else added here is a table with NO instrument "
+        "watching it, and needs its own measured reason in conftest."
     )
 
 
@@ -324,7 +347,7 @@ def test_the_exemption_does_not_hide_other_tables():
     assert "edge_panel_templates" in watched
     assert "focus_templates" in watched
     assert "widget_definitions" in watched
-    assert len(watched) == len(tables) - 1, (
-        "exactly one table should be exempt; the watched surface is "
-        f"{len(watched)} of {len(tables)}"
+    assert len(watched) == len(tables) - len(_PLATFORM_GUARD_EXEMPT_TABLES), (
+        "the watched surface should be every platform table minus the exempt "
+        f"ones; it is {len(watched)} of {len(tables)}"
     )
