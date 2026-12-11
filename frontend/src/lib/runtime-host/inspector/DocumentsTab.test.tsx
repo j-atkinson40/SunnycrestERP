@@ -734,6 +734,28 @@ describe("Arc 3b — Per-block immediate writes (Q-DOCS-2)", () => {
       result.getByTestId("documents-block-field-blk-1-title-control-input"),
       { target: { value: "Updated" } },
     )
+    // ⚠️ WAIT FOR SAVE TO BECOME ENABLED — DO NOT CLICK IT IN THE SAME
+    // SYNCHRONOUS BLOCK AS THE CHANGE ABOVE.
+    //
+    // This is the cause of the ~1-in-3 full-suite flake recorded in STATE
+    // (2026-11-04). `BlockConfigEditor` renders Save as
+    // `disabled={!canEdit || !dirty || isSaving}`, and `dirty` is derived from
+    // the `fieldDraft` state that the `fireEvent.change` above sets. A click on
+    // a DISABLED button is a no-op — no handler runs — so if React has not yet
+    // committed that state, the save never dispatches, `documentBlocksService
+    // .update` is never called, and the `waitFor` below times out after its
+    // full 4000ms. That is why the test "takes 16ms" and still fails: it was
+    // never slow, it was clicking a dead button.
+    //
+    // ⚠️ RAISING THE TIMEOUT DID NOT FIX IT AND COULD NOT. `asyncUtilTimeout:
+    // 4000` landed 2026-10-27 (774546ce) and the flake was measured again at
+    // 1-in-3 on 2026-11-04. No timeout helps when the dispatch never happens.
+    //
+    // Waiting on the transition makes the dependency explicit instead of
+    // relying on act()'s flush landing before the next statement.
+    await waitFor(() => {
+      expect(result.getByTestId("documents-block-save-blk-1")).not.toBeDisabled()
+    })
     fireEvent.click(result.getByTestId("documents-block-save-blk-1"))
 
     await waitFor(() => {
@@ -746,6 +768,57 @@ describe("Arc 3b — Per-block immediate writes (Q-DOCS-2)", () => {
     // The canonical dispatch path passes ALL fields in the schema
     // (each pulled from block.config), not just the dirty one.
     expect(updateCall[3].config).toMatchObject({ title: "Updated" })
+  })
+
+  it("a click on the DISABLED Save button dispatches nothing (the flake's mechanism)", async () => {
+    // ⚠️ THE POSITIVE CONTROL FOR THE ~1-IN-3 FLAKE FIXED ABOVE, pinned
+    // deterministically so the cause cannot come back unnoticed.
+    //
+    // The flake was a `waitFor` timeout on `documentBlocksService.update`
+    // never being called, in a test that runs in 16ms. The cause is here:
+    // Save is `disabled={!canEdit || !dirty || isSaving}`, and clicking a
+    // disabled button runs no handler at all. The two tests above used to
+    // click Save in the same synchronous block as the `fireEvent.change`
+    // that makes it dirty, so whenever React had not yet committed that
+    // state the click hit a dead button and nothing ever dispatched.
+    //
+    // This test asserts the no-op half directly: Save starts disabled
+    // because nothing is dirty, and clicking it calls no service. If a
+    // future change makes a disabled Save dispatch anyway — or stops
+    // gating on `dirty` — this goes red and the waits above become
+    // unnecessary rather than silently load-bearing.
+    const result = render(<MountTab />)
+    await waitFor(() => {
+      expect(
+        result.getByTestId("runtime-inspector-document-row-tpl-1"),
+      ).toBeTruthy()
+    })
+    fireEvent.click(
+      result.getByTestId("runtime-inspector-document-row-tpl-1-edit"),
+    )
+    await waitFor(() => {
+      expect(
+        result.getByTestId("runtime-inspector-documents-block-blk-1"),
+      ).toBeTruthy()
+    })
+    fireEvent.click(
+      result.getByTestId("runtime-inspector-documents-block-blk-1-select"),
+    )
+    await waitFor(() => {
+      expect(
+        result.getByTestId("documents-block-config-canonical-blk-1"),
+      ).toBeTruthy()
+    })
+
+    // Nothing has been edited, so `dirty` is false and Save is disabled.
+    const save = result.getByTestId("documents-block-save-blk-1")
+    expect(save).toBeDisabled()
+
+    fireEvent.click(save)
+    // NON-ZERO CONTROL: the mock is wired and reachable — the test above
+    // drives it to exactly 1 call through the same component. Here the
+    // click lands on a disabled button, so it stays at 0.
+    expect(mockUpdateBlock).toHaveBeenCalledTimes(0)
   })
 
   it("update failure surfaces inline error + preserves operator input (Arc 4b.1a canonical dispatch)", async () => {
@@ -777,6 +850,10 @@ describe("Arc 3b — Per-block immediate writes (Q-DOCS-2)", () => {
       "documents-block-field-blk-1-title-control-input",
     ) as HTMLInputElement
     fireEvent.change(titleInput, { target: { value: "Updated" } })
+    // Same disabled-Save race as the test above — see the note there.
+    await waitFor(() => {
+      expect(result.getByTestId("documents-block-save-blk-1")).not.toBeDisabled()
+    })
     fireEvent.click(result.getByTestId("documents-block-save-blk-1"))
 
     // Wait for error to surface

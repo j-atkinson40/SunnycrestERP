@@ -43,20 +43,26 @@ def client():
     return TestClient(app)
 
 
+from tests._edge_panel_scope import purge_edge_panel_scope
+
+# This module owns every edge-panel template at this prefix and writes
+# at no other key, so it never collides with the platform's seeded
+# rows (vertical_default / funeral_home|manufacturing / "default").
+PANEL_PREFIX = "eptest-r50-"
+PANEL_KEY = PANEL_PREFIX + "default"
+
+
 @pytest.fixture(autouse=True)
 def _cleanup():
-    def _wipe():
-        s = SessionLocal()
-        try:
-            s.query(EdgePanelComposition).delete()
-            s.query(EdgePanelTemplate).delete()
-            s.commit()
-        finally:
-            s.close()
+    """Remove only this module's templates — see tests/_edge_panel_scope.py.
 
-    _wipe()
+    This replaced a `_wipe()` that deleted EVERY edge_panel_template row,
+    before and after every test, destroying the platform's two seeded
+    templates for every tenant in the database.
+    """
+    purge_edge_panel_scope(PANEL_PREFIX)
     yield
-    _wipe()
+    purge_edge_panel_scope(PANEL_PREFIX)
 
 
 def _label(pid: str) -> dict:
@@ -179,7 +185,7 @@ def _seed_vertical_default(vertical: str) -> EdgePanelTemplate:
             s,
             scope="vertical_default",
             vertical=vertical,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             display_name=f"{vertical} default",
             description=None,
             pages=[
@@ -210,12 +216,12 @@ class TestResolveEndpoint:
         ctx = _make_tenant_and_user("funeral_home")
         try:
             r = client.get(
-                "/api/v1/edge-panel/resolve?panel_key=default",
+                f"/api/v1/edge-panel/resolve?panel_key={PANEL_KEY}",
                 headers=_headers(ctx),
             )
             assert r.status_code == 200, r.text
             body = r.json()
-            assert body["panel_key"] == "default"
+            assert body["panel_key"] == PANEL_KEY
             assert body["vertical"] == "funeral_home"
             assert body["tenant_id"] == ctx["company_id"]
             assert body["source"] == "vertical_default"
@@ -228,7 +234,7 @@ class TestResolveEndpoint:
         ctx = _make_tenant_and_user("funeral_home")
         try:
             r = client.get(
-                "/api/v1/edge-panel/resolve?panel_key=does-not-exist",
+                f"/api/v1/edge-panel/resolve?panel_key={PANEL_PREFIX}does-not-exist",
                 headers=_headers(ctx),
             )
             assert r.status_code == 404
@@ -237,7 +243,7 @@ class TestResolveEndpoint:
 
     def test_resolve_unauth_rejects(self, client):
         _seed_vertical_default("funeral_home")
-        r = client.get("/api/v1/edge-panel/resolve?panel_key=default")
+        r = client.get(f"/api/v1/edge-panel/resolve?panel_key={PANEL_KEY}")
         assert r.status_code in (401, 403)
 
     def test_resolve_applies_user_overrides(self, client):
@@ -250,7 +256,7 @@ class TestResolveEndpoint:
                 u = s.query(User).filter(User.id == ctx["user_id"]).one()
                 u.preferences = {
                     "edge_panel_overrides": {
-                        "default": {
+                        PANEL_KEY: {
                             "hidden_page_ids": ["quick-actions"],
                         }
                     }
@@ -263,7 +269,7 @@ class TestResolveEndpoint:
                 s.close()
 
             r = client.get(
-                "/api/v1/edge-panel/resolve?panel_key=default",
+                f"/api/v1/edge-panel/resolve?panel_key={PANEL_KEY}",
                 headers=_headers(ctx),
             )
             assert r.status_code == 200
@@ -272,7 +278,7 @@ class TestResolveEndpoint:
 
             # ignore_user_overrides bypasses the user layer
             r2 = client.get(
-                "/api/v1/edge-panel/resolve?panel_key=default"
+                f"/api/v1/edge-panel/resolve?panel_key={PANEL_KEY}"
                 "&ignore_user_overrides=true",
                 headers=_headers(ctx),
             )

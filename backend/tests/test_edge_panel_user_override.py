@@ -51,20 +51,26 @@ def db():
     s.close()
 
 
+from tests._edge_panel_scope import purge_edge_panel_scope
+
+# This module owns every edge-panel template at this prefix and writes
+# at no other key, so it never collides with the platform's seeded
+# rows (vertical_default / funeral_home|manufacturing / "default").
+PANEL_PREFIX = "eptest-user-"
+PANEL_KEY = PANEL_PREFIX + "default"
+
+
 @pytest.fixture(autouse=True)
 def _cleanup():
-    def _wipe():
-        s = SessionLocal()
-        try:
-            s.query(EdgePanelComposition).delete()
-            s.query(EdgePanelTemplate).delete()
-            s.commit()
-        finally:
-            s.close()
+    """Remove only this module's templates — see tests/_edge_panel_scope.py.
 
-    _wipe()
+    This replaced a `_wipe()` that deleted EVERY edge_panel_template row,
+    before and after every test, destroying the platform's two seeded
+    templates for every tenant in the database.
+    """
+    purge_edge_panel_scope(PANEL_PREFIX)
     yield
-    _wipe()
+    purge_edge_panel_scope(PANEL_PREFIX)
 
 
 @pytest.fixture
@@ -178,7 +184,7 @@ def _seed_template(db, vertical: str = "funeral_home") -> EdgePanelTemplate:
         db,
         scope="vertical_default",
         vertical=vertical,
-        panel_key="default",
+        panel_key=PANEL_KEY,
         display_name=f"{vertical} default",
         description=None,
         pages=[
@@ -228,11 +234,11 @@ class TestUserHiddenPageIds:
     def test_hides_page(self, db, tenant_user):
         _seed_template(db)
         _set_user_overrides(
-            tenant_user, "default", {"hidden_page_ids": ["quick-actions"]}
+            tenant_user, PANEL_KEY, {"hidden_page_ids": ["quick-actions"]}
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -244,11 +250,11 @@ class TestUserHiddenPageIds:
     def test_orphan_page_id_silently_dropped(self, db, tenant_user):
         _seed_template(db)
         _set_user_overrides(
-            tenant_user, "default", {"hidden_page_ids": ["does-not-exist"]}
+            tenant_user, PANEL_KEY, {"hidden_page_ids": ["does-not-exist"]}
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -265,11 +271,11 @@ class TestUserAdditionalPages:
             rows=[_row(row_id="x-r0", placements=[_button("btn-extra")])],
         )
         _set_user_overrides(
-            tenant_user, "default", {"additional_pages": [extra]}
+            tenant_user, PANEL_KEY, {"additional_pages": [extra]}
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -283,12 +289,12 @@ class TestUserPageOrder:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {"page_order": ["dispatch", "quick-actions"]},
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -302,12 +308,12 @@ class TestUserPageOrder:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {"page_order_override": ["dispatch", "quick-actions"]},
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -324,7 +330,7 @@ class TestUserPageOverrides:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {
                 "page_overrides": {
                     "quick-actions": {
@@ -335,7 +341,7 @@ class TestUserPageOverrides:
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -353,7 +359,7 @@ class TestUserPageOverrides:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {
                 "page_overrides": {
                     "quick-actions": {
@@ -366,7 +372,7 @@ class TestUserPageOverrides:
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -385,7 +391,7 @@ class TestUserPageOverrides:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {
                 "page_overrides": {
                     "quick-actions": {
@@ -401,7 +407,7 @@ class TestUserPageOverrides:
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -422,7 +428,7 @@ class TestUserPageOverrides:
         _seed_template(db)
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {
                 "page_overrides": {
                     "quick-actions": {
@@ -433,7 +439,7 @@ class TestUserPageOverrides:
         )
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=tenant_user,
@@ -471,7 +477,7 @@ class TestStackingOverTenant:
 
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
             user_id=tenant_user,
@@ -483,12 +489,12 @@ class TestStackingOverTenant:
         # User hides it.
         _set_user_overrides(
             tenant_user,
-            "default",
+            PANEL_KEY,
             {"hidden_page_ids": ["tenant-extra"]},
         )
         r2 = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
             user_id=tenant_user,
@@ -500,12 +506,12 @@ class TestStackingOverTenant:
     def test_no_user_id_skips_user_layer(self, db, tenant_user):
         _seed_template(db)
         _set_user_overrides(
-            tenant_user, "default", {"hidden_page_ids": ["quick-actions"]}
+            tenant_user, PANEL_KEY, {"hidden_page_ids": ["quick-actions"]}
         )
         # Passing user_id=None bypasses the user layer entirely.
         r = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=None,
             user_id=None,

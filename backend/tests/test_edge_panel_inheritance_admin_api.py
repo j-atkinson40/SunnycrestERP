@@ -35,20 +35,26 @@ def client():
     return TestClient(app)
 
 
+from tests._edge_panel_scope import purge_edge_panel_scope
+
+# This module owns every edge-panel template at this prefix and writes
+# at no other key, so it never collides with the platform's seeded
+# rows (vertical_default / funeral_home|manufacturing / "default").
+PANEL_PREFIX = "eptest-admin-"
+PANEL_KEY = PANEL_PREFIX + "default"
+
+
 @pytest.fixture(autouse=True)
 def _cleanup():
-    def _wipe():
-        s = SessionLocal()
-        try:
-            s.query(EdgePanelComposition).delete()
-            s.query(EdgePanelTemplate).delete()
-            s.commit()
-        finally:
-            s.close()
+    """Remove only this module's templates — see tests/_edge_panel_scope.py.
 
-    _wipe()
+    This replaced a `_wipe()` that deleted EVERY edge_panel_template row,
+    before and after every test, destroying the platform's two seeded
+    templates for every tenant in the database.
+    """
+    purge_edge_panel_scope(PANEL_PREFIX)
     yield
-    _wipe()
+    purge_edge_panel_scope(PANEL_PREFIX)
 
 
 @pytest.fixture
@@ -238,7 +244,7 @@ def test_tenant_token_rejected_on_tier2_create(client, ctx):
         headers=_tenant_headers(ctx),
         json={
             "scope": "platform_default",
-            "panel_key": "test",
+            "panel_key": PANEL_PREFIX + "test",
             "display_name": "Test",
             "pages": [],
             "canvas_config": {},
@@ -255,7 +261,7 @@ def test_platform_admin_lifecycle_templates(client, ctx):
         json={
             "scope": "platform_default",
             "vertical": None,
-            "panel_key": "default",
+            "panel_key": PANEL_KEY,
             "display_name": "Platform default",
             "pages": [_quick_actions_page()],
             "canvas_config": {},
@@ -270,7 +276,7 @@ def test_platform_admin_lifecycle_templates(client, ctx):
         f"{API_ROOT}/templates/{tid}", headers=_platform_headers(ctx)
     )
     assert g.status_code == 200
-    assert g.json()["panel_key"] == "default"
+    assert g.json()["panel_key"] == PANEL_KEY
 
     # List.
     lst = client.get(f"{API_ROOT}/templates", headers=_platform_headers(ctx))
@@ -303,7 +309,7 @@ def test_tier3_lazy_fork_lifecycle(client, ctx):
         headers=_platform_headers(ctx),
         json={
             "scope": "platform_default",
-            "panel_key": "default",
+            "panel_key": PANEL_KEY,
             "display_name": "Platform default",
             "pages": [_quick_actions_page()],
             "canvas_config": {},
@@ -350,7 +356,7 @@ def test_cross_tenant_tier3_rejected(client, ctx):
         headers=_platform_headers(ctx),
         json={
             "scope": "platform_default",
-            "panel_key": "default",
+            "panel_key": PANEL_KEY,
             "display_name": "Platform default",
             "pages": [_quick_actions_page()],
             "canvas_config": {},
@@ -377,7 +383,7 @@ def test_resolve_shape_and_provenance(client, ctx):
         json={
             "scope": "vertical_default",
             "vertical": "funeral_home",
-            "panel_key": "default",
+            "panel_key": PANEL_KEY,
             "display_name": "FH default",
             "pages": [_quick_actions_page()],
             "canvas_config": {},
@@ -388,12 +394,12 @@ def test_resolve_shape_and_provenance(client, ctx):
     # Tenant calls resolve scoped to their own tenant_id (auto-pin).
     rv = client.get(
         f"{API_ROOT}/resolve",
-        params={"panel_key": "default", "vertical": "funeral_home"},
+        params={"panel_key": PANEL_KEY, "vertical": "funeral_home"},
         headers=_tenant_headers(ctx),
     )
     assert rv.status_code == 200, rv.text
     body = rv.json()
-    assert body["panel_key"] == "default"
+    assert body["panel_key"] == PANEL_KEY
     assert body["template_scope"] == "vertical_default"
     assert body["template_vertical"] == "funeral_home"
     assert "sources" in body
@@ -405,7 +411,7 @@ def test_resolve_shape_and_provenance(client, ctx):
 def test_resolve_unknown_panel_key_404(client, ctx):
     rv = client.get(
         f"{API_ROOT}/resolve",
-        params={"panel_key": "nonexistent"},
+        params={"panel_key": PANEL_PREFIX + "nonexistent"},
         headers=_platform_headers(ctx),
     )
     assert rv.status_code == 404
@@ -417,7 +423,7 @@ def test_create_validation_422_on_bad_pages(client, ctx):
         headers=_platform_headers(ctx),
         json={
             "scope": "platform_default",
-            "panel_key": "bad",
+            "panel_key": PANEL_PREFIX + "bad",
             "display_name": "Bad",
             "pages": [
                 {
@@ -453,7 +459,7 @@ def test_create_scope_mismatch_422(client, ctx):
         json={
             "scope": "platform_default",
             "vertical": "funeral_home",  # invalid for platform_default
-            "panel_key": "bad",
+            "panel_key": PANEL_PREFIX + "bad",
             "display_name": "Bad",
             "pages": [],
             "canvas_config": {},
@@ -497,7 +503,7 @@ def test_reset_page_endpoint(client, ctx):
         headers=_platform_headers(ctx),
         json={
             "scope": "platform_default",
-            "panel_key": "default",
+            "panel_key": PANEL_KEY,
             "display_name": "Platform default",
             "pages": pages,
             "canvas_config": {},

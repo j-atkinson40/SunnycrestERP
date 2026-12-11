@@ -2,6 +2,239 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-10 — PLATFORM ROWS, THE EDGE-PANEL DELETER, AND THE DocumentsTab FLAKE'S REAL CAUSE
+
+  Three items of James's 2026-12-09 ruling. **PR `platform-rows-and-the-flake`.**
+
+  ### 1. The suite that deleted rows every company relies on
+
+  **Found immediately, and it was four suites, not one.** `test_edge_panel_r50`,
+  `test_edge_panel_inheritance_admin_api`, `test_edge_panel_inheritance_service`
+  and `test_edge_panel_user_override` each ran an `autouse` fixture whose
+  `_wipe()` did `s.query(EdgePanelTemplate).delete()` — ALL rows, before AND
+  after every test. The platform seeds exactly two (`vertical_default` ×
+  `funeral_home`/`manufacturing`, both `panel_key='default'`), so running any
+  one of those suites 404s `GET /api/v1/edge-panel/resolve` for every tenant in
+  the database. That is what broke the week-44 walk.
+
+  ⚠️ **DELETION WAS NOT THE WHOLE HAZARD, AND A NARROWER DELETE WOULD HAVE LEFT
+  THE DEFECT IN PLACE.** The suites created their fixtures at
+  `panel_key='default'` — the SAME tuple as the seeded rows — and
+  `create_template` DEACTIVATES the prior active row at a tuple before
+  inserting its successor. So "delete only the rows this test created" restores
+  the row count and the key set exactly and leaves the seeded template at
+  `is_active = false`: the endpoint still 404s, and a row-count check still
+  reports clean. **The fix therefore had to stop the suites writing at a seeded
+  row's tuple at all**, not just narrow their cleanup.
+
+  Each suite now owns a panel-key PREFIX (`eptest-r50-`, `eptest-admin-`,
+  `eptest-svc-`, `eptest-user-`) and `tests/_edge_panel_scope.py` purges by
+  prefix, compositions first (the FK is `ON DELETE RESTRICT`). Three further
+  consequences fell out, all measured rather than predicted:
+
+  · **Three service tests asserted `version == 1`**, which only holds on an
+    empty tuple — they failed at version 50 once residue accumulated. With
+    their own key the assertion holds by construction.
+  · **`test_list_with_filters` asserted `len(all_rows) == 3`** and now counts
+    only its own rows, because the seeded two legitimately remain.
+  · **A mechanical `panel_key="default"` → `PANEL_KEY` substitution missed the
+    cases a regex cannot see** — `panel_key` passed POSITIONALLY to
+    `_set_user_overrides` and `get_template_by_key` (12 sites), and the
+    `edge_panel_overrides` preference blob where the panel key is a DICT KEY (4
+    sites). Found by running, not by reading the diff. `"component_name":
+    "default"` (×3) and one opaque preferences round-trip payload are NOT panel
+    keys and were correctly left alone.
+
+  **All 62 tests across the four suites pass, and the two seeded templates
+  survive at version 1, still active.**
+
+  ### 2. The conftest guard — and what it found
+
+  `tests/_platform_rows.py` + a module-scoped autouse fixture in
+  `tests/conftest.py`. Fails with the module named.
+
+  ⚠️ **THE RULING'S LITERAL PREDICATE OVER-SELECTS BY A FACTOR OF THREE, SO THE
+  POPULATION IS DERIVED FROM THE FK CATALOGUE INSTEAD.** "No tenant column"
+  selects **111 of 530** tables, and ~70 of those are TRANSITIVELY
+  tenant-scoped: `sales_order_lines`, `invoice_lines`, `task_details`,
+  `quote_lines`, `payroll_week_lines` carry no tenant column and belong to a
+  tenant through their parent. Guarding them would fire on every suite that
+  writes an order. `_classify` walks the FK graph recursively — tenant-scoped =
+  has a tenant column, or IS `companies`, or has an FK to something
+  tenant-scoped — leaving **41 tables, 23 of them non-empty** on a seeded dev
+  database. Derived, so a new platform table is guarded the day it is created.
+
+  ⚠️ **PER-ROW, NOT A ROW COUNT, AND THE DIFFERENCE IS MEASURABLE.** A count is
+  satisfied by an equal-sized swap. The guard records each row's version
+  (`xmin`) keyed on primary key, so it separates two findings that are NOT the
+  same defect: a row that EXISTED and is now gone or altered (every tenant read
+  it) versus a row the module INSERTED and left behind. Collapsing them would
+  fire on a job-log insert as hard as on deleting a seeded template, which is
+  how a guard earns a reputation for noise and gets switched off.
+
+  ⚠️ **`xmin` RATHER THAN A ROW DIGEST, FOR A MEASURED REASON.** md5 over whole
+  rows cost **772ms** per snapshot — `widget_definitions.composition_blob` is
+  large JSON — and the guard pays it twice per module. `xmin` is **18ms cold,
+  4ms warm**. Stated caveat: it is a physical row version, so an UPDATE writing
+  identical values still bumps it. It over-reports, never under-reports.
+
+  ⚠️ **AND THE CLASSIFICATION QUERY WAS 25.5 SECONDS AGAINST
+  `information_schema`** (7,629 columns; those views are permission-filtered
+  joins). Rewritten against `pg_catalog`: **400ms**, same 41 tables — the
+  equality IS the control. Memoised per process, because eight controls plus a
+  per-module fixture would each have paid it. The guard's own test file went
+  **418s → 3s**.
+
+  **`platform_users` is deliberately OUT of scope** — `_platform_user_run_tripwire`
+  + `_platform_user_run_teardown` already own it at session scope, and seven
+  modules leak 3–11 rows each by that design. Two instruments disagreeing about
+  one table means the noisier one wins.
+
+  **THE SWEEP, WITH ITS DENOMINATOR: 457 of ~530 modules (79%)** before it was
+  stopped — the remaining `test_r*` onward is UNMEASURED, including the
+  widget-library and workflow-template suites. It named **13 modules**; after
+  excluding `platform_users`, **7 genuinely move platform rows**:
+
+      DESTROY   test_demo_artifact_focuses_seed     focus_cores, focus_templates
+                test_focus_compositions             focus_cores, focus_templates
+                test_map_accounting_content_r157    moc_job_ref
+                test_moc_workflow_mirrors           moc_job_ref
+      LITTER    test_admin_visual_editor_widgets    widget_definitions (8/run)
+                test_moc_fh_map                     focus_cores, focus_templates
+                test_moc_mfg_focuses_backport       focus_cores, focus_templates
+
+  Four of these carry the same delete-everything cleanup shape the edge-panel
+  suites had. **They are recorded in `_KNOWN_PLATFORM_OFFENDERS`, a RATCHET with
+  a ceiling test, not an exemption list** — a listed module may move rows in the
+  tables named and NO OTHER, so touching a new platform table fails even while
+  listed. CLAUDE.md §11: "green except for seven" is a channel that cannot
+  report an eighth. **Fixing these 7 is a separate pass; so is the unmeasured 21%.**
+
+  ⚠️ **THE FIRST VERSION OF THAT LIST RECORDED EXACT COUNTS AND WAS NOT
+  REPRODUCIBLE.** `test_map_accounting_content_r157` reported "moc_job_ref: 1
+  DELETED" on one run and "1 left behind" on the next — because the FIRST run
+  deleted those rows, so the second had none left to delete. That is
+  CLAUDE.md §11's "a gate that mutates shared state is not repeatable" arriving
+  inside the guard's own bookkeeping. The TABLE SET is the part stable across
+  starting states, so that is what is recorded.
+
+  ⚠️ **AND I READ MY OWN INSTRUMENT'S ZERO AND NEARLY BELIEVED IT.** Mid-sweep I
+  grepped the log for `PLATFORM ROW DRIFT` and got **0**, and reported 0 four
+  times. The message only prints in pytest's ERRORS section at the END of a
+  run; the live signal is a trailing `E` on each module's progress line, and
+  **13 were already there.** What caught it was not the grep but cross-checking
+  the guard against the world — `widget_definitions` read 58 against a baseline
+  of 50, growth the guard had supposedly not seen. An absence claim read through
+  a channel that has not reported yet is the §11 shape exactly.
+
+  **Eight controls** in `tests/test_platform_row_guard.py`, each reading a
+  NON-ZERO value: population at both edges · a DELETED pre-existing row · an
+  ALTERED pre-existing row (count and keys unchanged) · an added row reported as
+  litter and NOT destruction · an equal-sized swap reporting both · an unchanged
+  database reporting nothing · the ratchet ceiling · the exemption not shrinking
+  the watched surface. **Break-tested:** a count-only comparator turned the swap
+  control red and left the others green; a key-level digest turned the
+  in-place-update control red and left the others green.
+
+  ### 3. The DocumentsTab flake — cause found, and it was never slowness
+
+  **`DocumentsTab.test.tsx :: "Save fires documentBlocksService.update
+  immediately"`**, a `waitFor` timeout at ~1-in-3 full runs (STATE 2026-11-04).
+
+  **THE CAUSE.** `BlockConfigEditor` renders Save as
+  `disabled={!canEdit || !dirty || isSaving}`, and `dirty` is derived from the
+  `fieldDraft` state that the preceding `fireEvent.change` sets. Both tests
+  clicked Save in the SAME synchronous block as that change. **A click on a
+  disabled button runs no handler at all**, so whenever React had not yet
+  committed the state, the save never dispatched, `documentBlocksService.update`
+  was never called, and the `waitFor` burned its full 4000ms. That is why a
+  16ms test could fail on a timeout: it was never slow, it was clicking a dead
+  button.
+
+  ⚠️ **RAISING THE TIMEOUT COULD NOT HAVE FIXED IT, AND DID NOT.**
+  `asyncUtilTimeout: 4000` landed 2026-10-27 (`774546ce`); the flake was
+  measured again at 1-in-3 on 2026-11-04. No timeout helps when the dispatch
+  never happens.
+
+  **Both sites now wait for Save to become enabled** before clicking. **Two
+  sites, not one** — the sibling 46 lines down had the identical shape, found by
+  sweeping the file rather than the one failing line. `DocumentsTab.arc4b1b.test.tsx`
+  correctly awaits after each change and is not vulnerable.
+
+  **A deterministic control pins the mechanism**: a click on the disabled Save
+  dispatches nothing. **Break-tested** — dropping the `dirty` gate turns exactly
+  that control red and leaves the other 21 green. 22 tests pass.
+
+  ⚠️ **NOT REPRODUCED LOCALLY, WHICH IS STATED RATHER THAN GLOSSED.** 15 runs
+  in isolation, 10 runs of the inspector directory with shuffled order, 8 runs
+  under full 10-core saturation, and 3 full frontend suites (402 files / 5854
+  passed) — all clean. The cause is established by construction and by the
+  recorded signature matching it exactly, **not by a green run**, which per
+  CLAUDE.md is a baseline and not a confirmation.
+
+  ⚠️ **AND IT DOES NOT CLOSE THE `BindingPicker` SITES**, contrary to STATE
+  2026-11-04's hypothesis that one investigation would close all three with it.
+  Those fail with the trigger at `aria-expanded="false"`; the BindingPicker
+  trigger carries no `disabled` prop, so it is a different gate. They stay
+  quarantined as they were.
+
+  ⚠️ **MY FIRST 12 REPRODUCTION RUNS MEASURED NOTHING** — `--reporter=basic` is
+  not a valid reporter in this vitest, so all 12 exited 1 with no tests run and
+  an empty `Tests` line. Caught because 12 identical failures with no test
+  count is a run that never happened.
+
+  ### Also
+
+  **`focus-contrast`'s funeral-scheduling case now signs into `hopkins-fh`**
+  per the ruling — the Focus is FH-vertical and `walk-week44` is a
+  MANUFACTURING tenant, so that case had no vertical to open against. The spec
+  gained a per-case `slug` + an `fh_admin` identity
+  (`admin@hopkinsfh.example.com`, the synthetic `seed_fh_demo` admin). **That
+  case now passes in both colour schemes, 9 probes each — the first time it has
+  ever passed.**
+
+  ⚠️ **AND RUNNING IT FOUND THAT THE NINE `as: "admin"` CASES HAVE NEVER BEEN
+  ABLE TO SIGN IN.** `seed_week44_walkthrough` creates
+  `admin@week44.example.com` with its own `WALKTHROUGH_PASSWORD`
+  (`WalkThrough123!`); the spec's `admin` default was left pointing at testco's
+  published `TestAdmin123!` when that admin was added on 2026-12-10. Every one
+  of those cases landed back on `/login` and died in `waitForURL`.
+  ⚠️ **THE 2026-12-10 STATE ENTRY SAYS "Two identities now work — the payroll
+  user, and an admin the week-44 seed creates since today". THAT WAS FALSE WHEN
+  WRITTEN**, and it was inferred from the USER EXISTING rather than from a run —
+  the spec was NOT_YET_STAMPED, so nothing executed it to find out. A credential
+  that exists is not a credential that authenticates. [CORRECTED 2026-12-10.]
+
+  ⚠️ **THE SPEC ALSO COULD NOT RUN ON REAL DATA AND NEEDED HARDENING, which is
+  a separate defect from the tenant.** It tagged up to 40 leaf elements with
+  `data-contrast-probe` and then took one `locator(sel).screenshot()` each.
+  Against a live funeral-home kanban the board re-renders between the tagging
+  pass and the sixth screenshot, the tagged node is replaced, and the locator
+  never resolves — `locator.screenshot: Timeout 15000ms exceeded` waiting for
+  `[data-contrast-probe="6"]`. **A harness failure that looks exactly like a
+  measurement.** Now a coordinate clip taken from the box captured in the same
+  `evaluate` pass, so there is no selector to go stale. ⚠️ Clips do NOT scroll
+  into view the way `locator.screenshot` did, so probes are restricted to
+  elements fully inside the viewport — which broke `weekly-payroll` first with
+  "Clipped area is either empty or outside the resulting image", and is anyway
+  the right population for a spec whose question is what reaches the reader's
+  eye.
+
+  ⚠️ **AND THE SPEC ASSERTS NO CONTRAST RATIO AT ALL.** It photographs and logs
+  a probe count; the reader its own docstring names, `focus-contrast.mjs`, **does
+  not exist anywhere in the repository**. So the ruling's branch — "if it fails
+  on contrast, it stays failing" — CANNOT trigger in this spec as written: a
+  contrast regression cannot turn it red. It is a capture harness, and by
+  CLAUDE.md §11's test it is documentation rather than coverage for contrast.
+  Flagged rather than fixed; wiring an assertion is a ruling, not a cleanup.
+
+  **`tests/ci_gate.txt` holds 330 distinct test files**, not the 164 CLAUDE.md
+  §11 records. Four of the 13 drifting modules are inside it
+  (`test_map_accounting_content_r157`, `test_moc_fh_map`,
+  `test_moc_mfg_focuses_backport`, `test_moc_workflow_mirrors`), which is why
+  the ratchet rather than a hard fail was the only shippable shape today.
+
+
   ## 2026-12-08 — PAYROLL 6 PHASE 3: the note says which state the week is in
 
   **Two rules, not one stated twice** — the correction a Phase 0 report got
@@ -8236,7 +8469,7 @@ the other.
 
   **The predicates are read off the corpus, not invented.** All thirteen specs in `tests/local/` fill the sign-in form through `getByLabel(/email…)`; most also read a `PW_*EMAIL` default. Both are checked, so a spec signing in through a helper without the literal is still caught, and vice versa. ⚠️ **It is a LOWER BOUND**: a spec signing in by some third route would match neither. The membership failure therefore PRINTS its classification of every spec, so a misclassification is visible rather than silent, and `stamps nothing that neither signs in nor runs a seed` makes the rule a PARTITION — an entry cannot be added to paper over a predicate that has stopped seeing.
 
-  ⚠️ **2026-12-10 — `focus-contrast` IS DECLARED NOT-YET-STAMPED, WITH A CEILING THAT MAY ONLY SHRINK.** It opens eleven Focus types in two colour schemes. Two identities now work — the payroll user, and an admin the week-44 seed creates since today — but **`funeral-scheduling (kanban)` times out waiting for a URL that never comes: it is a funeral-home surface and both candidate tenants (`testco`, `walk-week44`) are `manufacturing`.** It was never stamped, so there is no evidence that case has ever passed. A stamp is a claim that a person watched it pass; the gap is named, reasoned and counted instead.
+  ⚠️ **2026-12-10 — `focus-contrast` IS DECLARED NOT-YET-STAMPED, WITH A CEILING THAT MAY ONLY SHRINK.** It opens eleven Focus types in two colour schemes. Two identities now work ⚠️ **[CORRECTED 2026-12-10 — THE ADMIN ONE DID NOT. The seed creates `admin@week44.example.com` with its own `WALKTHROUGH_PASSWORD`; the spec's admin default still read testco's `TestAdmin123!`, so all nine `as: "admin"` cases landed back on /login. This claim was inferred from the USER EXISTING, not from a run — the spec was NOT_YET_STAMPED, so nothing executed it. Fixed in `platform-rows-and-the-flake`.]** — the payroll user, and an admin the week-44 seed creates since today — but **`funeral-scheduling (kanban)` times out waiting for a URL that never comes: it is a funeral-home surface and both candidate tenants (`testco`, `walk-week44`) are `manufacturing`.** It was never stamped, so there is no evidence that case has ever passed. A stamp is a claim that a person watched it pass; the gap is named, reasoned and counted instead.
 
   ⚠️ **2026-12-10 — THE WEEK-44 SEED NOW CREATES AN ADMIN, BECAUSE A WALK NEEDS BOTH IDENTITIES.** `focus-contrast` opens nine of its eleven Focus types `as: "admin"`. While the seed wrote into `testco` it borrowed that tenant's `admin@testco.com`; on its own tenant there was no admin at all, so those cases signed in nowhere. ⚠️ `slug="admin"` AND `is_system=True` are what make it one — `permission_service` resolves the wildcard on exactly that pair, not on a permission row, so a role named "Admin" with every key listed would still not be an admin. Read off the resolver rather than guessed.
 
