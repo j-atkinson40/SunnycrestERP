@@ -108,6 +108,20 @@ the seed. It says so when the finding is already answered.
     }
   },
   {
+    "walk": "focus-contrast.spec.ts",
+    "what": "Contrast on every registered Focus, measured on LIVE elements inside the opened Focus core rather than from the token files, in both colour schemes booted (not toggled). Thirteen Focus types x light/dark. funeral-scheduling opens against the hopkins-fh demo tenant because it is an FH-vertical surface; the rest open against walk-week44.",
+    "verified_on": "2026-12-10",
+    "verified_at_commit": "37cc697e320e4ac319904f6197887fd4d5a25e92",
+    "fingerprints": {
+      "../backend/scripts/seed_fh_demo.py": "9742c72d7edacb725a992583515a0b36282342a93563f07c69f36141bf48dd00",
+      "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
+      "src/components/focus": "71427e9f64774c2163105596e7f0f5e646add99c08094d59068f1035b216771c",
+      "src/contexts/focus-registry.ts": "5b2dc08f89ea0320c18d278ddd24d6438662d584b9d8f81c0f22b54c2094314c",
+      "src/styles": "2ddb6861d5e4a9d710c3e40aac67d4155b500cf95e01041fe1d55e797801d196",
+      "tests/local/focus-contrast.spec.ts": "859a2a56208d78fe7cbd8214b54f7f1ec9c1daa2add4af694c3f78c7de96a49f"
+    }
+  },
+  {
     "walk": "grey-contrast.spec.ts",
     "what": "The three greys on all four surfaces in both modes, measured on LIVE elements inside the signed-in app rather than from the token files.",
     "verified_on": "2026-12-10",
@@ -246,8 +260,20 @@ the seed. It says so when the finding is already answered.
 
 ## Not walks, and deliberately not stamped
 
-`focus-contrast.spec.ts`, `grey-contrast.spec.ts` and `dark-mode-probe.spec.ts`
-are measurement harnesses, not walks: they photograph and measure rather than
-asserting a journey, and they are re-run when a token moves. The guard's
-membership check covers `*-walkthrough.spec.ts` only, which is the boundary it
-states rather than one a reader has to infer.
+⚠️ **[SUPERSEDED 2026-12-10 — ALL THREE ARE NOW STAMPED WALKS, AND THIS
+SECTION IS EMPTY.** The paragraph below is preserved because it was the live
+rule until James's 2026-12-10 ruling: *"Any Playwright spec that signs in or
+runs a seed is a walk and gets stamped (dark-mode-probe, focus-contrast,
+grey-contrast included). The membership test finds them by those behaviours,
+not the `*-walkthrough` suffix."* `dark-mode-probe` and `grey-contrast` were
+stamped that day; `focus-contrast` was declared NOT_YET_STAMPED because its
+`funeral-scheduling` case could not sign in anywhere, and it is stamped today
+now that it runs 26/26. **This section's claim outlived the rule it described
+by one ruling — it still read "deliberately not stamped" while two of the three
+carried stamps twelve lines above it.**]**
+
+> `focus-contrast.spec.ts`, `grey-contrast.spec.ts` and `dark-mode-probe.spec.ts`
+> are measurement harnesses, not walks: they photograph and measure rather than
+> asserting a journey, and they are re-run when a token moves. The guard's
+> membership check covers `*-walkthrough.spec.ts` only, which is the boundary it
+> states rather than one a reader has to infer.

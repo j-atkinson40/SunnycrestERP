@@ -119,16 +119,23 @@ export function fingerprintOf(relPath: string): string {
  *  ratcheting and rejects nothing (CLAUDE.md §11).
  */
 const NOT_YET_STAMPED: Record<string, string> = {
-  "focus-contrast.spec.ts":
-    "Opens eleven Focus types in two colour schemes. Two identities work — " +
-    "the payroll user and, since 2026-12-10, an admin the week-44 seed " +
-    "creates — but `funeral-scheduling (kanban)` times out waiting for a URL " +
-    "that never comes: it is a funeral-home surface and both candidate " +
-    "tenants (`testco`, `walk-week44`) are `manufacturing`. It was never " +
-    "stamped, so there is no evidence the case has ever passed. It needs a " +
-    "funeral_home tenant to sign into, or that case removed from its list.",
+  // ⚠️ EMPTY AS OF 2026-12-10, and it is meant to stay that way. The single
+  // entry was `focus-contrast.spec.ts`, declared unstamped because its
+  // `funeral-scheduling (kanban)` case timed out waiting for a URL that never
+  // came — it is a funeral-home surface and both candidate tenants were
+  // `manufacturing`. Ruled by James: sign that case into the hopkins-fh demo
+  // tenant. It now runs 26/26 (13 Focus types x two colour schemes) and is
+  // stamped in WALKS.md.
+  //
+  // ⚠️ Getting there needed two fixes the declaration had not identified. The
+  // nine `as: "admin"` cases had NEVER been able to sign in — the spec's admin
+  // password default still read testco's `TestAdmin123!` while the week-44
+  // seed creates that admin with its own `WalkThrough123!` — and the
+  // per-element `locator.screenshot()` loop detached mid-run against a live
+  // kanban. Both were invisible precisely BECAUSE the spec was unstamped:
+  // nothing ran it.
 }
-const NOT_YET_STAMPED_CEILING = 1
+const NOT_YET_STAMPED_CEILING = 0
 
 /** Every Playwright spec in the walks directory. */
 function allSpecs(): string[] {

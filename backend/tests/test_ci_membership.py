@@ -43,7 +43,29 @@ EXCLUDED = TESTS / "ci_excluded.txt"
 #: len(set(tests/**/test_*.py) - set(ci_gate.txt)) with this file in the gate.
 #: LOWER THIS when a file moves into the gate. NEVER RAISE IT — raising it is how a
 #: ratchet stops ratcheting, and the growth would then be invisible in the number.
-_EXCLUDED_CEILING = 291
+# ⚠️ 291 -> 287 on 2026-12-11: A NAMED EXCEPTION TO THE PARKED WIDENING
+# DECISION, ruled by James. Four files moved OUT of ci_excluded.txt and INTO
+# the gate:
+#
+#     tests/test_edge_panel_r50.py
+#     tests/test_edge_panel_inheritance_admin_api.py
+#     tests/test_edge_panel_inheritance_service.py
+#     tests/test_edge_panel_user_override.py
+#
+# ⚠️ WHY AN EXCEPTION RATHER THAN A WIDENING. Gate widening is parked (STATE
+# 2026-10-06) because the excluded list holds known failures and admitting them
+# wholesale would land a channel that cannot report a new one. These four are
+# the opposite case: they are the REGRESSION TESTS FOR THE DEFECT THEY WERE
+# JUST FIXED FOR — each used to delete every `edge_panel_templates` row,
+# destroying the platform's two seeded templates and 404ing
+# `/api/v1/edge-panel/resolve` for every tenant. James, 2026-12-11: "a narrow
+# exception to the parked 'don't widen the gate' decision makes sense" because
+# "they're the tests for this exact bug". Outside the gate, a regression to the
+# delete-everything fixture would not be caught anywhere.
+#
+# This does NOT reopen widening. The park stands; the next file still needs its
+# own reason.
+_EXCLUDED_CEILING = 287
 
 #: A top-level file and a NESTED one. The nested entry is the control on the
 #: enumeration bug described in the module docstring: a top-level-only glob finds the

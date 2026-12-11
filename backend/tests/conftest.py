@@ -361,3 +361,240 @@ _enable_fragment_strictness()
 
 
 pytest_plugins = ("tests._seeded_tenant",)
+
+
+# ── platform row drift ───────────────────────────────────────────────────
+#
+# Ruled 2026-12-09 (James): "platform-level tables (no tenant column) have the
+# same row count before and after every test module, failing loudly with the
+# module named."
+#
+# The prompting defect: four edge-panel suites each ran an autouse fixture that
+# did `s.query(EdgePanelTemplate).delete()` — ALL rows, before AND after every
+# test. Running any of them destroyed the platform's two seeded edge-panel
+# templates, which 404s `GET /api/v1/edge-panel/resolve` for every tenant in
+# the database and broke the week-44 walk-through. James, on tracing it: "A test
+# deleting rows every company relies on is the kind of thing that one day runs
+# somewhere it shouldn't."
+#
+# ⚠️ WHY THIS IS MODULE-SCOPED AND NOT SESSION-SCOPED. A session tripwire
+# reports that SOMETHING turned the rows over and cannot say what. The ruling
+# asked for the module named, which is the whole operational value: the four
+# suites above are indistinguishable in a session-level report and individually
+# obvious in a module-level one.
+#
+# ⚠️ THE GUARD FINGERPRINTS PRIMARY KEYS, NOT ONLY COUNTS — see
+# tests/_platform_rows.py for why a count alone is satisfied by an equal-sized
+# swap.
+#
+# BRIDGEABLE_ALLOW_PLATFORM_ROW_DRIFT=1 stands it down. That is for bisecting a
+# failure, not for a suite that cannot be made to clean up after itself.
+@pytest.fixture(scope="session")
+def _platform_tables():
+    from tests._platform_rows import platform_tables
+
+    return platform_tables()
+
+
+@pytest.fixture(scope="session")
+def _application_defaults_seeded():
+    """Boot the app ONCE so its own platform seeding is in every baseline.
+
+    ⚠️ WITHOUT THIS THE GUARD BLAMES WHICHEVER MODULE HAPPENS TO BOOT THE APP
+    FIRST. Bridgeable seeds platform-level defaults on startup — widget
+    definitions, safety training topics, workflow defaults, platform tax rates.
+    On a database with no seeds (which is exactly what CI has: migrations, then
+    pytest) those rows do not exist until some test constructs a TestClient,
+    and the module that happens to do it first gets charged with creating
+    them. Measured on CI run 48688379847:
+    `PLATFORM ROW DRIFT in test_documents_d4_signing: safety_training_topics:
+    12 left behind; widget_definitions: 42 left behind` — a module that has
+    nothing to do with either table and did nothing wrong.
+    ⚠️ It could not be seen locally, because a dev database already HAS those
+    rows from `seed_dev.sh`. The guard's environment could not contain the
+    defect (CLAUDE.md §11).
+
+    So the application's own defaults are established before any module takes
+    a baseline, and from then on they are part of the world rather than part of
+    anyone's diff. A test that DELETES one is still caught — that is the point.
+
+    Failures are swallowed deliberately: if the app cannot boot here, that is
+    for the suites that boot it to report, not for a guard's setup step.
+    """
+    try:
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+
+        with TestClient(app):
+            pass
+    except Exception:
+        pass
+    return True
+
+
+# ⚠️ TWO TABLES ARE DELIBERATELY OUT OF THIS GUARD'S SCOPE, each for its own
+# measured reason. Neither is "a module we gave up on" — they are tables where
+# a write is the system working.
+#
+# `platform_users` already has a better-targeted instrument two fixtures up:
+# `_platform_user_run_tripwire` plus `_platform_user_run_teardown`, which
+# delete this run's rows at SESSION end and fail if any survive. Per-module
+# leakage is therefore expected by design, and seven modules do it (3 to 11
+# rows each). Reporting it here would mean two instruments on one table
+# disagreeing about whether it is a defect, and the noisier one would win.
+#
+# `job_runs` is the SCHEDULER'S OWN RUN LOG — one row per job execution, with
+# a status that moves from running to success as the job finishes. It carries
+# no tenant column, so the FK walk classifies it as platform-level, but no
+# company reads another company's run records as configuration: appending to
+# it, and updating a row's status, is what triggering a job DOES. Measured
+# 2026-12-10: three gate modules trip on it and all three are innocent —
+# `test_capture_endpoints` (4 rows appended), `test_clean_run_does_not_park`
+# and `test_epd_ar_account_ar0` (1 row's status updated each).
+#
+# ⚠️ The `moc_job*` tables are NOT exempted on this reasoning even though they
+# are also job logs, because they were measured being DELETED rather than
+# appended, and a test that deletes another run's records is doing something
+# this guard should keep saying out loud. They stay in the ratchet below.
+_PLATFORM_GUARD_EXEMPT_TABLES: frozenset[str] = frozenset(
+    {"platform_users", "job_runs"}
+)
+
+# ⚠️ MODULES MEASURED TO MOVE PLATFORM ROWS, RECORDED BY TABLE.
+#
+# A RATCHET, not an exemption list: it may only shrink, and
+# test_platform_row_guard.py enforces the ceiling. A module listed here may
+# move rows in the tables named and in NO OTHER table — start touching a new
+# platform table and the guard fails even while you are listed.
+#
+# ⚠️ BY TABLE AND NOT BY ROW COUNT, WHICH WAS MEASURED AND NOT ASSUMED. The
+# first version of this list recorded exact findings ("moc_job_ref: 1
+# DELETED"). Re-running the same module reported "moc_job_ref: 1 left behind"
+# instead — because the FIRST run had deleted those rows, so the second run
+# had none left to delete and only inserted. These suites' direction and
+# magnitude depend on what the previous module left behind, which is
+# CLAUDE.md §11's "a gate that mutates shared state is not repeatable"
+# arriving inside the guard's own bookkeeping. The table set is the part that
+# is stable across starting states, so that is what is recorded.
+#
+# Measured 2026-12-10 by running each module alone against a seeded dev
+# database. The sweep that found them reached 457 of ~530 modules (79%) before
+# being stopped, so this is a FLOOR, not a complete inventory — test_r*
+# onward is unmeasured, including the widget-library and workflow-template
+# suites. An unmeasured offender fails loudly rather than slipping in, which
+# is the point: this list cannot grow silently, only noisily.
+#
+# These may only SHRINK. Fixing a module means deleting its line.
+# tests/_edge_panel_scope.py is the worked fix: give the suite its own key
+# space so it never writes at a seeded row's tuple, then delete only what it
+# created.
+_KNOWN_PLATFORM_OFFENDERS: dict[str, frozenset[str]] = {
+    # Destroy and/or litter focus_cores + focus_templates (the same
+    # delete-everything cleanup shape the edge-panel suites had).
+    "test_demo_artifact_focuses_seed": frozenset(
+        {"focus_cores", "focus_templates"}
+    ),
+    "test_focus_compositions": frozenset({"focus_cores", "focus_templates"}),
+    "test_moc_fh_map": frozenset({"focus_cores", "focus_templates"}),
+    "test_moc_mfg_focuses_backport": frozenset(
+        {"focus_cores", "focus_templates"}
+    ),
+    # moc_job_ref is an append-only job-reference log with no tenant column.
+    "test_map_accounting_content_r157": frozenset({"moc_job_ref"}),
+    "test_moc_workflow_mirrors": frozenset({"moc_job_ref"}),
+    # Leaves 8 composed widget definitions behind per run.
+    "test_admin_visual_editor_widgets": frozenset({"widget_definitions"}),
+    # ⚠️ ADDED 2026-12-11 FROM CI, AND THIS ONE MAY NOT BE A DEFECT AT ALL —
+    # it is listed because it is MEASURED, not because it is accused.
+    # `test_platform_tax_rates` runs the real `seed_platform_tax_rates` twice
+    # on purpose, and its own docstring argues the end state is correct:
+    # "that leaves the platform table populated, which is the correct end
+    # state everywhere — these rows are platform data with no tenant column,
+    # so they are not litter". On a no-seed database that reads as
+    # `platform_tax_rates: 81 left behind`; on CI's it read as `1 ALTERED`,
+    # which is the part I am NOT confident about — a left-behind rate EDIT
+    # would mean a later reader sees a doctored rate.
+    # ⚠️ So when this list is taken to zero, this entry needs a DECISION, not
+    # a reflex fix: either the module is legitimate and belongs in a declared
+    # seed-subject category, or the altered row needs cleaning up. Do not
+    # "fix" it without reading what it asserts.
+    "test_platform_tax_rates": frozenset({"platform_tax_rates"}),
+}
+
+
+@pytest.fixture(scope="module", autouse=True)
+def _platform_row_drift_guard(
+    request, _platform_tables, _application_defaults_seeded
+):
+    """Ruled 2026-12-09 (James): platform-level tables have the same rows
+    before and after every test module, failing loudly with the module named.
+
+    The prompting defect: four edge-panel suites each ran an autouse fixture
+    doing `s.query(EdgePanelTemplate).delete()` — ALL rows, before AND after
+    every test. `edge_panel_templates` is platform-level: the platform seeds
+    two rows and every tenant reads them. Running any one of those suites
+    deleted both, which 404s `GET /api/v1/edge-panel/resolve` for every tenant
+    and is what broke the week-44 walk-through. James: "A test deleting rows
+    every company relies on is the kind of thing that one day runs somewhere
+    it shouldn't."
+
+    Module-scoped rather than session-scoped because the ruling asked for the
+    module NAMED, and that is the whole operational value — the four suites are
+    indistinguishable in a session-level report.
+
+    BRIDGEABLE_ALLOW_PLATFORM_ROW_DRIFT=1 stands it down, for bisecting a
+    failure — not for a suite that cannot be made to clean up after itself.
+    """
+    from tests._platform_rows import describe_drift, row_map
+
+    if _platform_tables is None or os.environ.get(
+        "BRIDGEABLE_ALLOW_PLATFORM_ROW_DRIFT"
+    ):
+        yield
+        return
+
+    watched = [
+        (t, pk)
+        for (t, pk) in _platform_tables
+        if t not in _PLATFORM_GUARD_EXEMPT_TABLES
+    ]
+    before = row_map(watched)
+    yield
+    if before is None:
+        return
+    after = row_map(watched)
+    if after is None:
+        return
+
+    destroyed, added, touched = describe_drift(before, after)
+    if not touched:
+        return
+
+    module = getattr(request.module, "__name__", "<unknown module>")
+    short = module.rsplit(".", 1)[-1]
+    allowed = _KNOWN_PLATFORM_OFFENDERS.get(short, frozenset())
+    unrecorded = touched - allowed
+    if not unrecorded:
+        return
+
+    findings = "; ".join(p for p in (destroyed, added) if p)
+    note = (
+        f" This module is on the known-offender list for {sorted(allowed)}, "
+        f"but it also moved rows in {sorted(unrecorded)} — a NEW table is a "
+        "new finding, not a continuation."
+        if allowed
+        else ""
+    )
+    pytest.fail(
+        f"PLATFORM ROW DRIFT in {module}: {findings}.{note} "
+        "These tables carry no tenant column and hang off no tenant-scoped "
+        "parent — every company reads them and none of them owns a row, so "
+        "deleting, altering or leaving one changes the platform for every "
+        "tenant in the database. Four edge-panel suites did exactly this to "
+        "the two seeded edge-panel templates, which 404s the resolve endpoint "
+        "for everyone and broke the week-44 walk-through. Clean up only the "
+        "rows the test created, and write at keys no seed uses — see "
+        "tests/_edge_panel_scope.py for the worked fix.",
+        pytrace=False,
+    )

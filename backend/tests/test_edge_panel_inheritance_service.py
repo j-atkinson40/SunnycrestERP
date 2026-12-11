@@ -57,20 +57,26 @@ def db():
     s.close()
 
 
+from tests._edge_panel_scope import purge_edge_panel_scope
+
+# This module owns every edge-panel template at this prefix and writes
+# at no other key, so it never collides with the platform's seeded
+# rows (vertical_default / funeral_home|manufacturing / "default").
+PANEL_PREFIX = "eptest-svc-"
+PANEL_KEY = PANEL_PREFIX + "default"
+
+
 @pytest.fixture(autouse=True)
 def _cleanup():
-    def _wipe():
-        s = SessionLocal()
-        try:
-            s.query(EdgePanelComposition).delete()
-            s.query(EdgePanelTemplate).delete()
-            s.commit()
-        finally:
-            s.close()
+    """Remove only this module's templates — see tests/_edge_panel_scope.py.
 
-    _wipe()
+    This replaced a `_wipe()` that deleted EVERY edge_panel_template row,
+    before and after every test, destroying the platform's two seeded
+    templates for every tenant in the database.
+    """
+    purge_edge_panel_scope(PANEL_PREFIX)
     yield
-    _wipe()
+    purge_edge_panel_scope(PANEL_PREFIX)
 
 
 @pytest.fixture
@@ -190,7 +196,7 @@ def _page(
     }
 
 
-def _platform_template(db, *, panel_key="default") -> EdgePanelTemplate:
+def _platform_template(db, *, panel_key=PANEL_KEY) -> EdgePanelTemplate:
     pages = [
         _page(
             page_id="quick-actions",
@@ -236,7 +242,7 @@ def _vertical_template(db, *, vertical="funeral_home") -> EdgePanelTemplate:
         db,
         scope="vertical_default",
         vertical=vertical,
-        panel_key="default",
+        panel_key=PANEL_KEY,
         display_name=f"{vertical} default",
         description=None,
         pages=pages,
@@ -253,7 +259,7 @@ class TestEdgePanelTemplatesService:
         assert row.id
         assert row.scope == "platform_default"
         assert row.vertical is None
-        assert row.panel_key == "default"
+        assert row.panel_key == PANEL_KEY
         assert row.version == 1
         assert row.is_active is True
 
@@ -261,7 +267,7 @@ class TestEdgePanelTemplatesService:
         assert fetched is not None and fetched.id == row.id
 
         by_key = get_template_by_key(
-            db, "default", scope="platform_default", vertical=None
+            db, PANEL_KEY, scope="platform_default", vertical=None
         )
         assert by_key is not None and by_key.id == row.id
 
@@ -272,7 +278,7 @@ class TestEdgePanelTemplatesService:
             db,
             scope="platform_default",
             vertical=None,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             display_name="Platform default v2",
             description=None,
             pages=v1.pages,
@@ -300,18 +306,27 @@ class TestEdgePanelTemplatesService:
         # fields stay locked to the prior row.
         v1 = _platform_template(db)
         v2 = update_template(db, v1.id, display_name="x", updated_by=None)
-        assert v2.panel_key == "default"
+        assert v2.panel_key == PANEL_KEY
 
     def test_list_with_filters(self, db):
         _platform_template(db)
         _vertical_template(db, vertical="funeral_home")
         _vertical_template(db, vertical="manufacturing")
-        all_rows = list_templates(db)
+
+        # `list_templates` has no panel_key filter, and the platform's two
+        # seeded vertical_default templates are legitimately in the table —
+        # this suite no longer empties it. Count only this module's rows.
+        def _ours(rows):
+            return [r for r in rows if r.panel_key.startswith(PANEL_PREFIX)]
+
+        all_rows = _ours(list_templates(db))
         assert len(all_rows) == 3
-        platform_only = list_templates(db, scope="platform_default")
+        platform_only = _ours(list_templates(db, scope="platform_default"))
         assert len(platform_only) == 1
-        fh_only = list_templates(
-            db, scope="vertical_default", vertical="funeral_home"
+        fh_only = _ours(
+            list_templates(
+                db, scope="vertical_default", vertical="funeral_home"
+            )
         )
         assert len(fh_only) == 1
 
@@ -333,7 +348,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="platform_default",
                 vertical=None,
-                panel_key="bad",
+                panel_key=PANEL_PREFIX + "bad",
                 display_name="bad",
                 pages="not-a-list",  # type: ignore
             )
@@ -343,7 +358,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="platform_default",
                 vertical=None,
-                panel_key="bad",
+                panel_key=PANEL_PREFIX + "bad",
                 display_name="bad",
                 pages=[{"name": "X", "rows": []}],
             )
@@ -353,7 +368,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="platform_default",
                 vertical=None,
-                panel_key="bad",
+                panel_key=PANEL_PREFIX + "bad",
                 display_name="bad",
                 pages=[
                     {
@@ -384,7 +399,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="platform_default",
                 vertical=None,
-                panel_key="dup",
+                panel_key=PANEL_PREFIX + "dup",
                 display_name="dup",
                 pages=[
                     _page(
@@ -406,7 +421,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="platform_default",
                 vertical="funeral_home",  # invalid for platform_default
-                panel_key="bad",
+                panel_key=PANEL_PREFIX + "bad",
                 display_name="bad",
                 pages=[],
             )
@@ -415,7 +430,7 @@ class TestEdgePanelTemplatesService:
                 db,
                 scope="vertical_default",
                 vertical=None,  # missing
-                panel_key="bad",
+                panel_key=PANEL_PREFIX + "bad",
                 display_name="bad",
                 pages=[],
             )
@@ -587,7 +602,7 @@ class TestResolver:
     def test_platform_default_no_tenant_no_user(self, db):
         t = _platform_template(db)
         result = resolve_edge_panel(
-            db, panel_key="default", vertical=None, tenant_id=None
+            db, panel_key=PANEL_KEY, vertical=None, tenant_id=None
         )
         assert result.template_id == t.id
         assert result.template_scope == "platform_default"
@@ -601,7 +616,7 @@ class TestResolver:
         _platform_template(db)
         v_fh = _vertical_template(db, vertical="funeral_home")
         result = resolve_edge_panel(
-            db, panel_key="default", vertical="funeral_home"
+            db, panel_key=PANEL_KEY, vertical="funeral_home"
         )
         assert result.template_id == v_fh.id
         assert result.template_scope == "vertical_default"
@@ -611,7 +626,7 @@ class TestResolver:
         t = _vertical_template(db, vertical="funeral_home")
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -629,7 +644,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -651,7 +666,7 @@ class TestResolver:
             deltas={"additional_pages": [extra_page]},
         )
         result = resolve_edge_panel(
-            db, panel_key="default", tenant_id=tenant_company
+            db, panel_key=PANEL_KEY, tenant_id=tenant_company
         )
         assert [p["page_id"] for p in result.pages] == [
             "quick-actions",
@@ -668,7 +683,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -693,7 +708,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -729,7 +744,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -760,7 +775,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -796,7 +811,7 @@ class TestResolver:
             u = s.query(User).filter(User.id == tenant_user).first()
             u.preferences = {
                 "edge_panel_overrides": {
-                    "default": {
+                    PANEL_KEY: {
                         "page_overrides": {
                             "quick-actions": {
                                 "hidden_placement_ids": ["lbl-qa"]
@@ -811,7 +826,7 @@ class TestResolver:
             s.close()
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
             user_id=tenant_user,
@@ -842,7 +857,7 @@ class TestResolver:
             u = s.query(User).filter(User.id == tenant_user).first()
             u.preferences = {
                 "edge_panel_overrides": {
-                    "default": {"hidden_page_ids": ["tenant-extra"]}
+                    PANEL_KEY: {"hidden_page_ids": ["tenant-extra"]}
                 }
             }
             flag_modified(u, "preferences")
@@ -851,7 +866,7 @@ class TestResolver:
             s.close()
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             tenant_id=tenant_company,
             user_id=tenant_user,
         )
@@ -868,7 +883,7 @@ class TestResolver:
             u = s.query(User).filter(User.id == tenant_user).first()
             u.preferences = {
                 "edge_panel_overrides": {
-                    "default": {
+                    PANEL_KEY: {
                         "page_overrides": {
                             "no-such-page": {"hidden_placement_ids": []}
                         }
@@ -882,7 +897,7 @@ class TestResolver:
         # Should NOT raise — orphan dropped silently at debug.
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             tenant_id=tenant_company,
             user_id=tenant_user,
         )
@@ -911,13 +926,13 @@ class TestResolver:
             },
         )
         result = resolve_edge_panel(
-            db, panel_key="default", tenant_id=tenant_company
+            db, panel_key=PANEL_KEY, tenant_id=tenant_company
         )
         assert len(result.pages) == 1
 
     def test_edge_panel_template_not_found_raises(self, db):
         with pytest.raises(EdgePanelTemplateResolveError):
-            resolve_edge_panel(db, panel_key="nonexistent")
+            resolve_edge_panel(db, panel_key=PANEL_PREFIX + "nonexistent")
 
     def test_canvas_config_compose_template_plus_tenant(self, db, tenant_company):
         t = _vertical_template(db, vertical="funeral_home")
@@ -930,7 +945,7 @@ class TestResolver:
         )
         result = resolve_edge_panel(
             db,
-            panel_key="default",
+            panel_key=PANEL_KEY,
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
