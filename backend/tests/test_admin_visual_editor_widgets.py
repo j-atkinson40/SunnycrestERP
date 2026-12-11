@@ -36,6 +36,50 @@ def client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.fixture(autouse=True)
+def _purge_widgets_this_module_created():
+    """Delete only the widget_definitions rows this module created.
+
+    ⚠️ `widget_definitions` IS PLATFORM-LEVEL: no tenant column, no
+    tenant-scoped parent, and every company reads it. This suite POSTs new
+    widgets through the builder API and used to leave them — measured at 8 rows
+    per run, which is how a dev database reached 58 rows where the platform
+    seeds 42.
+
+    A SNAPSHOT DIFF is the right shape here and a private key prefix is NOT,
+    which is the opposite of the fix the edge-panel and focus suites needed.
+    Those wrote at a SEEDED key, so creating a row REPLACED the one the
+    platform's resolver reaches for and only owning a separate key space could
+    prevent it. These rows are new identities the builder mints
+    (`untitled-widget-N`); they displace nothing, so removing exactly what
+    appeared is sufficient and keeps the suite testing the real endpoint with
+    the real id generator.
+    """
+    from app.database import SessionLocal
+    from app.models.widget_definition import WidgetDefinition
+
+    def _ids() -> set[str]:
+        s = SessionLocal()
+        try:
+            return {row[0] for row in s.query(WidgetDefinition.id).all()}
+        finally:
+            s.close()
+
+    before = _ids()
+    yield
+    created = _ids() - before
+    if not created:
+        return
+    s = SessionLocal()
+    try:
+        s.query(WidgetDefinition).filter(
+            WidgetDefinition.id.in_(created)
+        ).delete(synchronize_session=False)
+        s.commit()
+    finally:
+        s.close()
+
+
 def _make_ctx() -> dict:
     """Seed a platform admin + tenant admin; return both tokens."""
     from app.core.security import create_access_token

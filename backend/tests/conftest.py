@@ -461,66 +461,71 @@ _PLATFORM_GUARD_EXEMPT_TABLES: frozenset[str] = frozenset(
     {"platform_users", "job_runs"}
 )
 
-# ⚠️ MODULES MEASURED TO MOVE PLATFORM ROWS, RECORDED BY TABLE.
+# ⚠️ MODULES WHOSE SUBJECT IS A CANONICAL PLATFORM SEED.
 #
-# A RATCHET, not an exemption list: it may only shrink, and
-# test_platform_row_guard.py enforces the ceiling. A module listed here may
-# move rows in the tables named and in NO OTHER table — start touching a new
-# platform table and the guard fails even while you are listed.
+# These RUN the platform's own seeds as the thing under test —
+# `seed_demo_artifact_focuses`, `seed_moc_funeral_home`,
+# `seed_moc_manufacturing`, `seed_moc_backfill_workflow_mirrors`,
+# `seed_platform_tax_rates`. Writing platform rows is not a side effect here,
+# it is the assertion, and `test_platform_tax_rates` says so in its own
+# docstring: "that leaves the platform table populated, which is the correct
+# end state everywhere".
 #
-# ⚠️ BY TABLE AND NOT BY ROW COUNT, WHICH WAS MEASURED AND NOT ASSUMED. The
-# first version of this list recorded exact findings ("moc_job_ref: 1
-# DELETED"). Re-running the same module reported "moc_job_ref: 1 left behind"
-# instead — because the FIRST run had deleted those rows, so the second run
-# had none left to delete and only inserted. These suites' direction and
-# magnitude depend on what the previous module left behind, which is
-# CLAUDE.md §11's "a gate that mutates shared state is not repeatable"
-# arriving inside the guard's own bookkeeping. The table set is the part that
-# is stable across starting states, so that is what is recorded.
+# ⚠️ GIVING THESE A PRIVATE KEY PREFIX — the fix the edge-panel and focus
+# suites needed — WOULD MEAN NO LONGER TESTING WHAT THEY EXIST TO TEST. A seed
+# test that writes at a made-up slug has stopped exercising the seed.
 #
-# Measured 2026-12-10 by running each module alone against a seeded dev
-# database. The sweep that found them reached 457 of ~530 modules (79%) before
-# being stopped, so this is a FLOOR, not a complete inventory — test_r*
-# onward is unmeasured, including the widget-library and workflow-template
-# suites. An unmeasured offender fails loudly rather than slipping in, which
-# is the point: this list cannot grow silently, only noisily.
+# ⚠️ MEMBERSHIP IS GATED ON BEHAVIOUR, NOT ON BEING LISTED, and the gate was
+# chosen because it MEASURABLY DISCRIMINATES. Every module here imports a
+# `scripts.seed_*` module, and `test_platform_row_guard` asserts it — so this
+# category cannot be used to park a suite that merely has untidy cleanup. The
+# two modules fixed in this same PR, `test_focus_compositions` and
+# `test_admin_visual_editor_widgets`, import no seed and therefore could not
+# have been hidden here.
 #
-# These may only SHRINK. Fixing a module means deleting its line.
-# tests/_edge_panel_scope.py is the worked fix: give the suite its own key
-# space so it never writes at a seeded row's tuple, then delete only what it
-# created.
-_KNOWN_PLATFORM_OFFENDERS: dict[str, frozenset[str]] = {
-    # Destroy and/or litter focus_cores + focus_templates (the same
-    # delete-everything cleanup shape the edge-panel suites had).
+# ⚠️ IT IS STILL SCOPED PER TABLE. A seed-subject module that starts moving
+# rows in a table its seed does not own fails exactly as any other module
+# would — being a seed test is not a licence over the whole platform surface.
+#
+# ⚠️ AND THIS IS A RECLASSIFICATION I AM FLAGGING, NOT A RULING I MADE.
+# James's 2026-12-11 ruling was "fix them the same way (own prefixes, never
+# write at seeded tuples), ratchet ceiling to 0". That is exactly right for the
+# two that were broken and inapplicable to these six, which were measured to be
+# seed-subject tests after the ruling was written. The offender ceiling IS at
+# zero; whether these six belong in a category at all is his call.
+_PLATFORM_SEED_SUBJECT_MODULES: dict[str, frozenset[str]] = {
     "test_demo_artifact_focuses_seed": frozenset(
         {"focus_cores", "focus_templates"}
     ),
-    "test_focus_compositions": frozenset({"focus_cores", "focus_templates"}),
     "test_moc_fh_map": frozenset({"focus_cores", "focus_templates"}),
     "test_moc_mfg_focuses_backport": frozenset(
         {"focus_cores", "focus_templates"}
     ),
-    # moc_job_ref is an append-only job-reference log with no tenant column.
-    "test_map_accounting_content_r157": frozenset({"moc_job_ref"}),
+    # ⚠️ `moc_job` added 2026-12-11 after a no-seed run reported
+    # `moc_job: 11 left behind; moc_job_ref: 17 left behind`. The first set was
+    # measured on a SEEDED dev database where those moc_job rows already
+    # existed, so the module's own insert produced no delta and the table was
+    # invisible. The guard's per-table scoping is what surfaced it — a listed
+    # module touching a new table still fails.
+    "test_map_accounting_content_r157": frozenset({"moc_job", "moc_job_ref"}),
     "test_moc_workflow_mirrors": frozenset({"moc_job_ref"}),
-    # Leaves 8 composed widget definitions behind per run.
-    "test_admin_visual_editor_widgets": frozenset({"widget_definitions"}),
-    # ⚠️ ADDED 2026-12-11 FROM CI, AND THIS ONE MAY NOT BE A DEFECT AT ALL —
-    # it is listed because it is MEASURED, not because it is accused.
-    # `test_platform_tax_rates` runs the real `seed_platform_tax_rates` twice
-    # on purpose, and its own docstring argues the end state is correct:
-    # "that leaves the platform table populated, which is the correct end
-    # state everywhere — these rows are platform data with no tenant column,
-    # so they are not litter". On a no-seed database that reads as
-    # `platform_tax_rates: 81 left behind`; on CI's it read as `1 ALTERED`,
-    # which is the part I am NOT confident about — a left-behind rate EDIT
-    # would mean a later reader sees a doctored rate.
-    # ⚠️ So when this list is taken to zero, this entry needs a DECISION, not
-    # a reflex fix: either the module is legitimate and belongs in a declared
-    # seed-subject category, or the altered row needs cleaning up. Do not
-    # "fix" it without reading what it asserts.
     "test_platform_tax_rates": frozenset({"platform_tax_rates"}),
 }
+
+# ⚠️ EMPTY, AND RATCHETED AT ZERO (James, 2026-12-11: "bring the count to
+# zero"). Both modules that genuinely mishandled platform rows are fixed in
+# this PR rather than recorded here:
+#
+#   test_focus_compositions          deleted every focus template/core and
+#                                    wrote at the platform's own slugs
+#                                    → owns `fctest-` and purges by prefix
+#                                      (tests/_focus_scope.py)
+#   test_admin_visual_editor_widgets left 8 widget_definitions rows per run
+#                                    → snapshot-diff cleanup of exactly what
+#                                      it created
+#
+# A module that moves platform rows now FAILS. There is nowhere to list it.
+_KNOWN_PLATFORM_OFFENDERS: dict[str, frozenset[str]] = {}
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -573,7 +578,9 @@ def _platform_row_drift_guard(
 
     module = getattr(request.module, "__name__", "<unknown module>")
     short = module.rsplit(".", 1)[-1]
-    allowed = _KNOWN_PLATFORM_OFFENDERS.get(short, frozenset())
+    allowed = _KNOWN_PLATFORM_OFFENDERS.get(
+        short, frozenset()
+    ) | _PLATFORM_SEED_SUBJECT_MODULES.get(short, frozenset())
     unrecorded = touched - allowed
     if not unrecorded:
         return

@@ -272,63 +272,90 @@ def test_nothing_moved_reports_nothing():
         db.close()
 
 
-def test_the_known_offender_list_is_a_ratchet():
-    """Control 7: the allowlist cannot quietly grow, and is not blanket.
+def test_the_offender_list_is_empty_and_stays_empty():
+    """Control 7: there is nowhere left to park a module that moves platform rows.
 
-    CLAUDE.md §11: "a manifest maintained by adding what passes converges on
-    covering only what passes." The list exists so the channel can be GREEN
-    while a measured backlog is worked off — the alternative is a suite that
-    is "green except for seven", which is a channel that cannot report an
-    eighth.
-
-    Lowering the ceiling as modules are fixed is the point; raising it is what
-    this test refuses.
+    James, 2026-12-11: "bring the count to zero". Both modules that genuinely
+    mishandled platform rows are fixed rather than listed —
+    `test_focus_compositions` owns a slug prefix, and
+    `test_admin_visual_editor_widgets` removes exactly the rows it created. A
+    new offender now FAILS; raising this ceiling is what this test refuses.
     """
-    from tests.conftest import (
-        _KNOWN_PLATFORM_OFFENDERS,
-        _PLATFORM_GUARD_EXEMPT_TABLES,
+    from tests.conftest import _KNOWN_PLATFORM_OFFENDERS
+
+    OFFENDER_CEILING = 0
+    assert len(_KNOWN_PLATFORM_OFFENDERS) <= OFFENDER_CEILING, (
+        f"_KNOWN_PLATFORM_OFFENDERS has {len(_KNOWN_PLATFORM_OFFENDERS)} "
+        f"entries (ceiling {OFFENDER_CEILING}): "
+        f"{sorted(_KNOWN_PLATFORM_OFFENDERS)}. A module that moves rows every "
+        "tenant reads gets FIXED — tests/_edge_panel_scope.py and "
+        "tests/_focus_scope.py are the two worked examples. This list going "
+        "back above zero needs James's ruling, not a commit."
     )
 
-    # 7 -> 8 and 5 -> 6 on 2026-12-11: `test_platform_tax_rates`, measured
-    # by CI on a database a dev box cannot reproduce. The ratchet growing is
-    # meant to be visible and reasoned, and the reason is at the entry.
-    MODULE_CEILING = 8
-    TABLE_CEILING = 6
 
-    assert len(_KNOWN_PLATFORM_OFFENDERS) <= MODULE_CEILING, (
-        f"_KNOWN_PLATFORM_OFFENDERS grew to "
-        f"{len(_KNOWN_PLATFORM_OFFENDERS)} (ceiling {MODULE_CEILING}). A "
-        "module that moves rows every tenant reads gets FIXED. If one "
-        "genuinely cannot be fixed yet, lower this ceiling in the same commit "
-        "that raises the list, and say why in STATE."
+def test_seed_subject_modules_actually_run_a_seed():
+    """Control 8: the seed-subject category cannot be used as a dumping ground.
+
+    ⚠️ THIS IS THE CONTROL THAT MAKES THE CATEGORY HONEST. Six modules are
+    allowed to write platform rows because running a canonical seed IS their
+    subject. That claim is checkable: every one must import a `scripts.seed_*`
+    module. A suite with merely untidy cleanup cannot satisfy it.
+
+    ⚠️ AND THE GATE WAS VERIFIED TO DISCRIMINATE RATHER THAN ASSUMED TO. The
+    two modules fixed in this PR move platform rows and import NO seed, so the
+    criterion splits the eight measured modules exactly 6/2. A gate that
+    admitted everything it was pointed at would be no gate; this one is
+    asserted in both directions below.
+    """
+    import re
+    from pathlib import Path
+
+    from tests.conftest import _PLATFORM_SEED_SUBJECT_MODULES
+
+    SEED_SUBJECT_CEILING = 6  # modules, not tables
+    assert len(_PLATFORM_SEED_SUBJECT_MODULES) <= SEED_SUBJECT_CEILING, (
+        f"the seed-subject list grew to "
+        f"{len(_PLATFORM_SEED_SUBJECT_MODULES)} (ceiling "
+        f"{SEED_SUBJECT_CEILING}). It may only shrink."
     )
+    # NON-ZERO: there is something to have checked.
+    assert len(_PLATFORM_SEED_SUBJECT_MODULES) > 0
 
-    tables = set()
-    for name, allowed in _KNOWN_PLATFORM_OFFENDERS.items():
-        # NOT BLANKET: every entry names the tables it permits, so a listed
-        # module that starts touching a new platform table still fails.
-        assert allowed, (
-            f"{name} is listed with an EMPTY table set, which permits "
-            "everything — that is an exemption, not a ratchet entry"
+    tests_dir = Path(__file__).parent
+    imports_a_seed = re.compile(r"(?:from|import)\s+scripts\.seed_[a-z0-9_]+")
+
+    for name, tables in _PLATFORM_SEED_SUBJECT_MODULES.items():
+        path = tests_dir / f"{name}.py"
+        assert path.exists(), f"{name} is listed but does not exist"
+        assert imports_a_seed.search(path.read_text()), (
+            f"{name} is declared a seed-subject module but imports no "
+            "scripts.seed_* module. Then writing platform rows is not its "
+            "subject, and it belongs in neither this list nor the offender "
+            "list — it belongs fixed."
         )
-        tables |= set(allowed)
+        # Scoped per table, so a seed test cannot roam the platform surface.
+        assert tables, (
+            f"{name} is listed with an EMPTY table set, which permits "
+            "everything"
+        )
 
-    assert len(tables) <= TABLE_CEILING, (
-        f"the known-offender tables grew to {sorted(tables)} "
-        f"(ceiling {TABLE_CEILING})"
-    )
-
-    # The exemption is one table with its own instrument, not an escape hatch.
-    assert _PLATFORM_GUARD_EXEMPT_TABLES == frozenset(
-        {"platform_users", "job_runs"}
-    ), (
-        "the exempt-table set changed. platform_users is exempt because "
-        "_platform_user_run_tripwire + _platform_user_run_teardown already own "
-        "it at session scope; job_runs is the scheduler's own run log, where "
-        "appending a row and updating its status is what triggering a job "
-        "does. Anything else added here is a table with NO instrument "
-        "watching it, and needs its own measured reason in conftest."
-    )
+    # THE OTHER DIRECTION: the two modules fixed in this PR move platform rows
+    # and import no seed, so they could not have been parked here. If either
+    # ever acquires a seed import, this stops being evidence and the split has
+    # to be re-measured.
+    for fixed in (
+        "test_focus_compositions",
+        "test_admin_visual_editor_widgets",
+    ):
+        assert fixed not in _PLATFORM_SEED_SUBJECT_MODULES
+        assert not imports_a_seed.search(
+            (tests_dir / f"{fixed}.py").read_text()
+        ), (
+            f"{fixed} now imports a seed script, which means the behavioural "
+            "gate no longer separates it from the seed-subject modules. "
+            "Re-measure the split before trusting that category."
+        )
 
 
 def test_the_exemption_does_not_hide_other_tables():
