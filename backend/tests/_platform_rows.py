@@ -27,8 +27,8 @@ records under "a check whose condition can be satisfied by the damage it
 detects" (measured there at 430 of 435 companies turned over inside a run that
 reported clean). So the guard records a digest PER ROW, keyed on primary key.
 
-⚠️ AND IT DETECTS AN ALTERATION, NOT JUST A KEY APPEARING OR VANISHING, because
-the worst case measured here does not change a key. The edge-panel suites created a template at
+⚠️ AND IT DETECTS A CHANGE OF VALUES, NOT JUST A KEY APPEARING OR VANISHING,
+because the worst case measured here does not change a key. The edge-panel suites created a template at
 the SAME (scope, vertical, panel_key) tuple as a seeded one, and
 ``create_template`` deactivates the prior row at that tuple. A cleanup that
 deleted only the rows the test created would therefore restore the row count and
@@ -124,21 +124,29 @@ def _row_map_sql(tables: list[tuple[str, str | None]]) -> text:
     parts = []
     for i, (table, pk_cols) in enumerate(tables):
         key = f"ROW({pk_cols})::text" if pk_cols else f"{table}::text"
-        # ⚠️ `xmin`, not md5 of the row. The row's transaction id changes on any
-        # UPDATE, so it detects an in-place edit without materialising the row
-        # as text — md5 over whole rows measured 772ms because tables like
-        # `widget_definitions` carry large JSON blobs (`composition_blob`),
-        # and the guard pays that twice per test module.
+        # ⚠️ md5 OF THE ROW'S VALUES, NOT `xmin`. THE FIRST VERSION USED xmin
+        # AND CI SHOWED WHY THAT WAS WRONG.
         #
-        # ⚠️ THE CAVEAT, STATED: xmin is a physical row version, not a value
-        # hash. An UPDATE that writes identical values still bumps it, so the
-        # guard can report an ALTERED row whose values are unchanged — a false
-        # positive in the safe direction (it over-reports, never under-reports
-        # a real edit). It is only meaningful WITHIN one session, which is
-        # exactly the window compared here; a VACUUM FREEZE between the two
-        # snapshots could reset it, which would also only over-report.
+        # xmin is a physical row version: an UPDATE bumps it even when it
+        # writes identical values. The guard's own docstring declared that as
+        # over-reporting "in the safe direction", which was true and much too
+        # comfortable — the application RE-SEEDS its own platform defaults on
+        # every startup (`Workflow defaults: {... 'updated': 36 ...}`), so an
+        # idempotent no-change re-seed registered as damage. Measured on CI
+        # run 48688379847: `widget_definitions: 42 ALTERED` reported against
+        # six unrelated modules, plus `platform_tax_rates: 1 ALTERED` and
+        # `safety_training_topics: 12 left behind`. Every one of them innocent.
+        #
+        # A VALUE digest is silent on a re-seed that changes nothing, which is
+        # the only reading that distinguishes "the app reasserted its defaults"
+        # from "a test altered a row every tenant reads".
+        #
+        # ⚠️ AND IT IS NOT EXPENSIVE — the 772ms figure that justified xmin was
+        # a COLD measurement. Warm, over 640 rows in 41 tables, the md5 union
+        # is ~160ms against xmin's ~40ms: roughly two minutes across a 330-file
+        # gate, for a signal that does not cry wolf.
         parts.append(
-            f"SELECT '{table}' AS t, {key} AS pk, xmin::text AS d "
+            f"SELECT '{table}' AS t, {key} AS pk, md5({table}::text) AS d "
             f"FROM {table}"
         )
     return text(" UNION ALL ".join(parts))

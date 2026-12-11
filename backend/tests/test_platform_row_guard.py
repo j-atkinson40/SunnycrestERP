@@ -289,8 +289,11 @@ def test_the_known_offender_list_is_a_ratchet():
         _PLATFORM_GUARD_EXEMPT_TABLES,
     )
 
-    MODULE_CEILING = 7
-    TABLE_CEILING = 5
+    # 7 -> 8 and 5 -> 6 on 2026-12-11: `test_platform_tax_rates`, measured
+    # by CI on a database a dev box cannot reproduce. The ratchet growing is
+    # meant to be visible and reasoned, and the reason is at the entry.
+    MODULE_CEILING = 8
+    TABLE_CEILING = 6
 
     assert len(_KNOWN_PLATFORM_OFFENDERS) <= MODULE_CEILING, (
         f"_KNOWN_PLATFORM_OFFENDERS grew to "

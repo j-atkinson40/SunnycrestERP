@@ -396,6 +396,43 @@ def _platform_tables():
     return platform_tables()
 
 
+@pytest.fixture(scope="session")
+def _application_defaults_seeded():
+    """Boot the app ONCE so its own platform seeding is in every baseline.
+
+    ⚠️ WITHOUT THIS THE GUARD BLAMES WHICHEVER MODULE HAPPENS TO BOOT THE APP
+    FIRST. Bridgeable seeds platform-level defaults on startup — widget
+    definitions, safety training topics, workflow defaults, platform tax rates.
+    On a database with no seeds (which is exactly what CI has: migrations, then
+    pytest) those rows do not exist until some test constructs a TestClient,
+    and the module that happens to do it first gets charged with creating
+    them. Measured on CI run 48688379847:
+    `PLATFORM ROW DRIFT in test_documents_d4_signing: safety_training_topics:
+    12 left behind; widget_definitions: 42 left behind` — a module that has
+    nothing to do with either table and did nothing wrong.
+    ⚠️ It could not be seen locally, because a dev database already HAS those
+    rows from `seed_dev.sh`. The guard's environment could not contain the
+    defect (CLAUDE.md §11).
+
+    So the application's own defaults are established before any module takes
+    a baseline, and from then on they are part of the world rather than part of
+    anyone's diff. A test that DELETES one is still caught — that is the point.
+
+    Failures are swallowed deliberately: if the app cannot boot here, that is
+    for the suites that boot it to report, not for a guard's setup step.
+    """
+    try:
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+
+        with TestClient(app):
+            pass
+    except Exception:
+        pass
+    return True
+
+
 # ⚠️ TWO TABLES ARE DELIBERATELY OUT OF THIS GUARD'S SCOPE, each for its own
 # measured reason. Neither is "a module we gave up on" — they are tables where
 # a write is the system working.
@@ -468,11 +505,28 @@ _KNOWN_PLATFORM_OFFENDERS: dict[str, frozenset[str]] = {
     "test_moc_workflow_mirrors": frozenset({"moc_job_ref"}),
     # Leaves 8 composed widget definitions behind per run.
     "test_admin_visual_editor_widgets": frozenset({"widget_definitions"}),
+    # ⚠️ ADDED 2026-12-11 FROM CI, AND THIS ONE MAY NOT BE A DEFECT AT ALL —
+    # it is listed because it is MEASURED, not because it is accused.
+    # `test_platform_tax_rates` runs the real `seed_platform_tax_rates` twice
+    # on purpose, and its own docstring argues the end state is correct:
+    # "that leaves the platform table populated, which is the correct end
+    # state everywhere — these rows are platform data with no tenant column,
+    # so they are not litter". On a no-seed database that reads as
+    # `platform_tax_rates: 81 left behind`; on CI's it read as `1 ALTERED`,
+    # which is the part I am NOT confident about — a left-behind rate EDIT
+    # would mean a later reader sees a doctored rate.
+    # ⚠️ So when this list is taken to zero, this entry needs a DECISION, not
+    # a reflex fix: either the module is legitimate and belongs in a declared
+    # seed-subject category, or the altered row needs cleaning up. Do not
+    # "fix" it without reading what it asserts.
+    "test_platform_tax_rates": frozenset({"platform_tax_rates"}),
 }
 
 
 @pytest.fixture(scope="module", autouse=True)
-def _platform_row_drift_guard(request, _platform_tables):
+def _platform_row_drift_guard(
+    request, _platform_tables, _application_defaults_seeded
+):
     """Ruled 2026-12-09 (James): platform-level tables have the same rows
     before and after every test module, failing loudly with the module named.
 

@@ -119,10 +119,6 @@ tests/test_documents_d6_lint.py
 tests/test_documents_d7_lint.py
 tests/test_documents_template_loader_resolve_sources.py
 tests/test_draft_invoice_system_actor.py
-tests/test_edge_panel_inheritance_admin_api.py
-tests/test_edge_panel_inheritance_service.py
-tests/test_edge_panel_r50.py
-tests/test_edge_panel_user_override.py
 tests/test_email_primitive_foundation.py
 tests/test_email_primitive_step2.py
 tests/test_email_primitive_step3.py

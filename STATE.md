@@ -2,6 +2,95 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-11 — THE PLATFORM-ROW GUARD WENT RED IN CI, AND CI WAS RIGHT
+
+  **PR #76, second pass.** The guard landed green on a dev box and failed the
+  backend gate: **5734 passed, 0 failed, 10 ERRORS — every one of them mine.**
+  Nothing else in the gate was red, which made the attribution unambiguous.
+
+  ⚠️ **TWO DEFECTS, AND NEITHER COULD EXIST ON A DEV DATABASE.** This is
+  CLAUDE.md §11's "before concluding a gate would have caught something, check
+  its environment can contain it", arriving from the other direction: my
+  environment could not contain the defect, so local green was uninformative.
+
+  **(a) `xmin` COUNTED AN IDEMPOTENT RE-SEED AS DAMAGE.** The helper used the
+  physical row version, and its own docstring called that "over-reporting in the
+  safe direction" — true, and far too comfortable. Bridgeable RE-SEEDS its own
+  platform defaults on every app startup (`Workflow defaults: {… 'updated': 36
+  …}`), so a re-seed that changed nothing bumped `xmin` on every row it touched.
+  Measured on run `48688379847`: **`widget_definitions: 42 ALTERED` against six
+  unrelated modules**, plus `platform_tax_rates: 1 ALTERED`. All innocent.
+  Now an **md5 of the row's VALUES** — silent when a re-seed changes nothing,
+  which is the only reading that separates "the app reasserted its defaults"
+  from "a test altered a row every tenant reads".
+  ⚠️ **AND THE 772ms THAT JUSTIFIED `xmin` WAS A COLD MEASUREMENT.** Warm, the
+  md5 union is ~160ms against ~40ms — about two minutes across a 330-file gate.
+  The figure that drove the design decision was never re-derived warm, which is
+  §11's bounded-read shape wearing a stopwatch.
+
+  **(b) THE GUARD BLAMED WHICHEVER MODULE BOOTED THE APP FIRST.** On a database
+  with no seeds — exactly what CI has — widget definitions, safety training
+  topics and workflow defaults do not exist until some test constructs a
+  `TestClient`. `PLATFORM ROW DRIFT in test_documents_d4_signing:
+  safety_training_topics: 12 left behind; widget_definitions: 42 left behind` —
+  a module with nothing to do with either table, which did nothing wrong. A new
+  session fixture boots the app ONCE so the platform's own defaults are
+  established before any module takes a baseline. A test that DELETES one is
+  still caught; that is the whole point.
+
+  **VERIFIED WHERE IT MATTERS.** A scratch `bridgeable_ci_sim` database was
+  created and migrated with **no seeds** (530 tables, head
+  `r244_payroll_hours_questions`), and the ten CI-flagged modules plus the four
+  newly-gated edge-panel suites plus the guard's own controls run there:
+  **278 passed, 0 failed, 0 drift findings, exit 0.** Local dev could not have
+  produced that evidence in either direction.
+
+  ### Ruling 1 — the four edge-panel suites are in the gate
+
+  James, 2026-12-11: *"a narrow exception to the parked 'don't widen the gate'
+  decision makes sense"* because *"they're the tests for this exact bug"*.
+  `test_edge_panel_r50` and the three `test_edge_panel_inheritance_*` /
+  `user_override` suites moved OUT of `ci_excluded.txt` and INTO
+  `ci_gate.txt`; `_EXCLUDED_CEILING` lowered **291 → 287** in the same diff, as
+  that ratchet requires. The exception and its reason are recorded at the
+  ceiling itself, where the next person to touch it will read them.
+  ⚠️ **This does NOT reopen widening.** The park (STATE 2026-10-06) stands and
+  the next file still needs its own reason. Outside the gate, a regression to
+  the delete-everything fixture would have been caught nowhere — that is what
+  made these four different from the 287 that remain unmeasured.
+
+  ### An eighth offender, and I am not sure it is one
+
+  `test_platform_tax_rates` is now in `_KNOWN_PLATFORM_OFFENDERS` (ceiling
+  **7 → 8**, tables **5 → 6**, reason at the entry). ⚠️ **It is listed because
+  it is MEASURED, not because it is accused.** It runs the real
+  `seed_platform_tax_rates` twice on purpose and its own docstring argues the
+  end state is correct: *"that leaves the platform table populated, which is the
+  correct end state everywhere — these rows are platform data with no tenant
+  column, so they are not litter."* On a no-seed database that reads as
+  `platform_tax_rates: 81 left behind`; on CI's it read as `1 ALTERED`, and the
+  ALTERED is the part I am not confident about — a left-behind rate EDIT means a
+  later reader sees a doctored rate.
+  **So the zero-ing ruled for the next PR owes this entry a DECISION, not a
+  reflex fix**: either it belongs in a declared seed-subject category, or the
+  altered row needs cleaning up. Read what it asserts first.
+
+  ⚠️ **AND A BEHAVIOUR-BASED EXEMPTION WAS CONSIDERED AND REJECTED ON
+  MEASUREMENT.** "A module that imports a canonical seed script is a seed test"
+  is the same shape as the walk-membership-by-behaviour rule that worked, and
+  here it fails: **32 modules import one, and five of them are exactly the
+  offenders the ruling wants fixed** (`test_demo_artifact_focuses_seed`,
+  `test_moc_fh_map`, `test_moc_mfg_focuses_backport`,
+  `test_map_accounting_content_r157`, `test_moc_workflow_mirrors`). The
+  behaviour that reads as innocence is also what the guilty do.
+
+  ⚠️ **A METHOD NOTE THAT COST A RUN: zsh DOES NOT WORD-SPLIT AN UNQUOTED
+  PARAMETER.** `python -m pytest $MODS` passed ten paths as ONE argument and
+  pytest exited 4 with "file or directory not found: <all ten>". Command
+  substitution `$(cat file)` IS split, which is why every earlier multi-file run
+  in this arc was sound. Build the list with `$(...)`, never a variable.
+
+
   ## 2026-12-10 — PLATFORM ROWS, THE EDGE-PANEL DELETER, AND THE DocumentsTab FLAKE'S REAL CAUSE
 
   Three items of James's 2026-12-09 ruling. **PR `platform-rows-and-the-flake`.**
