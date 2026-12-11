@@ -922,3 +922,4 @@ tests/test_edge_panel_r50.py
 tests/test_edge_panel_inheritance_admin_api.py
 tests/test_edge_panel_inheritance_service.py
 tests/test_edge_panel_user_override.py
+tests/test_permissions_screen_payload.py
