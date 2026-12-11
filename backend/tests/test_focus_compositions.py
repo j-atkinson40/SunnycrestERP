@@ -44,21 +44,26 @@ def db():
     s.close()
 
 
+from tests._focus_scope import purge_focus_scope
+
+# This module owns every focus core and template at this prefix and writes at no
+# other slug, so it never collides with the platform's seeded rows
+# (`scheduling-kanban`, `scheduling-default`, `scheduling-fh`).
+FOCUS_PREFIX = "fctest-"
+
+
 @pytest.fixture(autouse=True)
 def _cleanup():
-    def _wipe():
-        s = SessionLocal()
-        try:
-            s.query(FocusComposition).delete()
-            s.query(FocusTemplate).delete()
-            s.query(FocusCore).delete()
-            s.commit()
-        finally:
-            s.close()
+    """Remove only this module's focus rows — see tests/_focus_scope.py.
 
-    _wipe()
+    This replaced a `_wipe()` that deleted EVERY focus_compositions,
+    focus_templates and focus_cores row, before and after every test,
+    destroying the platform's three seeded templates and three cores for
+    every tenant in the database.
+    """
+    purge_focus_scope(FOCUS_PREFIX)
     yield
-    _wipe()
+    purge_focus_scope(FOCUS_PREFIX)
 
 
 @pytest.fixture
@@ -88,7 +93,7 @@ def tenant_company():
 def _core(db) -> FocusCore:
     return create_core(
         db,
-        core_slug="scheduling-kanban",
+        core_slug=FOCUS_PREFIX + "scheduling-kanban",
         display_name="Scheduling Kanban",
         description=None,
         registered_component_kind="focus-core",
@@ -132,19 +137,19 @@ class TestResolverComposition:
             core=core,
             scope="platform_default",
             vertical=None,
-            slug="scheduling-default",
+            slug=FOCUS_PREFIX + "scheduling-default",
         )
         v = _template(
             db,
             core=core,
             scope="vertical_default",
             vertical="funeral_home",
-            slug="scheduling-fh",
+            slug=FOCUS_PREFIX + "scheduling-fh",
         )
 
         result = resolve_focus(
             db,
-            template_slug="scheduling-fh",
+            template_slug=FOCUS_PREFIX + "scheduling-fh",
             vertical="funeral_home",
             tenant_id=None,
         )
@@ -160,7 +165,7 @@ class TestResolverComposition:
             core=core,
             scope="vertical_default",
             vertical="funeral_home",
-            slug="scheduling-fh",
+            slug=FOCUS_PREFIX + "scheduling-fh",
         )
 
         create_or_update_composition(
@@ -173,7 +178,7 @@ class TestResolverComposition:
 
         result = resolve_focus(
             db,
-            template_slug="scheduling-fh",
+            template_slug=FOCUS_PREFIX + "scheduling-fh",
             vertical="funeral_home",
             tenant_id=tenant_company,
         )
@@ -190,7 +195,7 @@ class TestResolverComposition:
         with pytest.raises(FocusTemplateNotFound):
             resolve_focus(
                 db,
-                template_slug="does-not-exist",
+                template_slug=FOCUS_PREFIX + "does-not-exist",
                 vertical="funeral_home",
                 tenant_id=None,
             )

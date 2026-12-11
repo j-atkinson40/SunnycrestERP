@@ -109,16 +109,16 @@ the seed. It says so when the finding is already answered.
   },
   {
     "walk": "focus-contrast.spec.ts",
-    "what": "Contrast on every registered Focus, measured on LIVE elements inside the opened Focus core rather than from the token files, in both colour schemes booted (not toggled). Thirteen Focus types x light/dark. funeral-scheduling opens against the hopkins-fh demo tenant because it is an FH-vertical surface; the rest open against walk-week44.",
-    "verified_on": "2026-12-10",
-    "verified_at_commit": "37cc697e320e4ac319904f6197887fd4d5a25e92",
+    "what": "Contrast on every registered Focus, ASSERTED against WCAG AA (4.5:1 body, 3:1 large) from the rendered pixels \u2014 not merely photographed. Thirteen Focus types x light/dark, both schemes booted rather than toggled. Eleven cores are an expected-fail list that may only shrink; both payroll cores and every other core must pass. funeral-scheduling opens against the hopkins-fh demo tenant because it is an FH-vertical surface.",
+    "verified_on": "2026-12-11",
+    "verified_at_commit": "10f54568ff8bb53b1e7d7829efcd40ac66bb6741",
     "fingerprints": {
       "../backend/scripts/seed_fh_demo.py": "9742c72d7edacb725a992583515a0b36282342a93563f07c69f36141bf48dd00",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/focus": "71427e9f64774c2163105596e7f0f5e646add99c08094d59068f1035b216771c",
       "src/contexts/focus-registry.ts": "5b2dc08f89ea0320c18d278ddd24d6438662d584b9d8f81c0f22b54c2094314c",
       "src/styles": "2ddb6861d5e4a9d710c3e40aac67d4155b500cf95e01041fe1d55e797801d196",
-      "tests/local/focus-contrast.spec.ts": "859a2a56208d78fe7cbd8214b54f7f1ec9c1daa2add4af694c3f78c7de96a49f"
+      "tests/local/focus-contrast.spec.ts": "5e51201cdcbfea8eb521ae87ddaf079cb0e305c3bf57858e9bf24e84e4f6d19b"
     }
   },
   {

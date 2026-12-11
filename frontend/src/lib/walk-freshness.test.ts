@@ -388,3 +388,70 @@ describe("nothing a walk depends on may change without the walk being re-run", (
     ).toEqual([])
   })
 })
+
+/**
+ * ⚠️ THE CONTRAST EXPECTED-FAIL LIST IS RATCHETED HERE, NOT IN THE SPEC THAT
+ * USES IT.
+ *
+ * `focus-contrast.spec.ts` is a local walk: it needs two servers, a seeded
+ * database and a real browser, so CI cannot run it. A ceiling asserted inside
+ * it would only be checked on the days somebody ran the walk — which is the
+ * dark-channel shape this whole file exists to prevent. The ceiling is a fact
+ * about the FILE'S TEXT, so it can be checked from vitest, which CI does run.
+ *
+ * Ruled by James, 2026-12-11: cores known to fail the contrast floor "are an
+ * expected-fail list that may only shrink; every other core, both payroll
+ * cores included, must pass or the walk goes red".
+ */
+describe("focus-contrast expected-fail ratchet", () => {
+  const SPEC = join(WALKS_DIR, "focus-contrast.spec.ts")
+
+  function expectedFailIds(): string[] {
+    const text = readFileSync(SPEC, "utf8")
+    const block = /const EXPECTED_FAIL = new Set\(\[([\s\S]*?)\]\)/.exec(text)
+    if (!block) throw new Error("focus-contrast.spec.ts has no EXPECTED_FAIL set")
+    return Array.from(block[1].matchAll(/"([^"]+)"/g)).map((m) => m[1])
+  }
+
+  function declaredCeiling(): number {
+    const text = readFileSync(SPEC, "utf8")
+    const m = /const EXPECTED_FAIL_CEILING = (\d+)/.exec(text)
+    if (!m) throw new Error("focus-contrast.spec.ts has no EXPECTED_FAIL_CEILING")
+    return Number(m[1])
+  }
+
+  it("the list is no larger than its declared ceiling", () => {
+    const ids = expectedFailIds()
+    // NON-ZERO: the parse found something, so the bound below is not vacuous.
+    expect(ids.length).toBeGreaterThan(0)
+    expect(ids.length).toBeLessThanOrEqual(declaredCeiling())
+  })
+
+  it("the ceiling is tight — slack means it has stopped ratcheting", () => {
+    // A ceiling above the real count rejects nothing (CLAUDE.md §11). Fixing a
+    // Focus means deleting its line AND lowering this number in the same
+    // commit.
+    expect(expectedFailIds().length).toBe(declaredCeiling())
+  })
+
+  it("neither payroll core is excused", () => {
+    // These two pass today. They are deliberately outside the list so a
+    // regression in them turns the walk red instead of being absorbed.
+    const ids = expectedFailIds()
+    expect(ids).not.toContain("weekly-payroll")
+    expect(ids).not.toContain("union-form")
+  })
+
+  it("every excused id is a Focus the spec actually opens", () => {
+    // An id that matches no entry in the spec's own ALL list excuses nothing
+    // and would hide a typo forever — the constructed-name failure in
+    // CLAUDE.md §11.
+    const text = readFileSync(SPEC, "utf8")
+    for (const id of expectedFailIds()) {
+      expect(
+        text.includes(`id: "${id}"`),
+        `EXPECTED_FAIL names "${id}", which is not a Focus this spec opens`,
+      ).toBe(true)
+    }
+  })
+})

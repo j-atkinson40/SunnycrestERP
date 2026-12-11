@@ -2,6 +2,114 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-11 — PLATFORM ROWS TO ZERO, AND THE CONTRAST CHECK LEARNS TO FAIL
+
+  **PR `platform-rows-to-zero`**, James's rulings 2 and 3 from 2026-12-11.
+
+  ### Ruling 2 — the offender ratchet is at ZERO, and the eight split 2/6
+
+  ⚠️ **ONLY TWO OF THE EIGHT WERE THE DEFECT THE RULING DESCRIBED, AND I AM
+  FLAGGING THE RECLASSIFICATION RATHER THAN HAVING DECIDED IT.** The ruling was
+  *"fix them the same way (own prefixes, never write at seeded tuples), ratchet
+  ceiling to 0"* — exactly right for two of them, and inapplicable to the other
+  six, which were measured AFTER the ruling was written to be **seed-subject
+  tests**: they RUN the canonical platform seeds as the thing under test.
+
+  **FIXED (the real analogues of the edge-panel defect):**
+  · `test_focus_compositions` — deleted EVERY `focus_compositions`,
+    `focus_templates` and `focus_cores` row before and after every test, and
+    created its own at the platform's own slugs (`scheduling-kanban`,
+    `scheduling-default`, `scheduling-fh`). Now owns `fctest-` and purges by
+    prefix (`tests/_focus_scope.py`). 3 passed; the 3 seeded templates and 3
+    cores survive.
+  · `test_admin_visual_editor_widgets` — left **8 `widget_definitions` rows per
+    run**, which is how a dev database reached 98 where the platform seeds 42.
+    Now a snapshot diff of exactly what it created. 98 → 98.
+    ⚠️ **A PREFIX WOULD HAVE BEEN THE WRONG FIX HERE**, and the difference is
+    the whole lesson of the edge-panel work: those suites wrote at a SEEDED key,
+    so creating a row REPLACED the one the resolver reaches for and only a
+    separate key space could prevent it. These rows are new identities the
+    builder mints; they displace nothing, so removing what appeared is
+    sufficient and keeps the suite testing the real id generator.
+
+  **RECLASSIFIED (seed-subject, in a behaviourally-gated category):**
+  `test_demo_artifact_focuses_seed`, `test_moc_fh_map`,
+  `test_moc_mfg_focuses_backport`, `test_map_accounting_content_r157`,
+  `test_moc_workflow_mirrors`, `test_platform_tax_rates`. Giving these a private
+  prefix would mean no longer testing the seed they exist to test.
+
+  ⚠️ **THE CATEGORY IS GATED ON BEHAVIOUR AND THE GATE WAS MEASURED TO
+  DISCRIMINATE, NOT ASSUMED TO.** Every member must import a `scripts.seed_*`
+  module, asserted in `test_platform_row_guard`. **32 modules import one**, so
+  the criterion is not rare — and the two modules fixed above import NONE, so
+  the eight split **exactly 6/2** along it. ⚠️ A behaviour-based EXEMPTION was
+  considered and rejected on the same measurement: five of the 32 importers were
+  the offenders the ruling wanted fixed, so "imports a seed" could not be used
+  to excuse a module wholesale. It is used only to admit one to a per-table
+  scope, and `_KNOWN_PLATFORM_OFFENDERS` is **empty with its ceiling at 0** —
+  there is nowhere left to park a module that moves platform rows.
+
+  ⚠️ **AND THE PER-TABLE SCOPING IMMEDIATELY EARNED ITSELF.**
+  `test_map_accounting_content_r157` was recorded as touching `moc_job_ref`,
+  measured on a SEEDED database where its `moc_job` rows already existed, so its
+  own insert produced no delta and the table was invisible. A no-seed run
+  reported `moc_job: 11 left behind; moc_job_ref: 17 left behind` — the "a new
+  table is a new finding" tooth firing on its author.
+
+  ### Ruling 3 — the contrast check now fails
+
+  `focus-contrast.spec.ts` asserted **nothing** about contrast; it photographed,
+  and the reader its docstring named had never existed. It now measures
+  **4.5:1 body / 3:1 large per element**, from the rendered pixels, decoded in
+  the browser via `createImageBitmap` + `OffscreenCanvas` — **no new
+  dependency**, because there is no PNG decoder in this project and adding one
+  to read a number was the wrong trade.
+
+  **27 passed.** Eleven cores are an expected-fail list with a ceiling; both
+  payroll cores and every other core must meet the floor or the walk goes red.
+
+  ⚠️ **THE RATCHET IS CROSS-MODE, BECAUSE FAILURE TURNED OUT TO BE PER-MODE AND
+  THE LIST IS PER-CORE.** `funeral-scheduling` MEETS the floor in dark and
+  misses it in light, so "this core still fails" is a claim about the pair of
+  runs. Asserting it inside one mode's test turned the walk red for a Focus that
+  had got BETTER — so each run records its count and a final test reads the
+  ledger. An excused core that passes in every mode measured fails the spec,
+  naming itself for deletion; that is the only direction the list moves. The
+  ceiling equality is also asserted, from vitest, because a local walk CI cannot
+  run is a channel that would only check its own ceiling on the days somebody
+  ran it.
+
+  ⚠️ **EVERY CORE PASSES IN DARK MODE — ALL THIRTEEN, ZERO FAILURES. THE OPEN
+  CONTRAST ITEM IS A LIGHT-MODE PROBLEM.** Measured today:
+
+      light   weekly-payroll 0/28   union-form 0/24   funeral-scheduling 7/9
+              decision-triage 4/6   books-review 4/6  month-end-close 4/6
+              expense-categorization 4/6  cash-receipts 4/6  test-kanban 2/21
+              test-single-record 2/16  test-edit-canvas 2/6
+              test-triage-queue 3/5   test-matrix 6/12
+      dark    all thirteen 0 failures
+
+  **RECOMMENDED AND NOT DONE, because it is a ruling:** scope the excusal to
+  LIGHT mode and assert every core in dark. That is the measured truth and it
+  would catch a dark-mode regression in any Focus, not just the payroll two —
+  but it tightens the list the ruling described per-core, so it is James's call.
+
+  ⚠️ **AND I NEARLY REPORTED THAT THE PAYROLL CORES FAIL.** The first assertion
+  run said **18 of 28 elements on `weekly-payroll` were below the floor, every
+  one at exactly 1.00:1**. 1.00:1 means darkest equals lightest — a FLAT image,
+  which is a blank photograph and not a readability failure. The clip was reading
+  `getBoundingClientRect` coordinates captured once up front, while
+  `page.screenshot` clips against the CURRENT viewport and, unlike the
+  `locator.screenshot()` it replaced, does not scroll the element into view.
+  Fixed by scrolling and re-reading each box immediately before its clip:
+  **28/28 measured, 0 failures, both modes.** ⚠️ The same blankness was visible
+  in PR #76 as 130-byte PNGs where the old shots were 1–7KB, and I noted the
+  size change in the diff without asking why. A uniform suspiciously-clean
+  number is the §11 signal, and here it would have contradicted a premise James
+  had stated — which is exactly when it is cheapest to re-derive and most
+  expensive to report.
+
+
   ## 2026-12-11 — THE PLATFORM-ROW GUARD WENT RED IN CI, AND CI WAS RIGHT
 
   **PR #76, second pass.** The guard landed green on a dev box and failed the
