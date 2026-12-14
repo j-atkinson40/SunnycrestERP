@@ -44,6 +44,17 @@ class DocumentKind:
 
 
 KINDS: dict[str, DocumentKind] = {
+    #: ⚠️ **THE WEEKLY DUES DETAIL GOES TO TOM AND TO SUSAN**, which is why it
+    #: earns a copy record at all: it leaves the building. Same area as the
+    #: R-115 — a dues sheet names every member's wage and hours, and anybody
+    #: who may not read payroll may not read it.
+    "weekly_dues": DocumentKind(
+        kind="weekly_dues",
+        area="payroll",
+        label="Weekly union dues",
+        renderer="weekly_dues_print",
+        renderer_version="1",
+    ),
     "r115": DocumentKind(
         kind="r115",
         area="payroll",
