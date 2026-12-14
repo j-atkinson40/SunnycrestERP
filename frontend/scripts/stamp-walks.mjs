@@ -12,6 +12,8 @@
  *   node scripts/stamp-walks.mjs --write union-form …  # ONLY those walks
  *   node scripts/stamp-walks.mjs --write --add-dep=<path> union-form …
  *                                                      # DECLARE a dependency
+ *   node scripts/stamp-walks.mjs --write --redeclare=<path> vacation-pay …
+ *                                                      # CORRECT a recorded hash
  *
  * The commit is read from `git rev-parse HEAD`, never typed.
  *
@@ -37,6 +39,18 @@
  * declared path's CURRENT content is what the walk ran green against. If it has
  * moved since, run the walk before declaring it, or the stamp records a hash
  * nobody has walked.
+ *
+ * ⚠️ **`--redeclare` CORRECTS A RECORDED HASH FOR A PATH ALREADY DECLARED**, and
+ * exists for one narrow case: the HASHING changed, not the file. Added
+ * 2026-12-14 when `filesUnder` began skipping `__pycache__` — every directory
+ * declaration's recorded hash was then wrong by the bytecode it used to
+ * include, and the alternative was a full stamp, which re-dates an entry nobody
+ * re-walked.
+ *
+ * ⚠️ **IT IS THE SHARPEST TOOL HERE.** `--add-dep` can only ADD; this one
+ * OVERWRITES, so it can absorb a real change to a file nobody re-walked. Use it
+ * only when you can say which part of the hashing moved and why the source did
+ * not. If the file moved, run the walk.
  */
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
@@ -47,10 +61,27 @@ import { fileURLToPath } from "node:url"
 const FRONTEND = join(dirname(fileURLToPath(import.meta.url)), "..")
 const WALKS_MD = join(FRONTEND, "tests", "local", "WALKS.md")
 
+/** Names that are build artefacts rather than source, and are skipped.
+ *
+ * ⚠️ **A DIRECTORY FINGERPRINT MUST NOT DEPEND ON THE ENVIRONMENT, AND
+ * `__pycache__` MADE IT.** Declaring `backend/app/services/payroll/vacation`
+ * hashed that package's `__pycache__` on a developer machine and not in CI's
+ * clean checkout, so the stamp was green locally and RED in CI — measured
+ * 2026-12-14 on #84: stamped `d16fe437…`, CI computed `2542b1ba…`, and the
+ * whole difference was compiled bytecode.
+ *
+ * ⚠️ **A FINGERPRINT THAT CANNOT BE GREEN IN BOTH PLACES IS WORSE THAN NONE**:
+ * it either blocks every merge or teaches people to re-stamp until CI agrees,
+ * which is re-stamping without a run. Skipping artefacts is what makes a
+ * directory declaration mean "this package's source".
+ */
+const ARTEFACT_NAMES = new Set(["__pycache__", ".pytest_cache", ".DS_Store"])
+
 function filesUnder(abs) {
   if (!statSync(abs).isDirectory()) return [abs]
   return readdirSync(abs)
     .sort()
+    .filter((n) => !ARTEFACT_NAMES.has(n) && !n.endsWith(".pyc"))
     .flatMap((n) => filesUnder(join(abs, n)))
 }
 
@@ -111,10 +142,16 @@ const addDeps = process.argv
   .map((a) => a.slice("--add-dep=".length))
   .filter(Boolean)
 
-if (addDeps.length && only.length === 0) {
+// Paths whose RECORDED hash is to be corrected — see the note above.
+const redeclare = process.argv
+  .filter((a) => a.startsWith("--redeclare="))
+  .map((a) => a.slice("--redeclare=".length))
+  .filter(Boolean)
+
+if ((addDeps.length || redeclare.length) && only.length === 0) {
   throw new Error(
-    "--add-dep needs the walks to declare it on. Declaring a dependency on " +
-      "every walk is what `declared per walk` exists to prevent.",
+    "--add-dep and --redeclare need the walks named. Applying either to every " +
+      "walk is what `declared per walk` exists to prevent.",
   )
 }
 
@@ -130,10 +167,15 @@ for (const e of selected) {
   // ALONE.** Declaring a dependency is not evidence the walk passed again, and
   // recomputing the hashes it already had would silently absorb a change to a
   // file nobody re-walked — which is the whole thing the guard detects.
-  if (addDeps.length) {
+  //
+  // `--redeclare` is the one exception, and it is narrow: the path named there
+  // has its hash recomputed, because the HASHING moved rather than the file.
+  if (addDeps.length || redeclare.length) {
     const kept = e.fingerprints ?? {}
     e.fingerprints = Object.fromEntries(
-      deps.sort().map((p) => [p, kept[p] ?? fingerprintOf(p)]),
+      deps
+        .sort()
+        .map((p) => [p, redeclare.includes(p) ? fingerprintOf(p) : kept[p] ?? fingerprintOf(p)]),
     )
     continue
   }

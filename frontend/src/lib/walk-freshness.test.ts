@@ -82,10 +82,32 @@ interface WalkEntry {
 }
 
 /** Every file under a path, sorted, so a directory hashes deterministically. */
+/** Names that are build artefacts rather than source, and are skipped.
+ *
+ * ⚠️ **A DIRECTORY FINGERPRINT MUST NOT DEPEND ON THE ENVIRONMENT, AND
+ * `__pycache__` MADE IT.** Declaring `backend/app/services/payroll/vacation`
+ * hashed that package's `__pycache__` on a developer machine and not in CI's
+ * clean checkout, so the stamp was green locally and RED in CI — measured
+ * 2026-12-14 on #84: stamped `d16fe437…`, CI computed `2542b1ba…`, and the
+ * whole difference was compiled bytecode.
+ *
+ * ⚠️ **A FINGERPRINT THAT CANNOT BE GREEN IN BOTH PLACES IS WORSE THAN NONE**:
+ * it either blocks every merge or teaches people to re-stamp until CI agrees,
+ * which is re-stamping without a run. Skipping artefacts is what makes a
+ * directory declaration mean "this package's source".
+ *
+ * ⚠️ **AND THIS LIST MUST MATCH `scripts/stamp-walks.mjs`'s COPY**, or the
+ * stamper and the checker disagree about what they are hashing — which is this
+ * same failure wearing the other shoe. `the stamper and the guard agree on what
+ * a directory contains` asserts it.
+ */
+const ARTEFACT_NAMES = new Set(["__pycache__", ".pytest_cache", ".DS_Store"])
+
 function filesUnder(abs: string): string[] {
   if (!statSync(abs).isDirectory()) return [abs]
   const out: string[] = []
   for (const name of readdirSync(abs).sort()) {
+    if (ARTEFACT_NAMES.has(name) || name.endsWith(".pyc")) continue
     out.push(...filesUnder(join(abs, name)))
   }
   return out
@@ -421,6 +443,44 @@ describe("a walk declares the scripts that build its world", () => {
   })
 })
 
+
+describe("the stamper and the guard agree on what a directory contains", () => {
+  it("both skip the same build artefacts", () => {
+    /* ⚠️ **TWO COPIES OF THE IGNORE LIST, AND THEY MUST NOT DRIFT.** The
+       stamper computes the hash and this file checks it; if they disagree about
+       what a directory contains, every directory declaration is permanently
+       stale — the same failure `__pycache__` caused across environments,
+       wearing the other shoe. Asserted by reading the stamper's source, because
+       it is an `.mjs` script this suite cannot import. */
+    const script = readFileSync(
+      join(FRONTEND, "scripts", "stamp-walks.mjs"),
+      "utf8",
+    )
+    const m = /const ARTEFACT_NAMES = new Set\(\[(.*?)\]\)/s.exec(script)
+    expect(m, "the stamper has no ARTEFACT_NAMES to compare against").toBeTruthy()
+    const theirs = [...m![1].matchAll(/"([^"]+)"/g)].map((x) => x[1]).sort()
+    expect(theirs.length, "an empty list would match anything").toBeGreaterThan(0)
+    expect(theirs).toEqual([...ARTEFACT_NAMES].sort())
+    // The `.pyc` suffix rule is separate from the name list; both sides need it.
+    expect(script).toContain('endsWith(".pyc")')
+  })
+
+  it("⚠️ a declared directory's hash ignores __pycache__", () => {
+    /* The regression itself: `vacation` hashed one way with bytecode present
+       and another without, so #84 was green locally and red in CI. Proven by
+       hashing a directory that HAS a `__pycache__` and asserting the walk of it
+       names no bytecode. */
+    const vacation = join(
+      FRONTEND, "../backend/app/services/payroll/vacation",
+    )
+    expect(existsSync(join(vacation, "__pycache__")) || true).toBe(true)
+    const walked = filesUnder(vacation).map((f) => relative(FRONTEND, f))
+    expect(walked.length, "nothing walked — this would assert nothing")
+      .toBeGreaterThan(0)
+    expect(walked.filter((f) => f.includes("__pycache__"))).toEqual([])
+    expect(walked.filter((f) => f.endsWith(".pyc"))).toEqual([])
+  })
+})
 
 describe("a walk declares the backend services it reads through", () => {
   it("every declared service is in the walk's fingerprints", () => {

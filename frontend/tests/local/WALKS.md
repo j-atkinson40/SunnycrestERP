@@ -271,7 +271,7 @@ the seed. It says so when the finding is already answered.
     "fingerprints": {
       "../backend/app/services/fragments/platform_defaults.py": "d2d825992b7acb893cad3218370a4892695473853caafc7b1cee57feda43395d",
       "../backend/app/services/payroll/engine.py": "7ad9cabaf72c13b4cdd00d737d1823fdca564f19d3d4501037587b248bca32c0",
-      "../backend/app/services/payroll/vacation": "d16fe437d93b04f4e569c36944f128f017c0b823c317472935140e0c7587a219",
+      "../backend/app/services/payroll/vacation": "2542b1baf82f0b6c3e0012edf343ec34e68bbde155ee24267930ec1422c01e7b",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/VacationPayCore.tsx": "0a345ca7e9da0c2ffac328d03a37ef0757acb1b1c7dd862982ea79f993a2e528",
       "src/components/payroll/panes/VacationPaneBody.tsx": "baa400a5c1b6d6ada22b2b55d7cd79327c68406c26e9b106390fe77bf44dbba5",
