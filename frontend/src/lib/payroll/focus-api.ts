@@ -150,36 +150,59 @@ export interface WeekFocus {
   decision_outcomes: Record<string, string>
 }
 
-/** One clock-out on Susan's Payentry list.
+/** One person's change behind a line on the Payentry list.
  *
  * ⚠️ `state` is the server's, not re-derived here. `outstanding` means no
  * Employee Hours import has arrived since the change was listed; `cannot_tell`
  * means the import it was derived from has gone, so there is no baseline —
  * which is a different fact from "still waiting" and reads differently. */
-export interface PayentryChecklistItem {
+export interface PayentryChangePerson {
   id: string
-  emp_id: string | null
-  work_date: string | null
-  /** "change Tue 01 Dec clock-out 13:42 → 15:30" */
-  instruction: string | null
-  from_punch_at?: string
-  to_punch_at?: string
+  emp_id: string
+  person: string
+  work_date: string
+  from_punch_at: string
+  to_punch_at: string
   /** ⚠️ EXPECTED, never entered — what the department's rule says Payentry
    *  should print once the clock-out is changed. */
-  expected_reg: string | null
-  expected_ot: string | null
+  expected_reg: string
+  expected_ot: string
   /** What Payentry actually printed, once an import newer than the one this
    *  was derived from has arrived. Null while `outstanding`. */
   actual_reg: string | null
   actual_ot: string | null
   state: "outstanding" | "matches" | "differs" | "cannot_tell"
   sentence: string
-  ot_rule?: string
-  ot_rule_status?: string
-  shift_status?: string
-  dept_code?: string | null
-  finding_key?: string
-  entered_at?: string | null
+  shift_status: string
+  ot_rule_status: string
+  finding_key: string
+}
+
+/** One TICKABLE LINE on the Payentry list.
+ *
+ * ⚠️ **ONE LINE PER CHANGE, NOT PER PERSON.** A clustered early departure is
+ * one visit to one timecard screen — the prototype's own line reads "Six
+ * clock-outs Tue Oct 27 → 3:30 (Ames, Price, Ruiz, Webb, Grant, Hale)" — so
+ * the rows behind it are grouped and ticked together. `people` carries the
+ * per-person detail, because a disagreement is about one man's day. */
+export interface PayentryChecklistItem {
+  /** Every change id behind this line. Ticked together. */
+  ids: string[]
+  /** "Six clock-outs Tue Oct 27 → 3:30 (Ames, Price, Ruiz)" */
+  title: string
+  /** Where in Payentry it is made — "Time Management → Timecard". */
+  where: string
+  /** True only when EVERY change behind the line is ticked. */
+  ticked: boolean
+  ticked_at: string | null
+  work_date: string | null
+  /** Worst of the people behind the line: a difference is the only state
+   *  anybody has to act on today. */
+  state: "outstanding" | "matches" | "differs" | "cannot_tell"
+  /** Said only where something has to be looked at. Empty while outstanding or
+   *  matching — the card's closing line promises the check instead. */
+  sentence: string
+  people: PayentryChangePerson[]
 }
 
 export interface WeekRow {
@@ -893,6 +916,27 @@ export async function getWeekQuestions(weekId: string) {
  * ⚠️ **SENDS NO FIGURES.** The times are re-derived server-side from the
  * punches and the shift rule. Posting the rendered ones would make the client
  * the authority on what a man is owed. */
+/** Tick (or untick) one line on the Payentry list.
+ *
+ * ⚠️ Every change id behind the line goes together — a line that ended up half
+ * ticked would render as done. */
+export async function postPayentryTick(
+  weekId: string,
+  ids: string[],
+  ticked: boolean,
+) {
+  const body = new URLSearchParams()
+  body.set("ids", ids.join(","))
+  body.set("ticked", String(ticked))
+  const r = await apiClient.post<{
+    week_id: string
+    ticked: boolean
+    moved: number
+    payentry_checklist: PayentryChecklistItem[]
+  }>(`${BASE}/weeks/${weekId}/payentry-list/tick`, body)
+  return r.data
+}
+
 export async function postPunchChanges(weekId: string, questionId: string) {
   const r = await apiClient.post<ListedPunchChanges>(
     `${BASE}/weeks/${weekId}/questions/${questionId}/punch-change`,

@@ -731,21 +731,46 @@ def test_one_tenant_s_file_is_not_another_tenant_s_duplicate(
     """⚠️ THE INDEX IS (tenant_id, file_sha256) FOR THIS REASON. A digest-only
     lookup would let one tenant's import answer another tenant's question —
     and on a register that is a cross-tenant disclosure of the fact of a
-    payroll run."""
+    payroll run.
+
+    ⚠️ **SCOPED TO THIS TENANT, AND THE UNSCOPED VERSION WAS A REAL DEFECT IN
+    THE TEST.** It read every row carrying the digest across the whole database
+    and asserted the set of tenants had one member. That is a claim about other
+    people's data, and it was FALSE for a reason that had nothing to do with
+    scoping: `register-backfill-walkthrough.spec.ts` uploads these same
+    synthetic bytes into its own tenant, so the two could not both have run
+    against one database. James, 2026-12-14: *"each test uses only its own
+    company's data. The test should look only at its own company."*
+
+    ⚠️ **AND THE SCOPED FORM IS THE STRONGER CLAIM, NOT A WEAKER ONE.** What
+    matters is that a digest lookup WITHIN a tenant answers only that tenant's
+    question. Asserting one row here, and that re-uploading reports the
+    duplicate, exercises the index's two halves directly — whereas the global
+    set-of-tenants assertion passed or failed on whoever else happened to share
+    a fixture, which is the opposite of evidence.
+    """
     from app.models.payroll_report import PayrollRegisterImport
     from app.services.payroll.hours_import import file_sha256
 
-    _upload(client, token, register_bytes)
+    first = _upload(client, token, register_bytes).json()["import_id"]
     digest = file_sha256(register_bytes)
 
     from app.database import SessionLocal
     s = SessionLocal()
     try:
-        tenants = {r.tenant_id for r in
-                   s.query(PayrollRegisterImport)
-                   .filter(PayrollRegisterImport.file_sha256 == digest).all()}
-        # Every row carrying this digest belongs to the one tenant that
-        # uploaded it. If a second tenant appears here the scoping is wrong.
-        assert len(tenants) == 1, tenants
+        mine = (s.query(PayrollRegisterImport)
+                .filter(PayrollRegisterImport.tenant_id == TESTCO_ID,
+                        PayrollRegisterImport.file_sha256 == digest).all())
+        # Exactly one row in THIS tenant, and it is the one just uploaded.
+        assert len(mine) == 1, [r.id for r in mine]
+        assert mine[0].id == first
+        assert mine[0].tenant_id == TESTCO_ID
     finally:
         s.close()
+
+    # The other half of the same index: within this tenant the digest is
+    # recognised, so a second upload of the same bytes is a duplicate rather
+    # than a second import.
+    again = _upload(client, token, register_bytes, filename="again.pdf")
+    assert again.status_code == 200, again.text[:300]
+    assert again.json()["duplicate_of"] == first, again.json()

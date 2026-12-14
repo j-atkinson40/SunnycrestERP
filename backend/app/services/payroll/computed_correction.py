@@ -112,7 +112,7 @@ failed to render" are indistinguishable otherwise.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from decimal import ROUND_HALF_UP, Decimal
 
 from sqlalchemy import select
@@ -634,6 +634,41 @@ def apply(db: Session, week: PayrollWeek, question: dict, *, user_id: str):
 # ─────────────────────────────── the Payentry list, and the later check
 
 
+#: Where in Payentry each kind of change is made. ⚠️ Read off the prototype's
+#: own `payentryList` (`s:` on each row), because it is the thing a person
+#: navigating Payentry actually needs and nobody would re-derive it correctly
+#: from the data. A clock-out change is a timecard edit.
+PAYENTRY_LOCATION = "Time Management → Timecard"
+
+#: Small counts are spelled out, matching the prototype's "Six clock-outs".
+_WORDS = {2: "Two", 3: "Three", 4: "Four", 5: "Five", 6: "Six", 7: "Seven",
+          8: "Eight", 9: "Nine", 10: "Ten"}
+
+
+def _count_word(n: int) -> str:
+    return _WORDS.get(n, str(n))
+
+
+def _clock(when: datetime) -> str:
+    """`15:30` -> `3:30`, matching the prototype's times.
+
+    ⚠️ **TWELVE-HOUR AND NO MERIDIEM, WHICH IS THE PROTOTYPE'S CHOICE AND NOT
+    AN OVERSIGHT TO FIX.** Its own lines read "Tue Oct 27 → 3:30" and "clock-ins
+    Mon, Wed, Thu → 6:30". The plant shift is 6:30 to 3:30, so a bare time is
+    unambiguous to the person reading it, and "15:30" is not how anybody there
+    says it. A punch that fell outside the shift would be ambiguous — worth
+    knowing if one ever does, which is why this is written down rather than
+    assumed harmless.
+    """
+    hour = when.hour % 12 or 12
+    return f"{hour}:{when.minute:02d}"
+
+
+def _day(on: date) -> str:
+    """`Tue Oct 27`, matching the prototype. No leading zero on the day."""
+    return f"{on.strftime('%a %b')} {on.day}"
+
+
 #: The four states a punch change can be in. ⚠️ `cannot_tell` is a state rather
 #: than a flavour of `outstanding`: "no newer import has arrived" and "there is
 #: no way to tell" are different facts, and only the first is waiting on Susan.
@@ -678,11 +713,55 @@ def _actual_split(db: Session, *, tenant_id: str, import_id: str, emp_id: str,
             totals.get(_OT, ZERO).quantize(_HUNDREDTH))
 
 
+def _person_names(db: Session, *, tenant_id: str,
+                  emp_ids: set[str]) -> dict[str, str]:
+    """File number -> roster name, falling back to the number.
+
+    The number rather than a blank when the roster has not been told about
+    somebody: a blank reads as a bug, the number reads as a person nobody has
+    entered yet. Same convention as `hours_questions._person_name`.
+    """
+    from app.models.payroll_report import PayrollReportEmployee
+
+    if not emp_ids:
+        return {}
+    rows = db.execute(
+        select(PayrollReportEmployee.payentry_file_number,
+               PayrollReportEmployee.display_name)
+        .where(PayrollReportEmployee.tenant_id == tenant_id)
+        .where(PayrollReportEmployee.payentry_file_number.in_(emp_ids))
+    ).all()
+    found = {fn: (name or fn) for fn, name in rows}
+    return {e: found.get(e, e) for e in emp_ids}
+
+
+#: Worst-first, so a group of several takes the state worth acting on. A
+#: difference is the only one anybody has to do something about today.
+_STATE_RANK = {"differs": 0, "cannot_tell": 1, "outstanding": 2, "matches": 3}
+
+
 def checklist(db: Session, week: PayrollWeek) -> list[dict]:
-    """Susan's Payentry list for this week: what to change, and how it came out.
+    """Susan's "Enter in Payentry" list: which clock-outs to change.
 
     James, 2026-12-14: *"Susan's Payentry list was always meant to say 'change
-    these clock-outs', because that's what she does by hand today."*
+    these clock-outs', because that's what she does by hand today."* The shape
+    is the prototype's `payentryList` — one tickable line per change, each
+    naming where in Payentry it is made.
+
+    ⚠️ **ONE LINE PER CHANGE, NOT PER PERSON — THE PROTOTYPE GROUPS A CLUSTER.**
+    Its own example is *"Six clock-outs Tue Oct 27 → 3:30 (Ames, Price, Ruiz,
+    Webb, Grant, Hale)"*: one tick for one visit to one timecard screen, because
+    that is one piece of work. The ROWS stay per person — each carries its own
+    expectation and gets its own check against what Payentry printed — but the
+    LIST groups them by day and target time.
+
+    ⚠️ **THE EXPECTATION IS NOT ON THIS CARD, AND THAT IS THE PROTOTYPE'S
+    CHOICE.** Its closing line promises the check instead: *"after payroll runs
+    Thursday, it pulls the payroll register and checks every line… You'll only
+    hear about it if something doesn't match."* So an `outstanding` or `matches`
+    line says nothing about figures; a `differs` line does, because that is the
+    one somebody has to look at. The per-person expectation is on the finding
+    card, where Susan reads it before she presses.
 
     ⚠️ **THE EXPECTATION IS CHECKED AGAINST THE NEWEST IMPORT, NOT AGAINST THE
     WEEK.** A change is `outstanding` until an Employee Hours import arrives
@@ -707,69 +786,160 @@ def checklist(db: Session, week: PayrollWeek) -> list[dict]:
         ).scalars().all()
     }
     newest = max(imports.values(), key=lambda i: i.created_at, default=None)
+    names = _person_names(db, tenant_id=week.tenant_id,
+                          emp_ids={r.emp_id for r in rows})
 
-    out: list[dict] = []
+    # ── per person first: state, figures, sentence ────────────────────────
+    per_row: dict[str, dict] = {}
     for row in rows:
-        when = row.work_date.strftime("%a %d %b")
-        instruction = (
-            f"change {when} clock-out {row.from_punch_at.strftime('%H:%M')} → "
-            f"{row.to_punch_at.strftime('%H:%M')}")
-        item = {
+        detail = {
             "id": row.id,
             "emp_id": row.emp_id,
+            "person": names.get(row.emp_id, row.emp_id),
             "work_date": row.work_date.isoformat(),
-            "instruction": instruction,
             "from_punch_at": row.from_punch_at.isoformat(),
             "to_punch_at": row.to_punch_at.isoformat(),
             "expected_reg": str(row.expected_reg),
             "expected_ot": str(row.expected_ot),
-            "ot_rule": row.ot_rule,
-            "ot_rule_status": row.ot_rule_status,
-            "shift_status": row.shift_status,
-            "dept_code": row.dept_code,
-            "finding_key": row.finding_key,
-            "entered_at": row.entered_at.isoformat() if row.entered_at else None,
             "actual_reg": None,
             "actual_ot": None,
+            "shift_status": row.shift_status,
+            "ot_rule_status": row.ot_rule_status,
+            "finding_key": row.finding_key,
         }
-
         derived = imports.get(row.derived_from_import_id or "")
         if row.derived_from_import_id is None or derived is None:
             # ⚠️ NULL means CANNOT TELL, never "a newer import arrived". An
             # import deleted out from under a change leaves no baseline, and
             # treating its absence as "newer" would fire the split finding on
             # every orphaned row.
-            item["state"] = "cannot_tell"
-            item["sentence"] = (
+            detail["state"] = "cannot_tell"
+            detail["sentence"] = (
                 "The Employee Hours import this was derived from is no longer "
                 "here, so there is no way to tell whether a newer one has "
                 "arrived. Check the split by hand.")
         elif newest is None or newest.created_at <= derived.created_at:
-            item["state"] = "outstanding"
-            item["sentence"] = (
-                f"Waiting on Payentry. Expect {row.expected_reg} REG + "
-                f"{row.expected_ot} OT once the clock-out is changed.")
+            detail["state"] = "outstanding"
+            detail["sentence"] = ""
         else:
             actual_reg, actual_ot = _actual_split(
                 db, tenant_id=week.tenant_id, import_id=newest.id,
                 emp_id=row.emp_id, work_date=row.work_date)
-            item["actual_reg"] = str(actual_reg)
-            item["actual_ot"] = str(actual_ot)
+            detail["actual_reg"] = str(actual_reg)
+            detail["actual_ot"] = str(actual_ot)
             if (actual_reg, actual_ot) == (row.expected_reg.quantize(_HUNDREDTH),
                                            row.expected_ot.quantize(_HUNDREDTH)):
-                item["state"] = "matches"
-                item["sentence"] = (
-                    f"Payentry printed {actual_reg} REG + {actual_ot} OT, which "
-                    f"is what the rule expected.")
+                detail["state"] = "matches"
+                detail["sentence"] = ""
             else:
-                item["state"] = "differs"
-                item["sentence"] = (
-                    f"Payentry printed {actual_reg} REG + {actual_ot} OT; the "
-                    f"rule expected {row.expected_reg} REG + {row.expected_ot} "
-                    f"OT. One of the two is wrong and it is worth knowing "
-                    f"which.")
-        out.append(item)
+                detail["state"] = "differs"
+                detail["sentence"] = (
+                    f"{detail['person']}: Payentry printed {actual_reg} REG + "
+                    f"{actual_ot} OT; the rule expected {row.expected_reg} REG "
+                    f"+ {row.expected_ot} OT.")
+        per_row[row.id] = detail
+
+    # ── then one line per (day, target time) ──────────────────────────────
+    groups: dict[tuple, list] = {}
+    for row in rows:
+        groups.setdefault((row.work_date, row.to_punch_at), []).append(row)
+
+    out: list[dict] = []
+    for (work_date, to_punch_at), members in sorted(
+            groups.items(), key=lambda kv: (kv[0][0], kv[0][1])):
+        members.sort(key=lambda r: per_row[r.id]["person"])
+        people = [per_row[r.id] for r in members]
+        target = _clock(to_punch_at)
+
+        if len(members) == 1:
+            row = members[0]
+            # ⚠️ The prototype's single form names the TARGET only — "Leach ·
+            # Wed Oct 28 clock-out 3:30" — and leaves the punch it replaces to
+            # the detail. An added clock-out says so, because entering one and
+            # changing one are different work.
+            title = (f"{people[0]['person']} · {_day(work_date)} clock-out "
+                     f"{target}")
+            if row.to_punch_at and row.from_punch_at and _is_new(row):
+                title += " (none recorded)"
+            # ⚠️ **THE "WAS" TIME IS AN ADDITION TO THE PROTOTYPE, DELIBERATELY.**
+            # Its examples each involve one clock-out on the day, so the person
+            # and the date identify the punch. Somebody with two clock-outs that
+            # day would have an ambiguous instruction, so the punch being
+            # replaced is named in the subtitle — where it does not disturb the
+            # line's wording.
+            where = (PAYENTRY_LOCATION if _is_new(row)
+                     else f"{PAYENTRY_LOCATION} · was {_clock(row.from_punch_at)}")
+        else:
+            named = ", ".join(p["person"] for p in people)
+            title = (f"{_count_word(len(members))} clock-outs "
+                     f"{_day(work_date)} → {target} ({named})")
+            where = PAYENTRY_LOCATION
+
+        ticked = [r for r in members if r.ticked_at is not None]
+        state = min((p["state"] for p in people),
+                    key=lambda s: _STATE_RANK.get(s, 9))
+        out.append({
+            "ids": [r.id for r in members],
+            "title": title,
+            "where": where,
+            # ⚠️ A group is ticked only when EVERY change in it is. A partly
+            # ticked line rendering as done would say a timecard screen had been
+            # visited when one person on it was missed.
+            "ticked": len(ticked) == len(members),
+            "ticked_at": (max(r.ticked_at for r in ticked).isoformat()
+                          if len(ticked) == len(members) else None),
+            "work_date": work_date.isoformat(),
+            "state": state,
+            # Said only where something has to be looked at — see the docstring
+            # on why `outstanding` and `matches` carry no figures here.
+            "sentence": " ".join(p["sentence"] for p in people
+                                 if p["sentence"]).strip(),
+            "people": people,
+        })
     return out
+
+
+def _is_new(row) -> bool:
+    """Whether this change ADDS a clock-out rather than moving one.
+
+    ⚠️ **DERIVED, NOT STORED, AND THE DERIVATION IS THE FINDING KIND.** An
+    `unpaired_punch` finding is the one with no clock-out to move. Storing a
+    second copy of that on the row would be two answers to the same question;
+    reading it back off `finding_key` keeps one.
+    """
+    kind, _emp, _on = week_focus.parse_finding_key(row.finding_key or "")
+    return kind in _ADDS_A_PUNCH
+
+
+def tick(db: Session, *, tenant_id: str, week_end_date: date,
+         change_ids: list[str], ticked: bool, user_id: str) -> int:
+    """Tick or untick changes. Returns how many rows moved. Does not commit.
+
+    A COUNT rather than a boolean, because "ticked 0" and "ticked 3" are the
+    difference between an id that matched nothing and a line that was entered,
+    and a status cannot say which (CLAUDE.md §11).
+
+    ⚠️ Scoped to the tenant AND the week in the query, not checked afterwards.
+    """
+    if not change_ids:
+        return 0
+    rows = db.execute(
+        select(PayrollPunchChange)
+        .where(PayrollPunchChange.tenant_id == tenant_id)
+        .where(PayrollPunchChange.week_end_date == week_end_date)
+        .where(PayrollPunchChange.id.in_(change_ids))
+        .where(PayrollPunchChange.superseded_at.is_(None))
+    ).scalars().all()
+    now = datetime.now(timezone.utc)
+    moved = 0
+    for row in rows:
+        was = row.ticked_at is not None
+        if was == ticked:
+            continue
+        row.ticked_at = now if ticked else None
+        row.ticked_by_user_id = user_id if ticked else None
+        moved += 1
+    return moved
 
 
 def split_findings(db: Session, week: PayrollWeek) -> list[dict]:
@@ -786,35 +956,41 @@ def split_findings(db: Session, week: PayrollWeek) -> list[dict]:
     from a real disagreement.
     """
     out: list[dict] = []
+    # ⚠️ **PER PERSON, NOT PER LINE.** The list groups a cluster into one tick,
+    # but a disagreement is about one man's day — six people on one timecard
+    # screen can come back with five right and one wrong, and a finding keyed
+    # on the line could not say which.
     for item in checklist(db, week):
-        if item["state"] != "differs":
-            continue
-        out.append({
-            "key": week_focus.finding_key(
-                SPLIT_DIFFERS, emp_id=item["emp_id"],
-                on_date=date.fromisoformat(item["work_date"])),
-            "code": SPLIT_DIFFERS,
-            "severity": "warning",
-            "message": (
-                f"{item['emp_id']} on {item['work_date']}: Payentry printed "
-                f"{item['actual_reg']} REG + {item['actual_ot']} OT after the "
-                f"clock-out change; the department's rule expected "
-                f"{item['expected_reg']} REG + {item['expected_ot']} OT."),
-            "file_number": item["emp_id"],
-            "employee_id": None,
-            "detail": {
-                "on_date": item["work_date"],
-                "expected_reg": item["expected_reg"],
-                "expected_ot": item["expected_ot"],
-                "actual_reg": item["actual_reg"],
-                "actual_ot": item["actual_ot"],
-                # ⚠️ Both provenances travel with it, so a reader can tell
-                # which half of the comparison is a guess: the shift end is
-                # unconfirmed, the overtime rule is read off the registers.
-                "shift_status": item["shift_status"],
-                "ot_rule_status": item["ot_rule_status"],
-            },
-        })
+        for person in item["people"]:
+            if person["state"] != "differs":
+                continue
+            out.append({
+                "key": week_focus.finding_key(
+                    SPLIT_DIFFERS, emp_id=person["emp_id"],
+                    on_date=date.fromisoformat(person["work_date"])),
+                "code": SPLIT_DIFFERS,
+                "severity": "warning",
+                "message": (
+                    f"{person['person']} on {person['work_date']}: Payentry "
+                    f"printed {person['actual_reg']} REG + "
+                    f"{person['actual_ot']} OT after the clock-out change; the "
+                    f"department's rule expected {person['expected_reg']} REG "
+                    f"+ {person['expected_ot']} OT."),
+                "file_number": person["emp_id"],
+                "employee_id": None,
+                "detail": {
+                    "on_date": person["work_date"],
+                    "expected_reg": person["expected_reg"],
+                    "expected_ot": person["expected_ot"],
+                    "actual_reg": person["actual_reg"],
+                    "actual_ot": person["actual_ot"],
+                    # ⚠️ Both provenances travel with it, so a reader can tell
+                    # which half of the comparison is a guess: the shift end is
+                    # unconfirmed, the overtime rule is read off the registers.
+                    "shift_status": person["shift_status"],
+                    "ot_rule_status": person["ot_rule_status"],
+                },
+            })
     return out
 
 
@@ -848,11 +1024,13 @@ __all__ = [
     "WeekContext",
     "apply",
     "attach_proposals",
+    "PAYENTRY_LOCATION",
     "checklist",
     "expected_split",
     "live_changes",
     "pay_to_shift_end_options",
     "propose",
     "split_findings",
+    "tick",
     "week_context",
 ]

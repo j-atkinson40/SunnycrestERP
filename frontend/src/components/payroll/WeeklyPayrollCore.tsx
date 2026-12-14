@@ -47,6 +47,7 @@ import {
   askWeekQuestion,
   getWeekQuestions,
   type PayentryChecklistItem,
+  postPayentryTick,
   postPunchChanges,
   type WeekQuestions,
 } from "@/lib/payroll/focus-api"
@@ -606,7 +607,12 @@ export function WeeklyPayrollCore({
         />
 
         {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
-        <PayentryChecklist items={focus.payentry_checklist ?? []} />
+        <PayentryChecklist
+          weekId={weekId}
+          items={focus.payentry_checklist ?? []}
+          readOnly={readOnly}
+          onError={setError}
+        />
 
         {/* ── 6. after Thursday ──────────────────────────────────────── */}
         <RegisterSection readOnly={readOnly} busy={busy} setBusy={setBusy}
@@ -1424,41 +1430,72 @@ function ApproveSection({
 // ── 5. after Thursday ───────────────────────────────────────────────────────
 
 /**
- * Susan's Payentry list — the clock-outs she changes by hand.
+ * "Enter in Payentry" — the clock-outs Susan changes by hand.
  *
  * James, 2026-12-14: *"Susan's Payentry list was always meant to say 'change
- * these clock-outs', because that's what she does by hand today."*
+ * these clock-outs', because that's what she does by hand today."* The
+ * structure and wording are the prototype's `payentryList` card: a header
+ * counting done-of-total, a tickable line per change naming where in Payentry
+ * it is made, and a closing line promising the check rather than showing
+ * figures.
  *
- * ⚠️ **FOUR STATES AND FOUR SENTENCES, ALL FROM THE SERVER.** `outstanding`
- * means no Employee Hours import has arrived since the change was listed;
- * `matches` and `differs` mean one has, and whether Payentry's split came out
- * as the department's rule expected; `cannot_tell` means the import it was
- * derived from has gone, so there is no baseline to compare against. The
- * component does not re-derive which is which — two copies of that judgement
- * would disagree, on a question about whether somebody was paid right.
+ * ⚠️ **ONE LINE PER CHANGE, NOT PER PERSON.** The prototype's own line reads
+ * "Six clock-outs Tue Oct 27 → 3:30 (Ames, Price, Ruiz, Webb, Grant, Hale)" —
+ * one tick for one visit to one timecard screen, because that is one piece of
+ * work. The grouping is the server's; `people` carries the per-person detail.
  *
- * ⚠️ **AND THE EXPECTATION IS NEVER SHOWN AS HOURS TO ENTER.** Bridgeable does
- * not choose a pay type; Payentry splits REG and OT1 from the punches. Every
- * line here reads "expect", and the only thing done with the figure is
- * comparing it against what came back.
+ * ⚠️ **THE EXPECTATION IS NOT ON THIS CARD, AND THAT IS THE PROTOTYPE'S
+ * CHOICE.** An outstanding or matching line carries no figures; the closing
+ * line promises Susan will only hear about it if something does not match. A
+ * `differs` line says what happened, because that is the one to look at. The
+ * per-person expectation is on the finding card, where she reads it before she
+ * presses.
+ *
+ * ⚠️ **THE TICK IS NOT THE CHECK.** Ticking records that she entered it;
+ * whether Payentry printed what the rule expected is a separate fact from the
+ * next Employee Hours file. A ticked line can still differ.
  */
-function PayentryChecklist({ items }: { items: PayentryChecklistItem[] }) {
-  const outstanding = items.filter((i) => i.state === "outstanding").length
-  const differs = items.filter((i) => i.state === "differs").length
+function PayentryChecklist({
+  weekId,
+  items,
+  readOnly,
+  onError,
+}: {
+  weekId: string
+  items: PayentryChecklistItem[]
+  readOnly: boolean
+  onError: (m: string | null) => void
+}) {
+  const [list, setList] = useState<PayentryChecklistItem[]>(items)
+  const [busyTick, setBusyTick] = useState<string | null>(null)
+
+  // ⚠️ The server's list wins whenever the Focus reloads. Local state exists
+  // only so a tick lands without a full reload; it is never the source.
+  useEffect(() => setList(items), [items])
+
+  const done = list.filter((i) => i.ticked).length
+  const differs = list.filter((i) => i.state === "differs")
+
+  async function toggle(item: PayentryChecklistItem) {
+    setBusyTick(item.ids.join(","))
+    try {
+      const r = await postPayentryTick(weekId, item.ids, !item.ticked)
+      setList(r.payentry_checklist)
+      onError(null)
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusyTick(null)
+    }
+  }
 
   return (
     <section data-testid="payentry-checklist">
       <SectionHead
-        title="Change these clock-outs in Payentry"
-        right={
-          items.length === 0
-            ? undefined
-            : differs > 0
-              ? `${differs} disagree`
-              : `${outstanding} to do`
-        }
+        title="Enter in Payentry"
+        right={list.length === 0 ? undefined : `${done} of ${list.length}`}
       />
-      {items.length === 0 ? (
+      {list.length === 0 ? (
         /* ⚠️ Said, not blank. "Nothing to change" and "the list failed to
            load" render the same otherwise — and the failure case arrives as a
            `cannot_tell` row rather than as an empty list for the same reason. */
@@ -1467,46 +1504,82 @@ function PayentryChecklist({ items }: { items: PayentryChecklistItem[] }) {
           of the shift&rdquo; puts the clock-out here.
         </Empty>
       ) : (
-        <ul className="space-y-2">
-          {items.map((item) => (
-            <li
-              key={item.id}
-              className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2"
-              data-testid="payentry-checklist-item"
-              data-state={item.state}
-            >
-              <div className="flex items-baseline justify-between gap-3">
-                <p className="text-body-sm text-content-strong">
-                  {item.emp_id ? `${item.emp_id} · ` : ""}
-                  {item.instruction ?? "—"}
-                </p>
-                <span
-                  className={
-                    item.state === "differs"
-                      ? "text-micro uppercase tracking-wider text-status-warning"
-                      : item.state === "matches"
-                        ? "text-micro uppercase tracking-wider text-status-success"
-                        : "text-micro uppercase tracking-wider text-content-muted"
-                  }
-                  data-testid="payentry-checklist-state"
-                >
-                  {item.state === "cannot_tell" ? "cannot tell" : item.state}
-                </span>
-              </div>
-              <p
-                className="mt-1 text-caption text-content-muted"
-                data-testid="payentry-checklist-sentence"
+        <>
+          <p
+            className="text-body font-medium text-content-strong"
+            data-testid="payentry-checklist-headline"
+          >
+            {done === list.length
+              ? "Everything is entered"
+              : "Make these changes in Payentry"}
+          </p>
+          {/* The prototype's own sentence, kept verbatim: it says why the list
+              exists at all, which is that nothing here can write to Payentry. */}
+          <p className="mt-1 text-body-sm text-content-muted">
+            Opas can&rsquo;t write to Payentry yet, so you enter these before
+            payroll goes in Wednesday. Tick each one as you go.
+          </p>
+          <ul className="mt-3">
+            {list.map((item) => (
+              <li
+                key={item.ids.join(",")}
+                className="flex items-start gap-3 border-t border-border-subtle py-2 first:border-t-0"
+                data-testid="payentry-checklist-item"
+                data-state={item.state}
+                data-ticked={item.ticked ? "yes" : "no"}
               >
-                {item.sentence}
-              </p>
-            </li>
-          ))}
-        </ul>
+                <input
+                  type="checkbox"
+                  className="mt-1 h-4 w-4 accent-[color:var(--status-success)] disabled:opacity-50"
+                  checked={item.ticked}
+                  disabled={readOnly || busyTick === item.ids.join(",")}
+                  aria-label={item.title}
+                  data-testid="payentry-checklist-tick"
+                  onChange={() => void toggle(item)}
+                />
+                <span className="text-body-sm text-content-strong">
+                  {item.title}
+                  <small className="block font-mono text-micro text-content-muted">
+                    {item.where}
+                  </small>
+                  {/* Only where something has to be looked at. */}
+                  {item.sentence ? (
+                    <small
+                      className="mt-1 block text-caption text-status-warning"
+                      data-testid="payentry-checklist-sentence"
+                    >
+                      {item.sentence}
+                    </small>
+                  ) : null}
+                </span>
+              </li>
+            ))}
+          </ul>
+          {/* ⚠️ **THE PROTOTYPE'S CLOSING LINE, NARROWED TO WHAT IS TRUE.** It
+              promises Opas "pulls the payroll register and checks every line,
+              pay and deductions, against what you approved". The register
+              comparison lives in `week_findings.py` and is served by no
+              endpoint — `FindingCard` says so in terms — so claiming it here
+              would be a promise this screen cannot keep. What it CAN promise is
+              the Employee Hours check, which is built: see
+              `computed_correction.split_findings`. */}
+          <p
+            className="mt-3 text-caption text-content-muted"
+            data-testid="payentry-checklist-promise"
+          >
+            <b className="font-medium text-content-base">Opas:</b> when the next
+            Employee Hours file arrives I check each of these against what the
+            department&rsquo;s overtime rule expected. You&rsquo;ll only hear
+            about it if something doesn&rsquo;t match.
+            {differs.length > 0
+              ? ` ${differs.length} ${differs.length === 1 ? "does" : "do"} not match.`
+              : ""}
+          </p>
+        </>
       )}
     </section>
   )
 }
-
 
 function RegisterSection({
   readOnly,

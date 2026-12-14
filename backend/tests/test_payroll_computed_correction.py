@@ -638,7 +638,167 @@ def test_the_press_is_refused_on_an_approved_week_and_writes_nothing(
         db.commit()
 
 
-# ── (f) the later check ───────────────────────────────────────────────────
+# ── (f) the Payentry list, and the later check ────────────────────────────
+
+
+def _items(db, seeded):
+    return computed_correction.checklist(db, seeded["week"])
+
+
+def test_the_list_groups_a_cluster_into_one_tickable_line(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **ONE LINE PER CHANGE, NOT PER PERSON — THE PROTOTYPE'S OWN SHAPE.**
+
+    Its line reads *"Six clock-outs Tue Oct 27 → 3:30 (Ames, Price, Ruiz, Webb,
+    Grant, Hale)"*: one tick for one visit to one timecard screen, because that
+    is one piece of work. Staring and Leopardi both move to 15:30 on the
+    Tuesday, so they are one line — while the ROWS stay per person, each with
+    its own expectation.
+
+    The formats are the prototype's too: twelve-hour times with no meridiem
+    (`3:30`, not `15:30`) and `Tue Dec 1`, not `Tue 01 Dec`.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    db.expire_all()
+    items = _items(db, seeded)
+    assert len(items) == 1, [i["title"] for i in items]
+    item = items[0]
+    assert item["title"] == (
+        "Two clock-outs Tue Dec 1 → 3:30 (Leopardi, Staring)")
+    assert item["where"] == computed_correction.PAYENTRY_LOCATION
+    assert item["where"] == "Time Management → Timecard"
+    assert len(item["ids"]) == 2
+    # The rows behind it stay per person, each with its own expectation.
+    assert [p["person"] for p in item["people"]] == ["Leopardi", "Staring"]
+    assert all(p["expected_reg"] == "8.0000" for p in item["people"])
+
+
+def test_a_single_change_names_the_person_and_the_target_only(
+    client, clean, seeded, switch_on
+):
+    """The prototype's single form — *"Leach · Wed Oct 28 clock-out 3:30"* —
+    names the TARGET and leaves the punch it replaces to the subtitle.
+
+    ⚠️ The "was" time in the subtitle is an ADDITION to the prototype, and
+    deliberate: its examples each involve one clock-out on the day, so person
+    plus date identifies the punch. Somebody with two clock-outs that day would
+    have an ambiguous instruction.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=FRI,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    db.expire_all()
+    items = _items(db, seeded)
+    assert len(items) == 1
+    # Only Staring computed on the Friday — Twin carries two employee numbers.
+    assert items[0]["title"] == "Staring · Fri Dec 4 clock-out 3:30"
+    assert items[0]["where"] == "Time Management → Timecard · was 1:42"
+
+
+def test_an_added_clock_out_says_none_recorded(
+    client, clean, seeded, switch_on
+):
+    """⚠️ Entering a clock-out and changing one are different work in Payentry.
+
+    A line that read "change 11:30 → 3:30" would send Susan looking for a
+    clock-out that is not there. And the subtitle carries no "was", because
+    there is nothing it was.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    db.expire_all()
+    item = _items(db, seeded)[0]
+    assert item["title"] == "Hunt · Wed Dec 2 clock-out 3:30 (none recorded)"
+    assert item["where"] == "Time Management → Timecard"
+
+
+def test_a_line_is_ticked_as_a_whole_and_the_tick_survives_a_reload(
+    client, clean, seeded, switch_on
+):
+    """"Tick each one as you go" — so it has to still be there afterwards.
+
+    ⚠️ **ALL OR NOTHING PER LINE.** A partly ticked line rendering as done
+    would say a timecard screen had been visited when one person on it was
+    missed, which is the failure the grouping exists to prevent.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+    db.expire_all()
+    ids = _items(db, seeded)[0]["ids"]
+    assert len(ids) == 2
+
+    r = client.post(
+        f"{BASE}/weeks/{seeded['week_id']}/payentry-list/tick",
+        data={"ids": ",".join(ids), "ticked": "true"},
+        headers=seeded["headers"])
+    assert r.status_code == 200, r.text[:300]
+    assert r.json()["moved"] == 2
+    assert r.json()["payentry_checklist"][0]["ticked"] is True
+
+    # Read back from the DATABASE, not from the reply.
+    db.expire_all()
+    item = _items(db, seeded)[0]
+    assert item["ticked"] is True
+    assert item["ticked_at"] is not None
+    stored = db.execute(text(
+        "SELECT count(*) FROM payroll_punch_changes WHERE tenant_id=:t "
+        "AND ticked_at IS NOT NULL AND ticked_by_user_id=:u"),
+        {"t": seeded["tenant"].company_id,
+         "u": seeded["tenant"].payroll_user_id}).scalar_one()
+    assert stored == 2, "the tick records WHO, not just that it happened"
+
+    # ⚠️ Half a line is not ticked. One row back, and the line reads undone.
+    db.execute(text("UPDATE payroll_punch_changes SET ticked_at=NULL "
+                    "WHERE id=:i"), {"i": ids[0]})
+    db.commit()
+    db.expire_all()
+    assert _items(db, seeded)[0]["ticked"] is False
+    assert _items(db, seeded)[0]["ticked_at"] is None
+
+
+def test_unticking_moves_it_back_and_ticking_twice_moves_nothing(
+    client, clean, seeded, switch_on
+):
+    """A COUNT, so "already in that state" is distinguishable from "no such
+    change" — and the second is a 404 rather than a quiet success."""
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+    assert _press(client, seeded, question["id"]).status_code == 201
+    db.expire_all()
+    ids = _items(db, seeded)[0]["ids"]
+    url = f"{BASE}/weeks/{seeded['week_id']}/payentry-list/tick"
+
+    assert client.post(url, data={"ids": ids[0], "ticked": "true"},
+                       headers=seeded["headers"]).json()["moved"] == 1
+    assert client.post(url, data={"ids": ids[0], "ticked": "true"},
+                       headers=seeded["headers"]).json()["moved"] == 0
+    assert client.post(url, data={"ids": ids[0], "ticked": "false"},
+                       headers=seeded["headers"]).json()["moved"] == 1
+
+    missing = client.post(url, data={"ids": "no-such-change", "ticked": "true"},
+                          headers=seeded["headers"])
+    assert missing.status_code == 404, missing.text[:200]
+    empty = client.post(url, data={"ids": "", "ticked": "true"},
+                        headers=seeded["headers"])
+    assert empty.status_code == 422, empty.text[:200]
 
 
 def test_a_listed_change_is_outstanding_until_a_newer_import_arrives(
@@ -649,6 +809,10 @@ def test_a_listed_change_is_outstanding_until_a_newer_import_arrives(
     Before Susan makes the change the week still holds the pre-change hours, so
     comparing against them would report a difference on every row the moment it
     was created.
+
+    ⚠️ And an outstanding line carries NO FIGURES — the prototype's card
+    promises the check in its closing line instead of showing an expectation
+    per row.
     """
     db = clean
     _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
@@ -659,14 +823,10 @@ def test_a_listed_change_is_outstanding_until_a_newer_import_arrives(
     assert _press(client, seeded, question["id"]).status_code == 201
 
     db.expire_all()
-    items = {i["emp_id"]: i for i in
-             computed_correction.checklist(db, seeded["week"])}
-    assert items["7001"]["state"] == "outstanding"
-    assert items["7001"]["actual_reg"] is None
-    assert "Waiting on Payentry" in items["7001"]["sentence"]
-    assert "Expect 8.0000 REG + 1.0000 OT" in items["7001"]["sentence"]
-    assert items["7001"]["instruction"] == (
-        "change Tue 01 Dec clock-out 13:42 → 15:30")
+    item = _items(db, seeded)[0]
+    assert item["state"] == "outstanding"
+    assert item["sentence"] == ""
+    assert all(p["actual_reg"] is None for p in item["people"])
 
     # ⚠️ And NO finding: an outstanding instruction is not a problem.
     assert computed_correction.split_findings(db, seeded["week"]) == []
@@ -692,23 +852,24 @@ def test_a_split_that_came_out_as_expected_matches_and_raises_nothing(
     ])
 
     db.expire_all()
-    items = {i["emp_id"]: i for i in
-             computed_correction.checklist(db, seeded["week"])}
-    assert items["7001"]["state"] == "matches"
-    assert items["7001"]["actual_reg"] == "8.00"
-    assert items["7001"]["actual_ot"] == "1.00"
-    assert "is what the rule expected" in items["7001"]["sentence"]
+    item = _items(db, seeded)[0]
+    assert item["state"] == "matches"
+    assert item["sentence"] == "", "a matching line says nothing about figures"
+    by_person = {p["person"]: p for p in item["people"]}
+    assert by_person["Staring"]["actual_reg"] == "8.00"
+    assert by_person["Staring"]["actual_ot"] == "1.00"
     assert computed_correction.split_findings(db, seeded["week"]) == []
 
 
-def test_a_split_that_came_out_differently_raises_one_finding(
+def test_a_split_that_came_out_differently_raises_one_finding_PER_PERSON(
     client, clean, seeded, switch_on
 ):
-    """⚠️ **A FINDING ONLY HERE.** James, 2026-12-14: *"raise a finding only if
-    they differ."*
+    """⚠️ **A FINDING ONLY ON A DIFFERENCE, AND PER PERSON RATHER THAN PER LINE.**
 
-    Payentry printed the whole 9.00 as REG — no overtime — which is exactly the
-    disagreement worth knowing about.
+    James, 2026-12-14: *"raise a finding only if they differ."* Six people on
+    one timecard screen can come back with five right and one wrong — a finding
+    keyed on the line could not say which. Here Payentry printed Staring's whole
+    9.00 as REG and got Leopardi right.
     """
     db = clean
     _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
@@ -725,12 +886,13 @@ def test_a_split_that_came_out_differently_raises_one_finding(
     ])
 
     db.expire_all()
-    items = {i["emp_id"]: i for i in
-             computed_correction.checklist(db, seeded["week"])}
-    assert items["7001"]["state"] == "differs"
-    assert items["7001"]["actual_reg"] == "9.00"
-    assert items["7001"]["actual_ot"] == "0.00"
-    assert items["7002"]["state"] == "matches"
+    item = _items(db, seeded)[0]
+    # ⚠️ The LINE takes the worst state of the people behind it.
+    assert item["state"] == "differs"
+    assert "Staring: Payentry printed 9.00 REG + 0.00 OT" in item["sentence"]
+    by_person = {p["person"]: p for p in item["people"]}
+    assert by_person["Staring"]["state"] == "differs"
+    assert by_person["Leopardi"]["state"] == "matches"
 
     findings = computed_correction.split_findings(db, seeded["week"])
     assert len(findings) == 1, [f["key"] for f in findings]
@@ -739,12 +901,41 @@ def test_a_split_that_came_out_differently_raises_one_finding(
     assert finding["key"] == week_focus.finding_key(
         computed_correction.SPLIT_DIFFERS, emp_id="7001", on_date=TUE)
     assert finding["file_number"] == "7001"
+    assert finding["message"].startswith("Staring on 2026-12-01")
     assert "9.00 REG + 0.00 OT" in finding["message"]
     assert "8.0000 REG + 1.0000 OT" in finding["message"]
     # ⚠️ Both provenances travel with it, so a reader can tell which half of
     # the comparison is a guess.
     assert finding["detail"]["shift_status"] == "default_unconfirmed"
     assert finding["detail"]["ot_rule_status"] == "from_registers"
+
+
+def test_a_ticked_line_can_still_differ(client, clean, seeded, switch_on):
+    """⚠️ **THE TICK IS NOT THE CHECK**, and this is the case that proves it.
+
+    Susan entered it — she says so — and Payentry still printed something else.
+    A design that treated the tick as confirmation would close exactly the row
+    worth looking at.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+    assert _press(client, seeded, question["id"]).status_code == 201
+    db.expire_all()
+    ids = _items(db, seeded)[0]["ids"]
+    client.post(f"{BASE}/weeks/{seeded['week_id']}/payentry-list/tick",
+                data={"ids": ",".join(ids), "ticked": "true"},
+                headers=seeded["headers"])
+
+    _newer_import(db, seeded, lines=[
+        ("7003", "Hunt", WED, "REG", "8.50"),
+    ])
+    db.expire_all()
+    item = _items(db, seeded)[0]
+    assert item["ticked"] is True
+    assert item["state"] == "differs"
+    assert len(computed_correction.split_findings(db, seeded["week"])) == 1
 
 
 def test_the_actual_split_is_read_from_the_newest_import_alone(
@@ -772,11 +963,11 @@ def test_the_actual_split_is_read_from_the_newest_import_alone(
     ])
 
     db.expire_all()
-    item = next(i for i in computed_correction.checklist(db, seeded["week"])
-                if i["emp_id"] == "7001")
-    assert item["actual_reg"] == "8.00", (
+    staring = next(p for p in _items(db, seeded)[0]["people"]
+                   if p["person"] == "Staring")
+    assert staring["actual_reg"] == "8.00", (
         "the week's lines summed to 15.20 — the check read more than one import")
-    assert item["state"] == "matches"
+    assert staring["state"] == "matches"
 
 
 def test_a_change_whose_baseline_import_is_gone_says_it_cannot_tell(
@@ -799,7 +990,7 @@ def test_a_change_whose_baseline_import_is_gone_says_it_cannot_tell(
     db.commit()
     db.expire_all()
 
-    item = computed_correction.checklist(db, seeded["week"])[0]
+    item = _items(db, seeded)[0]
     assert item["state"] == "cannot_tell"
     assert "no longer here" in item["sentence"]
     assert computed_correction.split_findings(db, seeded["week"]) == [], (
@@ -823,8 +1014,10 @@ def test_the_focus_carries_the_payentry_checklist(
     checklist = r.json()["payentry_checklist"]
     assert len(checklist) == 1, checklist
     assert checklist[0]["state"] == "outstanding"
-    assert checklist[0]["instruction"] == (
-        "change Wed 02 Dec clock-out 11:30 → 15:30")
+    assert checklist[0]["ticked"] is False
+    assert checklist[0]["title"] == (
+        "Hunt · Wed Dec 2 clock-out 3:30 (none recorded)")
+    assert checklist[0]["where"] == "Time Management → Timecard"
 
 
 # ── (g) the refusals, each saying which ───────────────────────────────────

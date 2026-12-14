@@ -368,14 +368,16 @@ def _payentry_checklist(db: Session, week: PayrollWeek) -> list[dict]:
     except Exception:
         logger.exception("payentry checklist failed for week %s", week.id)
         return [{
-            "id": "unavailable",
+            "ids": [],
+            "title": "The Payentry list could not be read",
+            "where": "",
+            "ticked": False,
+            "ticked_at": None,
+            "work_date": None,
             "state": "cannot_tell",
-            "sentence": ("The Payentry list could not be read. Any clock-out "
-                         "changes already recorded are still stored; this is a "
-                         "read failure, not an empty list."),
-            "emp_id": None, "work_date": None, "instruction": None,
-            "expected_reg": None, "expected_ot": None,
-            "actual_reg": None, "actual_ot": None,
+            "sentence": ("Any clock-out changes already recorded are still "
+                         "stored; this is a read failure, not an empty list."),
+            "people": [],
         }]
 
 
