@@ -1,0 +1,65 @@
+/**
+ * Printing the weekly dues sheet — the workbook's Dues tab on paper.
+ *
+ * ⚠️ **THE SAME TECHNIQUE AS `union-form-print.css`, AND DELIBERATELY SO.**
+ * Hide everything, then show the sheet and its ancestors. Hiding by name — the
+ * shell, the sphere, the pane stack, the backdrop — would miss whatever is
+ * added next; this cannot. James asked for "print CSS like the R-115 view", and
+ * matching it means a second sheet does not acquire a second set of printing
+ * habits.
+ *
+ * ⚠️ **THE SHEET GOES TO TOM AND TO SUSAN**, so it is read on paper beside a
+ * workbook, with somebody checking figures column by column. Black on white and
+ * tabular numerals; the screen's warm greys wash out.
+ */
+
+@media print {
+  body * {
+    visibility: hidden;
+  }
+
+  [data-testid="weekly-dues-sheet"],
+  [data-testid="weekly-dues-sheet"] * {
+    visibility: visible;
+  }
+
+  [data-testid="weekly-dues-sheet"] {
+    position: absolute;
+    inset: 0 auto auto 0;
+    width: 100%;
+    padding: 0;
+    color: #000;
+    background: #fff;
+  }
+
+  /* Acts belong to the screen. A sheet of paper carrying a "Print" button is a
+     sheet that claims to be interactive. */
+  [data-testid="weekly-dues-sheet"] button,
+  [data-testid="weekly-dues-sheet"] input,
+  [data-testid="weekly-dues-actions"],
+  [data-testid="weekly-dues-action-failed"] {
+    display: none !important;
+  }
+
+  [data-testid="weekly-dues-sheet"] table {
+    width: 100%;
+    border-collapse: collapse;
+    font-variant-numeric: tabular-nums;
+  }
+
+  [data-testid="weekly-dues-sheet"] th,
+  [data-testid="weekly-dues-sheet"] td {
+    border-bottom: 1px solid #ddd;
+    padding: 2px 4px;
+  }
+
+  /* ⚠️ The deduction list starts a page. It is what Susan hands to Payentry,
+     and a list split across a fold is a list somebody keys half of. */
+  [data-testid="weekly-dues-deductions"] {
+    break-before: page;
+  }
+
+  @page {
+    margin: 12mm;
+  }
+}
