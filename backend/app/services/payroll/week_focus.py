@@ -73,6 +73,31 @@ def finding_key(kind: str, *, emp_id: str | None = None,
     return ":".join((kind, emp_id or "", on_date.isoformat() if on_date else ""))
 
 
+def parse_finding_key(key: str) -> tuple[str, str | None, date | None]:
+    """`finding_key` read back: `(kind, emp_id, on_date)`, absent parts None.
+
+    ⚠️ **HERE RATHER THAN IN THE CALLER, BESIDE THE FUNCTION THAT WRITES THE
+    KEY.** The format is "the separator positions are FIXED even when a part is
+    absent" — a reader of `finding_key` can see that, and a reader of a `split`
+    somewhere else cannot. Two places that know the format would disagree the
+    first time either changed, on a key that identifies which finding a decision
+    and a correction are about.
+
+    ⚠️ Anything that is not three colon-separated parts yields `(key, None,
+    None)` rather than raising. A malformed key is a finding this cannot
+    identify, which is a reason to propose nothing — not a 500 on a Focus read.
+    """
+    parts = key.split(":")
+    if len(parts) != 3:
+        return key, None, None
+    kind, emp_id, iso = parts
+    try:
+        on_date = date.fromisoformat(iso) if iso else None
+    except ValueError:
+        on_date = None
+    return kind, emp_id or None, on_date
+
+
 # ───────────────────────────────────────────────────── corrections as overlay
 
 
@@ -310,11 +335,23 @@ def _questions_for(db: Session, week: PayrollWeek) -> list[dict]:
     Imported inside the function rather than at module scope: `hours_questions`
     imports `hours_answer`, which imports the grant model, and a top-level
     import here would make the Focus's module graph depend on the answerer's.
-    """
-    from app.services.payroll import hours_questions
+    `computed_correction` imports THIS module, so its import has to be in here
+    for the same reason twice over.
 
-    return hours_questions.for_week(
+    ⚠️ **THE PROPOSALS PAIR THE PUNCH FILE A SECOND TIME, DELIBERATELY.**
+    `week_focus` has already paired it to recompute findings, and threading that
+    through would be cheaper — but that pairing lives inside the try block whose
+    except arm reports `findings_unavailable`, and a proposal computed from a
+    half-failed recompute is worse than one computed cleanly. A proposal needs
+    only the punches, the shift rule and the day's hours; it does not need the
+    week to have recalculated, so it is derived independently and stays correct
+    on a week whose findings could not be re-run.
+    """
+    from app.services.payroll import computed_correction, hours_questions
+
+    questions = hours_questions.for_week(
         db, tenant_id=week.tenant_id, week_end_date=week.week_end_date)
+    return computed_correction.attach_proposals(db, week, questions)
 
 
 def week_focus(db: Session, week: PayrollWeek) -> dict:

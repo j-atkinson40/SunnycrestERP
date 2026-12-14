@@ -366,6 +366,24 @@ def open_count_for_user(db: Session, *, tenant_id: str, user_id: str) -> int:
     ).scalar_one()
 
 
+def one(db: Session, *, tenant_id: str, question_id: str) -> dict | None:
+    """One question, shaped as the Focus renders it, or None.
+
+    ⚠️ **THROUGH `_shape`, NOT A SECOND SHAPING.** The computed correction is
+    derived from the question's shape — `finding_key`, `answer_option_id`,
+    `answer_label`, `answered_by` — so the press has to read exactly what Susan
+    read. A hand-built dict at the call site would be a second answer to "what
+    is a question" and would drift from this one.
+    """
+    row = db.execute(
+        select(PayrollHoursQuestion)
+        .where(PayrollHoursQuestion.tenant_id == tenant_id)
+        .where(PayrollHoursQuestion.id == question_id)
+        .limit(1)
+    ).scalars().first()
+    return None if row is None else _shape(db, row, tenant_id=tenant_id)
+
+
 def for_week(db: Session, *, tenant_id: str, week_end_date: date) -> list[dict]:
     """Every question about this week, in any state — Susan's side."""
     rows = db.execute(

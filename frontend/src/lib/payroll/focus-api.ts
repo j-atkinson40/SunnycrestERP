@@ -767,6 +767,59 @@ export interface HoursQuestion {
   answer_text: string | null
   answered_by: string | null
   answered_at: string | null
+  /** The hours the answer implied, computed from the punches and the shift
+   *  rule, or `null` when there are none to offer. ⚠️ A LIST: a clustered
+   *  early departure is one question about several people and one press
+   *  enters a correction for each. */
+  computed_correction: ComputedCorrection | null
+  /** Why there is no proposal — said on EVERY row that has none, the
+   *  ordinary ones included. "No button" and "the button failed to render"
+   *  are the same screen otherwise. */
+  computed_correction_absent: string | null
+}
+
+/** One person's share of a computed correction, and its working. */
+export interface ComputedPersonCorrection {
+  emp_id: string
+  person: string
+  work_date: string
+  pay_type: string
+  /** Signed, like every correction — a delta against what the week has. */
+  hours: string
+  /** The working, one sentence per line, in the order a reader checks it. */
+  arithmetic: string[]
+  reason: string
+  /** `default_unconfirmed` while nobody has agreed the shift times. ⚠️ Shown,
+   *  not hidden: a figure derived from a guessed shift end must not read like
+   *  one derived from an agreed one. */
+  shift_status: string
+  /** Set when the corrected day crosses the daily overtime threshold.
+   *  Bridgeable does not split REG and OT1 — Payentry does — so this says so
+   *  rather than splitting it. */
+  overtime_note: string | null
+}
+
+export interface ComputedCorrection {
+  total_hours: string
+  corrections: ComputedPersonCorrection[]
+  /** People the finding named that no hours could be computed for, one reason
+   *  each. ⚠️ Rendered: a cluster of four where one is skipped must not look
+   *  like a cluster of three. */
+  skipped: { person: string; why: string }[]
+}
+
+export interface EnteredHours {
+  week_id: string
+  question_id: string
+  decision: { id: string; outcome: string; note: string }
+  corrections: {
+    id: string
+    emp_id: string
+    work_date: string
+    pay_type: string
+    hours: string
+    reason: string
+  }[]
 }
 
 export interface WeekQuestions {
@@ -780,6 +833,18 @@ export interface WeekQuestions {
 export async function getWeekQuestions(weekId: string) {
   const r = await apiClient.get<WeekQuestions>(
     `${BASE}/weeks/${weekId}/questions`,
+  )
+  return r.data
+}
+
+/** Susan's one press: enter the hours the answer implied, and decide it.
+ *
+ * ⚠️ **SENDS NO FIGURES.** The hours are re-derived server-side from the
+ * punches and the shift rule. Posting the computed numbers would make the
+ * client the authority on what a man is owed. */
+export async function postEnteredHours(weekId: string, questionId: string) {
+  const r = await apiClient.post<EnteredHours>(
+    `${BASE}/weeks/${weekId}/questions/${questionId}/enter-hours`,
   )
   return r.data
 }

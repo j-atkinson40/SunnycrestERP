@@ -46,6 +46,7 @@ import {
   getWeekFocus,
   askWeekQuestion,
   getWeekQuestions,
+  postEnteredHours,
   type WeekQuestions,
 } from "@/lib/payroll/focus-api"
 import {
@@ -1537,6 +1538,7 @@ function AskRow({
   const [state, setState] = useState<WeekQuestions | null>(null)
   const [people, setPeople] = useState<AnswerableUser[] | null>(null)
   const [busyDecide, setBusyDecide] = useState(false)
+  const [busyEnter, setBusyEnter] = useState(false)
 
   const empId = finding.file_number ?? finding.employee_id ?? null
 
@@ -1621,6 +1623,44 @@ function AskRow({
     return () => window.removeEventListener("keydown", onKey)
   }, [acceptable, acceptAnswer])
 
+  // ⚠️ **THE PRESS SENDS A QUESTION ID AND NOTHING ELSE.** The hours on screen
+  // came from the server and the server re-derives them before writing; posting
+  // the rendered figures back would make this component the authority on what a
+  // man is owed, and a correction's one requirement is that it be re-derivable
+  // from the punches that produced it.
+  const enterHours = useCallback(async () => {
+    setBusyEnter(true)
+    try {
+      await postEnteredHours(weekId, answered?.id ?? "")
+      onError(null)
+      await load()
+      await onAsked()
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusyEnter(false)
+    }
+  }, [weekId, answered?.id, load, onAsked, onError])
+
+  // ⚠️ **`E` IS BOUND FOR THE SAME REASON `A` IS** — the button shows the hint,
+  // and a key cap that does nothing beside working ones is a small lie. The two
+  // are mutually exclusive on screen: `acceptable` comes from `answer_settles`,
+  // which is false for every answer that implies arithmetic, so a finding never
+  // offers Accept and Enter-these-hours at once.
+  const proposal = answered?.computed_correction ?? null
+  useEffect(() => {
+    if (!proposal) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "e") return
+      const t = e.target as HTMLElement | null
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
+      e.preventDefault()
+      void enterHours()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [proposal, enterHours])
+
   // ⚠️ **PR C: THE ANSWER IS NOW A DECISION SHE CAN TAKE IN ONE PRESS — BUT
   // ONLY WHEN IT PLAINLY MEANS "NOTHING TO CHANGE".** `answer_settles` comes
   // from the server, which owns which options settle; re-deriving it here from
@@ -1650,13 +1690,85 @@ function AskRow({
             </kbd>
             <span>Accept — {acceptable}</span>
           </button>
+        ) : proposal ? (
+          /* ⚠️ **THE ARITHMETIC IS SHOWN ABOVE THE BUTTON, NOT BEHIND IT.**
+             James asked for "a one-press 'Enter these hours' with the
+             arithmetic shown" — the working is what makes one press
+             defensible, so it is on screen before the press rather than in a
+             tooltip or a confirmation step after it. */
+          <div className="space-y-2" data-testid="finding-computed-correction">
+            {proposal.corrections.map((c) => (
+              <div
+                key={`${c.emp_id}-${c.work_date}-${c.pay_type}`}
+                className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2"
+                data-testid="computed-correction-person"
+              >
+                <p className="text-body-sm text-content-strong">
+                  {c.person} · {c.work_date} · {c.hours} h {c.pay_type}
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {c.arithmetic.map((line, i) => (
+                    <li
+                      key={i}
+                      className="text-caption text-content-muted"
+                      data-testid="computed-correction-arithmetic"
+                    >
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+                {/* ⚠️ Rendered, never hidden. The shift end is
+                    `default_unconfirmed`, and a figure derived from a guessed
+                    shift must not read like one derived from an agreed one. */}
+                {c.overtime_note ? (
+                  <p
+                    className="mt-1 text-caption text-status-warning"
+                    data-testid="computed-correction-overtime"
+                  >
+                    {c.overtime_note}
+                  </p>
+                ) : null}
+              </div>
+            ))}
+            {/* ⚠️ A cluster of four where one person could not be computed
+                must not render as a cluster of three. */}
+            {proposal.skipped.length > 0 ? (
+              <ul className="space-y-0.5" data-testid="computed-correction-skipped">
+                {proposal.skipped.map((sk) => (
+                  <li key={sk.person} className="text-caption text-content-muted">
+                    {sk.person}: no hours entered — {sk.why}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <button
+              type="button"
+              data-testid="finding-enter-hours"
+              disabled={busyEnter}
+              className="flex w-full items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-left text-body-sm text-content-strong hover:bg-surface-raised disabled:opacity-50"
+              onClick={() => void enterHours()}
+            >
+              <kbd className="rounded border border-border-subtle bg-surface-raised px-1.5 font-mono text-micro">
+                E
+              </kbd>
+              <span>
+                Enter these hours — {proposal.total_hours} h across{" "}
+                {proposal.corrections.length}{" "}
+                {proposal.corrections.length === 1 ? "person" : "people"}
+              </span>
+            </button>
+          </div>
         ) : (
           /* ⚠️ Said, not left blank. "He answered and there is no button" and
-             "the button failed to render" look identical otherwise. */
+             "the button failed to render" look identical otherwise. And the
+             SERVER'S sentence is preferred over this component's guess: it
+             knows whether the arithmetic was declined because the answer
+             implied none, or because the punches no longer support it. */
           <p className="text-caption text-content-muted" data-testid="finding-answer-needs-you">
-            {answered.answer_text
-              ? "His own words — decide below."
-              : "That needs hours entering, so decide it below."}
+            {answered.computed_correction_absent ??
+              (answered.answer_text
+                ? "His own words — decide below."
+                : "That needs hours entering, so decide it below.")}
           </p>
         )}
       </div>

@@ -133,6 +133,7 @@ const api = vi.hoisted(() => ({
   passHoursQuestion: vi.fn(),
   getPassTargets: vi.fn(),
   getAnswererTimecard: vi.fn(),
+  postEnteredHours: vi.fn(),
 }))
 
 const setupApi = vi.hoisted(() => ({
@@ -808,8 +809,56 @@ function answeredQuestion(over: Record<string, unknown> = {}) {
     decision_label: "Tom Dalton: they left on their own",
     answered_by: "Tom Dalton",
     answered_at: "2026-12-08T07:40:00",
+    // ⚠️ Both present and null by default, because the SERVER always sends
+    // both. A fixture missing a field the payload always carries is the shape
+    // CLAUDE.md names — a double modelled on the caller rather than on the
+    // contract, which then certifies whatever the caller assumed.
+    computed_correction: null,
+    computed_correction_absent: null,
     ...over,
   }
+}
+
+/** A proposal as the server computes it — Staring's Tuesday, hand-proven in
+ *  `test_payroll_computed_correction.py`: 7.20 worked + 1.80 to the 15:30
+ *  shift end = 9.00, against 7.20 already on the day. */
+function proposal(over: Record<string, unknown> = {}) {
+  return {
+    total_hours: "1.80",
+    corrections: [
+      {
+        emp_id: "12008",
+        person: "Staring",
+        work_date: "2026-12-01",
+        pay_type: "REG",
+        hours: "1.80",
+        arithmetic: [
+          "Staring was left on a punch at 13:42 on Tue 01 Dec.",
+          "The 15:30 shift end is 1.80 h (108 min) later. That shift time is default unconfirmed.",
+          "7.20 h in completed pairs + 1.80 h to the shift end = 9.00 h for the day.",
+          "The week has 7.20 h REG for that day, so this adds 1.80 h.",
+        ],
+        reason: "Tom Dalton: they were let go early — pay to the end of the shift.",
+        shift_status: "default_unconfirmed",
+        overtime_note: null,
+      },
+    ],
+    skipped: [],
+    ...over,
+  }
+}
+
+/** The answer that implies the arithmetic. `answer_settles` is false for every
+ *  one of these, which is why Accept and Enter-these-hours never collide. */
+function impliesArithmetic(over: Record<string, unknown> = {}) {
+  return answeredQuestion({
+    answer_option_id: "let_go_early",
+    answer_label: "They were let go early",
+    answer_effect: "Pay to the end of the shift.",
+    answer_settles: false,
+    decision_label: null,
+    ...over,
+  })
 }
 
 describe("Tom's answer in Susan's Focus", () => {
@@ -837,19 +886,22 @@ describe("Tom's answer in Susan's Focus", () => {
     )
   })
 
-  it("⚠️ an answer that implies arithmetic is SHOWN and gets no button", async () => {
+  it("⚠️ arithmetic the server could not compute is SHOWN with its reason", async () => {
     /* "Pay to the end of the shift" means somebody has to enter hours. A
        one-press `settled` there would record the week as dealt with while the
        correction had not been made, and nothing downstream would contradict
-       it. */
+       it. When the server CAN compute the hours it offers them (see "the
+       computed correction" below); when it cannot, it says which refusal it
+       was — and that sentence is preferred over this component's guess,
+       because only the server knows whether the punches still support the
+       arithmetic. */
     api.getWeekQuestions.mockResolvedValue({
       week_id: WEEK_ID,
-      questions: [answeredQuestion({
-        answer_option_id: "let_go_early",
-        answer_label: "They were let go early",
-        answer_effect: "Pay to the end of the shift.",
-        answer_settles: false,
-        decision_label: null,
+      questions: [impliesArithmetic({
+        computed_correction: null,
+        computed_correction_absent:
+          "that day already has OT1 and REG hours, and which of them these " +
+          "belong to is the overtime split — enter it by hand",
       })],
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
@@ -859,11 +911,28 @@ describe("Tom's answer in Susan's Focus", () => {
       "Tom Dalton: They were let go early — Pay to the end of the shift.",
     )
     expect(screen.queryByTestId("finding-accept-answer")).toBeNull()
+    expect(screen.queryByTestId("finding-enter-hours")).toBeNull()
     // ⚠️ Said, not left blank: "no button because it needs hours" and "the
     // button failed to render" look identical otherwise.
     expect(screen.getByTestId("finding-answer-needs-you")).toHaveTextContent(
-      /needs hours entering/i,
+      /overtime split/i,
     )
+  })
+
+  it("⚠️ with no reason from the server it still says something", async () => {
+    /* The fallback matters: a payload from a server that has not been
+       redeployed carries neither key, and a blank line there is the exact
+       "button failed to render" ambiguity the reason exists to remove. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic()],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(
+      await screen.findByTestId("finding-answer-needs-you"),
+    ).toHaveTextContent(/needs hours entering/i)
   })
 
   it("a free-text answer comes back in his words for her to decide", async () => {
@@ -888,6 +957,166 @@ describe("Tom's answer in Susan's Focus", () => {
     expect(screen.getByTestId("finding-answer-needs-you")).toHaveTextContent(
       /his own words/i,
     )
+  })
+
+  // ── the computed correction ──────────────────────────────────────────────
+
+  it("⚠️ offers the hours with the arithmetic ON SCREEN, not behind the press", async () => {
+    /* James asked for "a one-press 'Enter these hours' WITH THE ARITHMETIC
+       SHOWN". The working is what makes one press defensible, so it is
+       rendered before the press rather than in a confirmation step after it. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({ computed_correction: proposal() })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    const button = await screen.findByTestId("finding-enter-hours")
+    expect(button).toHaveTextContent("Enter these hours — 1.80 h across 1 person")
+
+    const lines = screen.getAllByTestId("computed-correction-arithmetic")
+    expect(lines).toHaveLength(4)
+    expect(lines[1]).toHaveTextContent("The 15:30 shift end is 1.80 h (108 min) later")
+    // ⚠️ The provenance reaches the SCREEN, not just the payload. A figure
+    // derived from a shift end nobody has agreed must not read like one
+    // derived from an agreed one.
+    expect(lines[1]).toHaveTextContent("default unconfirmed")
+    expect(lines[3]).toHaveTextContent("The week has 7.20 h REG for that day")
+
+    // The settling path and this one are mutually exclusive on screen.
+    expect(screen.queryByTestId("finding-accept-answer")).toBeNull()
+    expect(screen.queryByTestId("finding-answer-needs-you")).toBeNull()
+  })
+
+  it("⚠️ the press sends the question id and NO figures", async () => {
+    /* Posting the rendered hours back would make this component the authority
+       on what a man is owed. The server re-derives them from the punches. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({ computed_correction: proposal() })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    api.postEnteredHours.mockResolvedValue({
+      week_id: WEEK_ID, question_id: "q-1",
+      decision: { id: "d-1", outcome: "corrected", note: "Staring +1.80" },
+      corrections: [],
+    })
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId("finding-enter-hours"))
+    await waitFor(() =>
+      expect(api.postEnteredHours).toHaveBeenCalledWith(WEEK_ID, "q-1"),
+    )
+    // Exactly two arguments — a third would be figures travelling from here.
+    expect(api.postEnteredHours.mock.calls[0]).toHaveLength(2)
+    // ⚠️ And the decision is NOT posted separately: the one press writes the
+    // corrections and the decision in one server-side transaction, so a second
+    // call from here would be a second decision on the same finding.
+    expect(api.postWeekDecision).not.toHaveBeenCalled()
+  })
+
+  it("⚠️ a person the server could not compute is NAMED, with the reason", async () => {
+    /* A cluster of two where one is skipped must not render as a cluster of
+       one. "Twin" has punches under two employee numbers, and attributing a
+       man's hours to one of them is the silent fuzzy match the punch ruling
+       forbids — so it is refused out loud, on screen, beside the one that
+       worked. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({
+        computed_correction: proposal({
+          skipped: [{
+            person: "Twin",
+            why: "that punch-file name carries 2 employee numbers (7005, 7006)",
+          }],
+        }),
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("computed-correction-skipped"))
+      .toHaveTextContent(
+        "Twin: no hours entered — that punch-file name carries 2 employee numbers",
+      )
+    // The one that computed is still offered.
+    expect(screen.getByTestId("finding-enter-hours")).toBeInTheDocument()
+    expect(screen.getAllByTestId("computed-correction-person")).toHaveLength(1)
+  })
+
+  it("⚠️ a day crossing the daily overtime threshold says so on screen", async () => {
+    /* Bridgeable does not split REG and OT1 — Payentry does. So the proposal
+       reports that the corrected day crosses the threshold rather than acting
+       on it, and Susan reads that before she presses. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({
+        computed_correction: proposal({
+          corrections: [{
+            ...proposal().corrections[0],
+            overtime_note:
+              "1.00 h of the corrected 9.00 h fall past the 8-hour daily " +
+              "overtime threshold for department 103. Bridgeable does not " +
+              "split REG and OT1 — Payentry does — so all 1.80 h are entered " +
+              "as REG.",
+          }],
+        }),
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("computed-correction-overtime"))
+      .toHaveTextContent("does not split REG and OT1")
+  })
+
+  it("E enters the hours, and does nothing while focus is in a field", async () => {
+    /* ⚠️ The key cap is rendered on the button, so the binding has to exist —
+       a cap that does nothing beside working ones is a small lie. Both guards
+       are the same two `A` carries. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({ computed_correction: proposal() })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    api.postEnteredHours.mockResolvedValue({
+      week_id: WEEK_ID, question_id: "q-1",
+      decision: { id: "d-1", outcome: "corrected", note: "" },
+      corrections: [],
+    })
+    renderCore()
+    await screen.findByTestId("finding-enter-hours")
+
+    const field = document.createElement("textarea")
+    document.body.appendChild(field)
+    fireEvent.keyDown(field, { key: "e" })
+    expect(api.postEnteredHours).not.toHaveBeenCalled()
+    field.remove()
+
+    fireEvent.keyDown(window, { key: "e" })
+    await waitFor(() =>
+      expect(api.postEnteredHours).toHaveBeenCalledWith(WEEK_ID, "q-1"),
+    )
+  })
+
+  it("⚠️ E is not bound when there is nothing to enter", async () => {
+    /* The binding is gated on the proposal, not on the finding being answered
+       — otherwise a stray keystroke would post to a question the server has
+       already said it can compute nothing for. */
+    api.getWeekQuestions.mockResolvedValue({
+      week_id: WEEK_ID,
+      questions: [impliesArithmetic({
+        computed_correction: null,
+        computed_correction_absent: "that day already totals 9.00 h",
+      })],
+      default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
+    })
+    renderCore()
+    await screen.findByTestId("finding-answer-needs-you")
+
+    fireEvent.keyDown(window, { key: "e" })
+    expect(api.postEnteredHours).not.toHaveBeenCalled()
   })
 
   it("an OPEN question says who it is with, and offers no Ask", async () => {

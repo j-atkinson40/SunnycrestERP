@@ -59,6 +59,7 @@ from app.models.payroll_report import (
 )
 from app.models.user import User
 from app.services.payroll import service as payroll_service
+from app.services.payroll import computed_correction
 from app.services.payroll import hours_answer
 from app.services.payroll import hours_questions
 from app.services.payroll import week_focus
@@ -2913,13 +2914,21 @@ def list_week_questions(
     current_user: User = Depends(require_permission(PAYROLL_READ)),
     db: Session = Depends(get_db),
 ):
-    """Every question about this week, in any state — Susan's side."""
+    """Every question about this week, in any state — Susan's side.
+
+    ⚠️ **THE PROPOSALS ARE ATTACHED HERE TOO, NOT ONLY ON THE FOCUS.** The card
+    beside each finding reads THIS endpoint after every ask and answer, and the
+    Focus payload is not re-fetched on those. Without it the "Enter these hours"
+    button would appear only after a full reload — present on one read of the
+    same questions and absent on the other.
+    """
     week = _get_week(db, week_id, current_user.company_id)
+    questions = hours_questions.for_week(
+        db, tenant_id=current_user.company_id,
+        week_end_date=week.week_end_date)
     return {
         "week_id": week.id,
-        "questions": hours_questions.for_week(
-            db, tenant_id=current_user.company_id,
-            week_end_date=week.week_end_date),
+        "questions": computed_correction.attach_proposals(db, week, questions),
         "default_answerer": _default_answerer_payload(db, current_user),
     }
 
@@ -3042,6 +3051,79 @@ def withdraw_week_question(
         changes={"finding_key": row.finding_key})
     db.commit()
     return hours_questions._shape(db, row, tenant_id=current_user.company_id)
+
+
+@router.post("/weeks/{week_id}/questions/{question_id}/enter-hours",
+             status_code=201)
+def enter_computed_hours(
+    week_id: str,
+    question_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Susan's one press: enter the hours the answer implied, and decide it.
+
+    ⚠️ **THE BODY CARRIES NO FIGURES, AND THAT IS THE POINT.** The press sends a
+    question id; the hours are re-derived here from the punches and the shift
+    rule. A client that posted them would be trusted to have computed them, and
+    a correction that cannot be re-derived from the punches that produced it is
+    exactly what this arc's first rule forbids.
+
+    ⚠️ **ONE TRANSACTION FOR THE CORRECTIONS AND THE DECISION.** A clustered
+    departure is one answer about several people, so this writes N corrections
+    and one `corrected` decision. Committing the corrections without the
+    decision would leave the finding reading unanswered on a week whose hours
+    had just been changed.
+
+    422 when there is nothing to enter, with the reason — a week that is already
+    approved, a day whose pay types are ambiguous, a punch that no longer
+    supports the arithmetic. The reason is the same sentence the card showed.
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+
+    question = hours_questions.one(
+        db, tenant_id=current_user.company_id, question_id=question_id)
+    if question is None:
+        raise HTTPException(404, "No such question on this tenant.")
+    if question["week_end_date"] != week.week_end_date.isoformat():
+        # ⚠️ Refused rather than quietly using the question's own week. The
+        # corrections would land on a week Susan was not looking at, which is
+        # the shape `record_correction` already refuses for a work date.
+        raise HTTPException(
+            409, "That question is about a different week from the one you are "
+                 "entering hours on.")
+
+    try:
+        rows, decision = computed_correction.apply(
+            db, week, question, user_id=current_user.id)
+    except week_focus.FocusWriteError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_hours_entered_from_answer",
+        "payroll_week", week.id, user_id=current_user.id,
+        changes={"question_id": question_id,
+                 "finding_key": question["finding_key"],
+                 "decision_id": decision.id,
+                 "corrections": [
+                     {"correction_id": r.id, "emp_id": r.emp_id,
+                      "work_date": r.work_date.isoformat(),
+                      "pay_type": r.pay_type, "hours": str(r.hours)}
+                     for r in rows]})
+    db.commit()
+    return {
+        "week_id": week.id,
+        "question_id": question_id,
+        "decision": {"id": decision.id, "outcome": decision.outcome,
+                     "note": decision.note},
+        "corrections": [
+            {"id": r.id, "emp_id": r.emp_id,
+             "work_date": r.work_date.isoformat(), "pay_type": r.pay_type,
+             "hours": str(r.hours), "reason": r.reason}
+            for r in rows],
+    }
 
 
 # ── the answerer's three ────────────────────────────────────────────────
