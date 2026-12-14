@@ -73,6 +73,31 @@ def finding_key(kind: str, *, emp_id: str | None = None,
     return ":".join((kind, emp_id or "", on_date.isoformat() if on_date else ""))
 
 
+def parse_finding_key(key: str) -> tuple[str, str | None, date | None]:
+    """`finding_key` read back: `(kind, emp_id, on_date)`, absent parts None.
+
+    ⚠️ **HERE RATHER THAN IN THE CALLER, BESIDE THE FUNCTION THAT WRITES THE
+    KEY.** The format is "the separator positions are FIXED even when a part is
+    absent" — a reader of `finding_key` can see that, and a reader of a `split`
+    somewhere else cannot. Two places that know the format would disagree the
+    first time either changed, on a key that identifies which finding a decision
+    and a correction are about.
+
+    ⚠️ Anything that is not three colon-separated parts yields `(key, None,
+    None)` rather than raising. A malformed key is a finding this cannot
+    identify, which is a reason to propose nothing — not a 500 on a Focus read.
+    """
+    parts = key.split(":")
+    if len(parts) != 3:
+        return key, None, None
+    kind, emp_id, iso = parts
+    try:
+        on_date = date.fromisoformat(iso) if iso else None
+    except ValueError:
+        on_date = None
+    return kind, emp_id or None, on_date
+
+
 # ───────────────────────────────────────────────────── corrections as overlay
 
 
@@ -310,11 +335,48 @@ def _questions_for(db: Session, week: PayrollWeek) -> list[dict]:
     Imported inside the function rather than at module scope: `hours_questions`
     imports `hours_answer`, which imports the grant model, and a top-level
     import here would make the Focus's module graph depend on the answerer's.
-    """
-    from app.services.payroll import hours_questions
+    `computed_correction` imports THIS module, so its import has to be in here
+    for the same reason twice over.
 
-    return hours_questions.for_week(
+    ⚠️ **THE PROPOSALS PAIR THE PUNCH FILE A SECOND TIME, DELIBERATELY.**
+    `week_focus` has already paired it to recompute findings, and threading that
+    through would be cheaper — but that pairing lives inside the try block whose
+    except arm reports `findings_unavailable`, and a proposal computed from a
+    half-failed recompute is worse than one computed cleanly. A proposal needs
+    only the punches, the shift rule and the day's hours; it does not need the
+    week to have recalculated, so it is derived independently and stays correct
+    on a week whose findings could not be re-run.
+    """
+    from app.services.payroll import computed_correction, hours_questions
+
+    questions = hours_questions.for_week(
         db, tenant_id=week.tenant_id, week_end_date=week.week_end_date)
+    return computed_correction.attach_proposals(db, week, questions)
+
+
+def _payentry_checklist(db: Session, week: PayrollWeek) -> list[dict]:
+    """The punch changes on Susan's list, and the state of each.
+
+    ⚠️ Its own try/except, because a stored instruction is not worth losing a
+    whole Focus over — and reported as a row rather than as an empty list, so
+    "no changes" and "the list could not be read" do not render the same.
+    """
+    from app.services.payroll import computed_correction
+
+    try:
+        return computed_correction.checklist(db, week)
+    except Exception:
+        logger.exception("payentry checklist failed for week %s", week.id)
+        return [{
+            "id": "unavailable",
+            "state": "cannot_tell",
+            "sentence": ("The Payentry list could not be read. Any clock-out "
+                         "changes already recorded are still stored; this is a "
+                         "read failure, not an empty list."),
+            "emp_id": None, "work_date": None, "instruction": None,
+            "expected_reg": None, "expected_ot": None,
+            "actual_reg": None, "actual_ot": None,
+        }]
 
 
 def week_focus(db: Session, week: PayrollWeek) -> dict:
@@ -436,6 +498,15 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
                        "people": list(f.people),
                        "shift_status": f.shift_status},
         } for f in clock_findings)
+
+        # ⚠️ **RAISED ONLY WHERE PAYENTRY'S SPLIT DISAGREES WITH THE
+        # EXPECTATION**, never while a punch change is merely outstanding —
+        # see `computed_correction.split_findings`. Imported inside the
+        # function for the same reason `_questions_for` does it: that module
+        # imports THIS one.
+        from app.services.payroll import computed_correction
+
+        findings.extend(computed_correction.split_findings(db, week))
     except Exception:
         # A week that cannot be recalculated still has a Focus: its dues and
         # decisions are stored and readable. Reported as a flag of its own
@@ -498,6 +569,14 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         # finding that stopped firing (because somebody entered the correction)
         # must still be visible, or Tom's answer vanishes silently.
         "questions": _questions_for(db, week),
+        # ⚠️ **SUSAN'S PAYENTRY LIST — WHAT SHE CHANGES BY HAND, AND HOW IT
+        # CAME OUT.** James, 2026-12-14: *"Susan's Payentry list was always
+        # meant to say 'change these clock-outs', because that's what she does
+        # by hand today."* Outside the findings recompute on purpose: these are
+        # STORED instructions, so they must still render on a week whose
+        # findings could not be re-run — that is exactly the week somebody
+        # needs to know what they were told to do.
+        "payentry_checklist": _payentry_checklist(db, week),
         "decision_outcomes": DECISION_OUTCOMES,
     }
 

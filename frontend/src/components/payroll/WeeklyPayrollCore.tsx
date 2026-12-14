@@ -46,6 +46,8 @@ import {
   getWeekFocus,
   askWeekQuestion,
   getWeekQuestions,
+  type PayentryChecklistItem,
+  postPunchChanges,
   type WeekQuestions,
 } from "@/lib/payroll/focus-api"
 import {
@@ -603,7 +605,10 @@ export function WeeklyPayrollCore({
           onApproved={reload}
         />
 
-        {/* ── 5. after Thursday ──────────────────────────────────────── */}
+        {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
+        <PayentryChecklist items={focus.payentry_checklist ?? []} />
+
+        {/* ── 6. after Thursday ──────────────────────────────────────── */}
         <RegisterSection readOnly={readOnly} busy={busy} setBusy={setBusy}
                          onError={setError} />
 
@@ -1418,6 +1423,91 @@ function ApproveSection({
 
 // ── 5. after Thursday ───────────────────────────────────────────────────────
 
+/**
+ * Susan's Payentry list — the clock-outs she changes by hand.
+ *
+ * James, 2026-12-14: *"Susan's Payentry list was always meant to say 'change
+ * these clock-outs', because that's what she does by hand today."*
+ *
+ * ⚠️ **FOUR STATES AND FOUR SENTENCES, ALL FROM THE SERVER.** `outstanding`
+ * means no Employee Hours import has arrived since the change was listed;
+ * `matches` and `differs` mean one has, and whether Payentry's split came out
+ * as the department's rule expected; `cannot_tell` means the import it was
+ * derived from has gone, so there is no baseline to compare against. The
+ * component does not re-derive which is which — two copies of that judgement
+ * would disagree, on a question about whether somebody was paid right.
+ *
+ * ⚠️ **AND THE EXPECTATION IS NEVER SHOWN AS HOURS TO ENTER.** Bridgeable does
+ * not choose a pay type; Payentry splits REG and OT1 from the punches. Every
+ * line here reads "expect", and the only thing done with the figure is
+ * comparing it against what came back.
+ */
+function PayentryChecklist({ items }: { items: PayentryChecklistItem[] }) {
+  const outstanding = items.filter((i) => i.state === "outstanding").length
+  const differs = items.filter((i) => i.state === "differs").length
+
+  return (
+    <section data-testid="payentry-checklist">
+      <SectionHead
+        title="Change these clock-outs in Payentry"
+        right={
+          items.length === 0
+            ? undefined
+            : differs > 0
+              ? `${differs} disagree`
+              : `${outstanding} to do`
+        }
+      />
+      {items.length === 0 ? (
+        /* ⚠️ Said, not blank. "Nothing to change" and "the list failed to
+           load" render the same otherwise — and the failure case arrives as a
+           `cannot_tell` row rather than as an empty list for the same reason. */
+        <Empty>
+          Nothing to change by hand. An answer that means &ldquo;pay to the end
+          of the shift&rdquo; puts the clock-out here.
+        </Empty>
+      ) : (
+        <ul className="space-y-2">
+          {items.map((item) => (
+            <li
+              key={item.id}
+              className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2"
+              data-testid="payentry-checklist-item"
+              data-state={item.state}
+            >
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-body-sm text-content-strong">
+                  {item.emp_id ? `${item.emp_id} · ` : ""}
+                  {item.instruction ?? "—"}
+                </p>
+                <span
+                  className={
+                    item.state === "differs"
+                      ? "text-micro uppercase tracking-wider text-status-warning"
+                      : item.state === "matches"
+                        ? "text-micro uppercase tracking-wider text-status-success"
+                        : "text-micro uppercase tracking-wider text-content-muted"
+                  }
+                  data-testid="payentry-checklist-state"
+                >
+                  {item.state === "cannot_tell" ? "cannot tell" : item.state}
+                </span>
+              </div>
+              <p
+                className="mt-1 text-caption text-content-muted"
+                data-testid="payentry-checklist-sentence"
+              >
+                {item.sentence}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+
 function RegisterSection({
   readOnly,
   busy,
@@ -1537,6 +1627,7 @@ function AskRow({
   const [state, setState] = useState<WeekQuestions | null>(null)
   const [people, setPeople] = useState<AnswerableUser[] | null>(null)
   const [busyDecide, setBusyDecide] = useState(false)
+  const [busyEnter, setBusyEnter] = useState(false)
 
   const empId = finding.file_number ?? finding.employee_id ?? null
 
@@ -1621,6 +1712,44 @@ function AskRow({
     return () => window.removeEventListener("keydown", onKey)
   }, [acceptable, acceptAnswer])
 
+  // ⚠️ **THE PRESS SENDS A QUESTION ID AND NOTHING ELSE.** The times on screen
+  // came from the server and the server re-derives them before writing; posting
+  // the rendered ones back would make this component the authority on what a
+  // man is owed, and an instruction's one requirement is that it be
+  // re-derivable from the punches that produced it.
+  const enterHours = useCallback(async () => {
+    setBusyEnter(true)
+    try {
+      await postPunchChanges(weekId, answered?.id ?? "")
+      onError(null)
+      await load()
+      await onAsked()
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusyEnter(false)
+    }
+  }, [weekId, answered?.id, load, onAsked, onError])
+
+  // ⚠️ **`E` IS BOUND FOR THE SAME REASON `A` IS** — the button shows the hint,
+  // and a key cap that does nothing beside working ones is a small lie. The two
+  // are mutually exclusive on screen: `acceptable` comes from `answer_settles`,
+  // which is false for every answer that implies arithmetic, so a finding never
+  // offers Accept and Enter-these-hours at once.
+  const proposal = answered?.computed_correction ?? null
+  useEffect(() => {
+    if (!proposal) return
+    function onKey(e: KeyboardEvent) {
+      if (e.key.toLowerCase() !== "e") return
+      const t = e.target as HTMLElement | null
+      if (t && /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName)) return
+      e.preventDefault()
+      void enterHours()
+    }
+    window.addEventListener("keydown", onKey)
+    return () => window.removeEventListener("keydown", onKey)
+  }, [proposal, enterHours])
+
   // ⚠️ **PR C: THE ANSWER IS NOW A DECISION SHE CAN TAKE IN ONE PRESS — BUT
   // ONLY WHEN IT PLAINLY MEANS "NOTHING TO CHANGE".** `answer_settles` comes
   // from the server, which owns which options settle; re-deriving it here from
@@ -1650,13 +1779,89 @@ function AskRow({
             </kbd>
             <span>Accept — {acceptable}</span>
           </button>
+        ) : proposal ? (
+          /* ⚠️ **THE ARITHMETIC IS SHOWN ABOVE THE BUTTON, NOT BEHIND IT.**
+             James asked for "a one-press 'Enter these hours' with the
+             arithmetic shown" — the working is what makes one press
+             defensible, so it is on screen before the press rather than in a
+             tooltip or a confirmation step after it. */
+          <div className="space-y-2" data-testid="finding-computed-correction">
+            {proposal.changes.map((c) => (
+              <div
+                key={`${c.emp_id}-${c.work_date}`}
+                className="rounded-lg border border-border-subtle bg-surface-sunken px-3 py-2"
+                data-testid="computed-correction-person"
+              >
+                {/* ⚠️ **THE INSTRUCTION IS THE HEADLINE, NOT AN HOURS FIGURE.**
+                    What Susan does is change a clock-out in Payentry; an hours
+                    total at the top would read as something to enter. */}
+                <p
+                  className="text-body-sm text-content-strong"
+                  data-testid="computed-correction-instruction"
+                >
+                  {c.instruction}
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {c.arithmetic.map((line, i) => (
+                    <li
+                      key={i}
+                      className="text-caption text-content-muted"
+                      data-testid="computed-correction-arithmetic"
+                    >
+                      {line}
+                    </li>
+                  ))}
+                </ul>
+                {/* ⚠️ **LABELLED EXPECTED, IN THE WORDS AND NOT ONLY THE
+                    FIELD NAME.** Payentry works the split out; this is what to
+                    check it against once it has. */}
+                <p
+                  className="mt-1 text-caption text-content-base"
+                  data-testid="computed-correction-expected"
+                >
+                  Expect {c.expected_reg} REG + {c.expected_ot} OT that day
+                </p>
+              </div>
+            ))}
+            {/* ⚠️ A cluster of four where one person could not be computed
+                must not render as a cluster of three. */}
+            {proposal.skipped.length > 0 ? (
+              <ul className="space-y-0.5" data-testid="computed-correction-skipped">
+                {proposal.skipped.map((sk) => (
+                  <li key={sk.person} className="text-caption text-content-muted">
+                    {sk.person}: no hours entered — {sk.why}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+            <button
+              type="button"
+              data-testid="finding-enter-hours"
+              disabled={busyEnter}
+              className="flex w-full items-center gap-2 rounded-lg border border-border-subtle px-3 py-2 text-left text-body-sm text-content-strong hover:bg-surface-raised disabled:opacity-50"
+              onClick={() => void enterHours()}
+            >
+              <kbd className="rounded border border-border-subtle bg-surface-raised px-1.5 font-mono text-micro">
+                E
+              </kbd>
+              <span>
+                Add to the Payentry list — {proposal.changes.length}{" "}
+                {proposal.changes.length === 1 ? "clock-out" : "clock-outs"} to
+                change
+              </span>
+            </button>
+          </div>
         ) : (
           /* ⚠️ Said, not left blank. "He answered and there is no button" and
-             "the button failed to render" look identical otherwise. */
+             "the button failed to render" look identical otherwise. And the
+             SERVER'S sentence is preferred over this component's guess: it
+             knows whether the arithmetic was declined because the answer
+             implied none, or because the punches no longer support it. */
           <p className="text-caption text-content-muted" data-testid="finding-answer-needs-you">
-            {answered.answer_text
-              ? "His own words — decide below."
-              : "That needs hours entering, so decide it below."}
+            {answered.computed_correction_absent ??
+              (answered.answer_text
+                ? "His own words — decide below."
+                : "That needs hours entering, so decide it below.")}
           </p>
         )}
       </div>
