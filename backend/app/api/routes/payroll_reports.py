@@ -3137,6 +3137,59 @@ def put_punch_changes_on_the_payentry_list(
     }
 
 
+@router.post("/weeks/{week_id}/payentry-list/tick")
+def tick_payentry_list(
+    week_id: str,
+    ids: str = Form(...),
+    ticked: bool = Form(True),
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Tick a line on the Payentry list — "tick each one as you go".
+
+    ⚠️ **ONE CALL PER LINE, NOT PER ROW.** A clustered change is one visit to
+    one timecard screen, so the list groups it into one tick and sends every
+    change id behind that line together. Ticking them one at a time would let a
+    line end up half ticked, which renders as done.
+
+    ⚠️ **THE TICK IS NOT THE CHECK.** This records that Susan entered it in
+    Payentry. Whether Payentry then printed what the rule expected is derived
+    from the next Employee Hours import, and a ticked line can still differ.
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+
+    change_ids = [i for i in (ids or "").split(",") if i.strip()]
+    if not change_ids:
+        raise HTTPException(422, "No change was named to tick.")
+
+    moved = computed_correction.tick(
+        db, tenant_id=current_user.company_id,
+        week_end_date=week.week_end_date, change_ids=change_ids,
+        ticked=ticked, user_id=current_user.id)
+    if moved == 0:
+        # ⚠️ A COUNT, so "already in that state" and "no such change on this
+        # week" are distinguishable — and the second is a 404 rather than a
+        # quiet success over an id that matched nothing.
+        live = computed_correction.live_changes(
+            db, tenant_id=current_user.company_id,
+            week_end_date=week.week_end_date)
+        if not {c.id for c in live} & set(change_ids):
+            raise HTTPException(
+                404, "No live change on this week with that id.")
+
+    audit_service.log_action(
+        db, current_user.company_id,
+        "payroll_punch_change_ticked" if ticked
+        else "payroll_punch_change_unticked",
+        "payroll_week", week.id, user_id=current_user.id,
+        changes={"change_ids": change_ids, "moved": moved})
+    db.commit()
+    return {"week_id": week.id, "ticked": ticked, "moved": moved,
+            "payentry_checklist": computed_correction.checklist(db, week)}
+
+
 # ── the answerer's three ────────────────────────────────────────────────
 
 

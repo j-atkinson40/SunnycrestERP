@@ -143,6 +143,21 @@ class PayrollPunchChange(Base):
         DateTime(timezone=True), nullable=False, default=_now,
         server_default=text("now()"))
 
+    #: ⚠️ **THE TICK, AND IT IS NOT THE CHECK.** Susan works down the Payentry
+    #: list over an afternoon and comes back to it, so the tick has to survive a
+    #: reload — a tick that vanished would read as "not done yet" for work
+    #: already done. WHO and WHEN rather than a boolean, because six weeks later
+    #: "who said this was entered" is the question.
+    #:
+    #: Ticked records that she entered it in Payentry. Whether Payentry then
+    #: PRINTED what the rule expected is a separate fact, derived from the next
+    #: Employee Hours import — a row can be ticked and still differ, and that is
+    #: exactly the case worth seeing.
+    ticked_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    ticked_by_user_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
     #: NULL while this is the live change. Set when a later one replaces it, or
     #: when it is withdrawn. ⚠️ THIS, not `superseded_by`, is what "live" means.
     superseded_at: Mapped[datetime | None] = mapped_column(

@@ -133,6 +133,7 @@ const api = vi.hoisted(() => ({
   passHoursQuestion: vi.fn(),
   getPassTargets: vi.fn(),
   getAnswererTimecard: vi.fn(),
+  postPayentryTick: vi.fn(),
   postPunchChanges: vi.fn(),
 }))
 
@@ -1148,49 +1149,145 @@ describe("Tom's answer in Susan's Focus", () => {
     expect(api.postPunchChanges).not.toHaveBeenCalled()
   })
 
-  // ── Susan's Payentry list ────────────────────────────────────────────────
+  // ── "Enter in Payentry" ──────────────────────────────────────────────────
 
-  it("⚠️ the Payentry list says CHANGE THESE CLOCK-OUTS, with the state", async () => {
-    /* James, 2026-12-14: "Susan's Payentry list was always meant to say
-       'change these clock-outs', because that's what she does by hand today."
-       The four states come from the server; re-deriving which is which here
-       would be a second copy of that judgement, on a question about whether
-       somebody was paid right. */
+  /** One tickable line, as the server groups it. Hand-proven in
+   *  `test_payroll_computed_correction.py`. */
+  function line(over: Record<string, unknown> = {}) {
+    return {
+      ids: ["pc-1", "pc-2"],
+      title: "Two clock-outs Tue Dec 1 → 3:30 (Leopardi, Staring)",
+      where: "Time Management → Timecard",
+      ticked: false,
+      ticked_at: null,
+      work_date: "2026-12-01",
+      state: "outstanding",
+      sentence: "",
+      people: [],
+      ...over,
+    }
+  }
+
+  it("⚠️ the card is the prototype's: count, headline, ticks, and the promise", async () => {
+    /* James, 2026-12-14: the checklist design is the prototype's
+       `payentryList` card. Title "Enter in Payentry", a done-of-total count, a
+       tickable line per change naming where in Payentry it is made, and a
+       closing line that promises the check rather than showing figures. */
     api.getWeekFocus.mockResolvedValue({
       ...FOCUS,
       payentry_checklist: [
-        {
-          id: "pc-1", emp_id: "12008", work_date: "2026-12-01",
-          instruction: "change Tue 01 Dec clock-out 13:42 → 15:30",
-          expected_reg: "8.00", expected_ot: "1.00",
-          actual_reg: null, actual_ot: null,
-          state: "outstanding",
-          sentence: "Waiting on Payentry. Expect 8.00 REG + 1.00 OT once the clock-out is changed.",
-        },
-        {
-          id: "pc-2", emp_id: "12011", work_date: "2026-12-02",
-          instruction: "change Wed 02 Dec clock-out 11:30 → 15:30",
-          expected_reg: "8.00", expected_ot: "0.50",
-          actual_reg: "8.50", actual_ot: "0.00",
-          state: "differs",
-          sentence: "Payentry printed 8.50 REG + 0.00 OT; the rule expected 8.00 REG + 0.50 OT. One of the two is wrong and it is worth knowing which.",
-        },
+        line(),
+        line({
+          ids: ["pc-3"],
+          title: "Hunt · Wed Dec 2 clock-out 3:30 (none recorded)",
+          where: "Time Management → Timecard",
+          ticked: true,
+          work_date: "2026-12-02",
+          state: "matches",
+        }),
       ],
     })
     renderCore()
 
     const list = await screen.findByTestId("payentry-checklist")
-    expect(list).toHaveTextContent("Change these clock-outs in Payentry")
-    // ⚠️ The count names the DISAGREEMENTS when there are any — that is the
-    // half somebody has to act on today.
-    expect(list).toHaveTextContent("1 disagree")
+    expect(list).toHaveTextContent("Enter in Payentry")
+    expect(list).toHaveTextContent("1 of 2")
+    expect(screen.getByTestId("payentry-checklist-headline"))
+      .toHaveTextContent("Make these changes in Payentry")
+    expect(list).toHaveTextContent(
+      /Opas can.t write to Payentry yet, so you enter these before payroll goes in Wednesday\. Tick each one as you go\./,
+    )
 
     const items = screen.getAllByTestId("payentry-checklist-item")
     expect(items).toHaveLength(2)
-    expect(items[0]).toHaveTextContent("change Tue 01 Dec clock-out 13:42 → 15:30")
-    expect(items[0]).toHaveAttribute("data-state", "outstanding")
-    expect(items[1]).toHaveAttribute("data-state", "differs")
-    expect(items[1]).toHaveTextContent("the rule expected 8.00 REG + 0.50 OT")
+    expect(items[0]).toHaveTextContent(
+      "Two clock-outs Tue Dec 1 → 3:30 (Leopardi, Staring)",
+    )
+    // ⚠️ Where in Payentry it is made — the half nobody would re-derive.
+    expect(items[0]).toHaveTextContent("Time Management → Timecard")
+    expect(items[1]).toHaveAttribute("data-ticked", "yes")
+    expect(items[0]).toHaveAttribute("data-ticked", "no")
+
+    // ⚠️ An outstanding or matching line carries NO figures — the promise
+    // below is what covers them.
+    expect(screen.queryByTestId("payentry-checklist-sentence")).toBeNull()
+    expect(screen.getByTestId("payentry-checklist-promise"))
+      .toHaveTextContent(/only hear about it if something doesn.t match/i)
+  })
+
+  it("⚠️ everything ticked changes the headline", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [line({ ticked: true, state: "matches" })],
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("payentry-checklist-headline"))
+      .toHaveTextContent("Everything is entered")
+    expect(screen.getByTestId("payentry-checklist")).toHaveTextContent("1 of 1")
+  })
+
+  it("⚠️ ticking a line sends EVERY change behind it, in one call", async () => {
+    /* A clustered change is one visit to one timecard screen. Ticking the rows
+       one at a time would let a line end up half ticked, which renders as
+       done. */
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [line()],
+    })
+    api.postPayentryTick.mockResolvedValue({
+      week_id: WEEK_ID,
+      ticked: true,
+      moved: 2,
+      payentry_checklist: [line({ ticked: true })],
+    })
+    renderCore()
+
+    fireEvent.click(await screen.findByTestId("payentry-checklist-tick"))
+    await waitFor(() =>
+      expect(api.postPayentryTick).toHaveBeenCalledWith(
+        WEEK_ID,
+        ["pc-1", "pc-2"],
+        true,
+      ),
+    )
+    // The server's list replaces the local one — it is never the source.
+    await waitFor(() =>
+      expect(screen.getByTestId("payentry-checklist-item"))
+        .toHaveAttribute("data-ticked", "yes"),
+    )
+  })
+
+  it("⚠️ a read-only Susan sees the list and cannot tick it", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [line()],
+    })
+    renderCore({ readOnly: true })
+
+    expect(await screen.findByTestId("payentry-checklist-tick")).toBeDisabled()
+  })
+
+  it("⚠️ a line that differs says so, and the promise counts them", async () => {
+    /* The one state worth acting on today. Everything else is covered by the
+       closing line rather than shown per row. */
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [
+        line({
+          state: "differs",
+          sentence:
+            "Staring: Payentry printed 9.00 REG + 0.00 OT; the rule expected " +
+            "8.00 REG + 1.00 OT.",
+        }),
+      ],
+    })
+    renderCore()
+
+    expect(await screen.findByTestId("payentry-checklist-sentence"))
+      .toHaveTextContent("the rule expected 8.00 REG + 1.00 OT")
+    expect(screen.getByTestId("payentry-checklist-promise"))
+      .toHaveTextContent("1 does not match.")
   })
 
   it("⚠️ an empty Payentry list says so rather than rendering nothing", async () => {
@@ -1203,24 +1300,22 @@ describe("Tom's answer in Susan's Focus", () => {
     const list = await screen.findByTestId("payentry-checklist")
     expect(list).toHaveTextContent(/Nothing to change by hand/i)
     expect(screen.queryByTestId("payentry-checklist-item")).toBeNull()
+    expect(screen.queryByTestId("payentry-checklist-headline")).toBeNull()
   })
 
-  it("⚠️ a list that could not be read renders as cannot tell, not as empty", async () => {
+  it("⚠️ a list that could not be read renders as a row, not as empty", async () => {
     api.getWeekFocus.mockResolvedValue({
       ...FOCUS,
-      payentry_checklist: [{
-        id: "unavailable", emp_id: null, work_date: null, instruction: null,
-        expected_reg: null, expected_ot: null, actual_reg: null,
-        actual_ot: null, state: "cannot_tell",
-        sentence: "The Payentry list could not be read. Any clock-out changes already recorded are still stored; this is a read failure, not an empty list.",
-      }],
+      payentry_checklist: [line({
+        ids: [], title: "The Payentry list could not be read", where: "",
+        work_date: null, state: "cannot_tell",
+        sentence: "Any clock-out changes already recorded are still stored; this is a read failure, not an empty list.",
+      })],
     })
     renderCore()
 
     const item = await screen.findByTestId("payentry-checklist-item")
     expect(item).toHaveAttribute("data-state", "cannot_tell")
-    expect(screen.getByTestId("payentry-checklist-state"))
-      .toHaveTextContent("cannot tell")
     expect(item).toHaveTextContent(/not an empty list/i)
   })
 
