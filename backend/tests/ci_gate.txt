@@ -935,3 +935,7 @@ tests/test_hours_import_supersedes.py
 # The weekly dues sheet (2026-12-14) — the workbook's Dues tab, printed,
 # with a copy record like the union form.
 tests/test_weekly_dues_report.py
+
+# A blank payroll status counts as active (2026-12-14) — the six are set, the
+# other 24 stay blank, and nothing warns about them.
+tests/test_payroll_status_null_means_active.py

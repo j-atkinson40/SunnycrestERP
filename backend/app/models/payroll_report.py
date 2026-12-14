@@ -125,7 +125,26 @@ class PayrollReportEmployee(Base):
     #: `products.variant_template_id`, and the drift guard cannot see it in
     #: either direction.
     hire_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    #: ⚠️ **NULL MEANS ACTIVE** (James, 2026-12-14): *"a blank status counts as
+    #: active, so you only set the six who aren't."* Twenty-four of thirty
+    #: Sunnycrest employees are expected to stay blank for ever, and nothing may
+    #: treat that as missing or warn about it.
+    #:
+    #: ⚠️ **THIS COLUMN CARRIED NO COMMENT UNTIL THE RULING, AND `r115_form`
+    #: CITED IT FOR THE OPPOSITE.** Its docstring read *"a NULL is 'not
+    #: established', never 'working normally' (the model says so)"* — the model
+    #: said nothing of the kind; the "NULL MEANS NOBODY HAS SAID" note a few
+    #: lines above belongs to `hire_date`. A constructed citation, corrected in
+    #: the same commit as this comment, and the reason the ruling is recorded
+    #: HERE: the next reader checks the column.
+    #:
+    #: The three non-null values are `PAYROLL_EMPLOYEE_STATUSES` minus
+    #: `active` — `left`, `workers_comp`, `leave`. `active` remains spellable
+    #: because somebody may want to say it out loud; it means the same as blank.
     payroll_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    #: The day the status BEGAN, which is routinely months before anybody typed
+    #: it in — see `employee_status`'s docstring on why `since` and `changed_at`
+    #: must not be conflated.
     payroll_status_since: Mapped[date | None] = mapped_column(Date, nullable=True)
 
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
