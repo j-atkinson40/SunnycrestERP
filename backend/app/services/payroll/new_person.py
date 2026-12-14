@@ -73,13 +73,23 @@ def pending_for_week(db: Session, *, tenant_id: str, week_end_date: date
         select(PayrollReportEmployee.payentry_file_number).where(
             PayrollReportEmployee.tenant_id == tenant_id)).all() if e}
 
+    # ⚠️ **SCOPED TO THE WEEK'S CURRENT IMPORT.** A re-imported week holds both
+    # files' lines, so an unscoped `sum(hours)` reads the sum of both — and this
+    # one decides whether somebody "actually WORKED", so a doubled total could
+    # turn a name-only row into a question about hours nobody worked. No current
+    # import means nobody is in the export, not everybody who ever was.
+    from app.services.payroll.hours_import import current_import_id
+
+    current = current_import_id(db, tenant_id=tenant_id,
+                                week_end_date=week_end_date)
     rows = db.execute(
         select(PayrollHoursLine.emp_id,
                func.max(PayrollHoursLine.name),
                func.sum(PayrollHoursLine.hours))
         .where(PayrollHoursLine.tenant_id == tenant_id,
-               PayrollHoursLine.week_end_date == week_end_date)
-        .group_by(PayrollHoursLine.emp_id)).all()
+               PayrollHoursLine.week_end_date == week_end_date,
+               PayrollHoursLine.import_id == current)
+        .group_by(PayrollHoursLine.emp_id)).all() if current else []
 
     out = []
     for emp_id, name, hours in rows:
@@ -119,11 +129,18 @@ def admit(db: Session, *, tenant_id: str, emp_id: str, week_end_date: date,
     )
     from app.services.payroll.hours_import import _bucket_totals
 
+    # ⚠️ Scoped for the same reason, and it matters more here: these lines are
+    # bucketed into the week's REG/OT figures for somebody being released onto
+    # the roster. Both files' lines would release double the hours.
+    from app.services.payroll.hours_import import current_import_id as _cur
+
+    _current = _cur(db, tenant_id=tenant_id, week_end_date=week_end_date)
     lines = (db.query(PayrollHoursLine)
              .filter(PayrollHoursLine.tenant_id == tenant_id,
                      PayrollHoursLine.emp_id == emp_id,
-                     PayrollHoursLine.week_end_date == week_end_date)
-             .all())
+                     PayrollHoursLine.week_end_date == week_end_date,
+                     PayrollHoursLine.import_id == _current)
+             .all()) if _current else []
     if not lines:
         raise ValueError(
             f"no stored hours for employee {emp_id} in the week ending "

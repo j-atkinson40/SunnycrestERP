@@ -143,14 +143,42 @@ def day_hours(db: Session, *, tenant_id: str, week_end_date: date,
     A correction may stand alone. A punch that never reached Payentry's export
     is the commonest real case, and there is then no parsed line for that day —
     so the keys are the UNION of both sides, not the parsed side's.
+
+    ⚠️ **SCOPED TO THE WEEK'S CURRENT IMPORT, AND THAT IS THE FIX FOR A REAL
+    BUG.** `import_hours` ADDS rows for a re-imported week and never removes the
+    old ones, so this summed both files: measured 2026-12-14, a week emailed as
+    8.00 and re-uploaded as 9.00 read back here as **17.00**. James, 2026-12-14:
+    *"It would happen exactly when a week comes in twice: emailed Monday, then
+    uploaded again after a correction."*
+
+    ⚠️ **NO CURRENT IMPORT MEANS NO PARSED LINES, NOT ALL OF THEM.** A week with
+    no Employee Hours file has no hours; dropping the filter in that case would
+    select every file the week ever had, which is the same defect in the other
+    direction. Live CORRECTIONS still stand alone — a correction is attached to
+    the week, not to a file, which is why it survives a re-import.
+
+    ⚠️ **THE `if current else []` IS DEFENSIVE, NOT LOAD-BEARING, AND THE
+    DIFFERENCE IS MEASURED.** Break-tested 2026-12-14: removing it leaves the
+    no-import test green, because SQLAlchemy compiles `import_id == None` to
+    `import_id IS NULL` and no line has a null import. So the emptiness comes
+    from the ORM's coercion rather than from this branch. It is kept — that is
+    independence from a coercion this module did not choose, and it survives a
+    rewrite into raw SQL where `= NULL` matches nothing silently — but a reader
+    must not take it as the thing doing the work. Same shape as the
+    `is_not_distinct_from` entry CLAUDE.md §11 records.
     """
+    from app.services.payroll.hours_import import current_import_id
+
+    current = current_import_id(db, tenant_id=tenant_id,
+                                week_end_date=week_end_date)
     parsed: dict[tuple[date, str], Decimal] = {}
     rows = db.execute(
         select(PayrollHoursLine)
         .where(PayrollHoursLine.tenant_id == tenant_id)
         .where(PayrollHoursLine.week_end_date == week_end_date)
         .where(PayrollHoursLine.emp_id == emp_id)
-    ).scalars().all()
+        .where(PayrollHoursLine.import_id == current)
+    ).scalars().all() if current else []
     for r in rows:
         k = (r.work_date, r.pay_type)
         parsed[k] = parsed.get(k, ZERO) + r.hours
@@ -167,6 +195,110 @@ def day_hours(db: Session, *, tenant_id: str, week_end_date: date,
                  corrected=corrected.get((d, p), ZERO))
         for (d, p) in sorted(set(parsed) | set(corrected))
     ]
+    return out
+
+
+#: Raised when a week was re-imported and a day somebody had hand-corrected
+#: changed in the new file. ⚠️ James, 2026-12-14: *"re-check they still make
+#: sense against the new import and raise a finding if a corrected day changed
+#: underneath."*
+CORRECTION_DAY_CHANGED = "correction_day_changed_in_reimport"
+
+
+def _import_hours_for(db: Session, *, tenant_id: str, import_id: str,
+                      week_end_date: date) -> dict[tuple[str, date, str], Decimal]:
+    """One import's hours, keyed by `(emp_id, work_date, pay_type)`."""
+    out: dict[tuple[str, date, str], Decimal] = {}
+    rows = db.execute(
+        select(PayrollHoursLine)
+        .where(PayrollHoursLine.tenant_id == tenant_id)
+        .where(PayrollHoursLine.week_end_date == week_end_date)
+        .where(PayrollHoursLine.import_id == import_id)
+    ).scalars().all()
+    for r in rows:
+        k = (r.emp_id, r.work_date, r.pay_type)
+        out[k] = out.get(k, ZERO) + r.hours
+    return out
+
+
+def correction_drift_findings(db: Session, week: PayrollWeek) -> list[dict]:
+    """A finding per hand correction whose day changed in a re-import.
+
+    A correction is attached to the WEEK, not to a file — `PayrollHourCorrection`
+    carries no `import_id` — so it survives a re-import by construction, which is
+    what the ruling asks for. But surviving is not the same as still being right:
+    *"Payentry shows 6.5, it was 8"* entered as +1.5 says nothing useful once the
+    new file shows 8.0 for that day.
+
+    ⚠️ **AGAINST THE PREDECESSOR, NOT AGAINST THE CORRECTION'S OWN BASELINE.**
+    The correction does not record which import was current when it was entered,
+    and inventing that from `entered_at` would be a derivation nobody could
+    check. What IS recorded is which import this one superseded, so the question
+    becomes "did this day change between the file that was current and the file
+    that is" — answerable exactly, and the one Susan needs.
+
+    ⚠️ **NO PREDECESSOR MEANS NO FINDINGS, NOT ALL OF THEM.** A week imported
+    once has nothing to have changed underneath it.
+    """
+    from app.models.payroll_report import PayrollHoursImport
+
+    current = db.execute(
+        select(PayrollHoursImport)
+        .where(PayrollHoursImport.tenant_id == week.tenant_id)
+        .where(PayrollHoursImport.week_end_date == week.week_end_date)
+        .where(PayrollHoursImport.source_kind == "employee_hours")
+        .where(PayrollHoursImport.superseded_at.is_(None))
+        .limit(1)
+    ).scalars().first()
+    if current is None:
+        return []
+
+    previous = db.execute(
+        select(PayrollHoursImport)
+        .where(PayrollHoursImport.tenant_id == week.tenant_id)
+        .where(PayrollHoursImport.superseded_by == current.id)
+        .limit(1)
+    ).scalars().first()
+    if previous is None:
+        return []
+
+    now_hours = _import_hours_for(db, tenant_id=week.tenant_id,
+                                 import_id=current.id,
+                                 week_end_date=week.week_end_date)
+    was_hours = _import_hours_for(db, tenant_id=week.tenant_id,
+                                  import_id=previous.id,
+                                  week_end_date=week.week_end_date)
+
+    out: list[dict] = []
+    for c in live_corrections(db, tenant_id=week.tenant_id,
+                              week_end_date=week.week_end_date):
+        key = (c.emp_id, c.work_date, c.pay_type)
+        was, now = was_hours.get(key, ZERO), now_hours.get(key, ZERO)
+        if was == now:
+            continue
+        out.append({
+            "key": finding_key(CORRECTION_DAY_CHANGED, emp_id=c.emp_id,
+                               on_date=c.work_date),
+            "code": CORRECTION_DAY_CHANGED,
+            "severity": "warning",
+            "message": (
+                f"{c.emp_id} on {c.work_date}: the new Employee Hours file "
+                f"shows {now} {c.pay_type} for that day where the previous one "
+                f"showed {was}, and a hand correction of {c.hours:+} is still "
+                f"attached to it. Check the correction still says what you "
+                f"meant — the reason given was: {c.reason}"),
+            "file_number": c.emp_id,
+            "employee_id": None,
+            "detail": {
+                "on_date": c.work_date.isoformat(),
+                "pay_type": c.pay_type,
+                "correction_hours": str(c.hours),
+                "was": str(was),
+                "now": str(now),
+                "previous_import": previous.filename,
+                "current_import": current.filename,
+            },
+        })
     return out
 
 
@@ -509,6 +641,10 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         from app.services.payroll import computed_correction
 
         findings.extend(computed_correction.split_findings(db, week))
+
+        # ⚠️ A correction survives a re-import by construction; whether it
+        # still SAYS what Susan meant is the question this answers.
+        findings.extend(correction_drift_findings(db, week))
     except Exception:
         # A week that cannot be recalculated still has a Focus: its dues and
         # decisions are stored and readable. Reported as a flag of its own

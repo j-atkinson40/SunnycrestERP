@@ -805,6 +805,28 @@ class PayrollHoursImport(Base):
     report: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
+    #: ⚠️ **A WEEK HAS ONE CURRENT FILE PER KIND, AND THE OLD ONE STOPS COUNTING
+    #: WITHOUT CEASING TO EXIST.** `import_hours` ADDS `payroll_hours_lines`
+    #: rows for a re-imported week and never removes the old ones, so every
+    #: reader that summed the table read the sum of both files — measured
+    #: 2026-12-14, 8.00 then 9.00 read back as 17.00. Superseding is what makes
+    #: "which lines are the week's" answerable.
+    #:
+    #: The earlier import is KEPT: its lines are the only record of what Payentry
+    #: printed the first time, and the first rule of this arc is that a stored
+    #: figure must be re-derivable from the import it came from.
+    #:
+    #: ⚠️ THIS, not `superseded_by`, is what "current" means — the same
+    #: convention `PayrollHourCorrection` and `PayrollWeekDecision` use, so there
+    #: is one answer to that question rather than three. A partial unique index
+    #: on `(tenant_id, week_end_date, source_kind) WHERE superseded_at IS NULL`
+    #: is the half that survives a second writer.
+    superseded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True)
+    superseded_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("payroll_hours_imports.id", ondelete="SET NULL"),
+        nullable=True)
+
 
 class PayrollHoursLine(Base):
     """One pay line exactly as the Employee Hours report printed it.
