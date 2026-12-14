@@ -96,7 +96,7 @@ the seed. It says so when the finding is already answered.
     "walk": "employee-status-walkthrough.spec.ts",
     "what": "Recording an employee's payroll status, and the union form's line 1 coming off its check-counting fallback.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "7911a6638ff08d9914f0c268fab54541d212aa87",
+    "verified_at_commit": "cd2907c95d24dace59b3f3d73b85fc3910c1ce5e",
     "fingerprints": {
       "../backend/app/services/payroll/employee_status.py": "e0b55bfa11d25a01f835a6c22a1d90ee2a24c79e462d15c0c833736df596d795",
       "../backend/app/services/payroll/r115_form.py": "09ea1c5300081c039044490313cdf4826446d51f4fd538a7129ef29cba377625",
@@ -252,7 +252,7 @@ the seed. It says so when the finding is already answered.
     "walk": "union-form-walkthrough.spec.ts",
     "what": "The R-115: filling to sent, the print view, the copies record, and a copy going stale underneath a figure.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "7911a6638ff08d9914f0c268fab54541d212aa87",
+    "verified_at_commit": "cd2907c95d24dace59b3f3d73b85fc3910c1ce5e",
     "fingerprints": {
       "../backend/app/services/outgoing_copies/service.py": "310bbc7511dfe527b411d0e6c92a4d9b0c8ac18278f8922ecb8a2ca6b6c73dd5",
       "../backend/app/services/payroll/r115.py": "bcc59780ae342380fe0b187afc9f4ab4c9005117fb68cf316ca8daf62b373fa5",
