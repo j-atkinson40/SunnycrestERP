@@ -23,6 +23,7 @@ const svc = vi.hoisted(() => ({
     getUserPermissions: vi.fn(),
     getCustomPermissions: vi.fn(),
     getAuditLog: vi.fn(),
+    getPermissionsByCategory: vi.fn(),
     grantPermission: vi.fn(),
     revokePermission: vi.fn(),
     resetPermission: vi.fn(),
@@ -41,6 +42,38 @@ const GRANT = {
   granted_at: "2026-12-08T15:04:00Z",
 };
 
+/** A registry payload in the shape `GET /api/v1/permissions` returns.
+ *
+ *  ⚠️ IT CARRIES A CURATED NAME AND AN UNCURATED ONE ON PURPOSE. 141 of the
+ *  209 registered keys have no entry in PERMISSION_DISPLAY_NAMES, so the
+ *  fallback is the common case, not the edge one — a fixture of only curated
+ *  names would be a fixture of the rare path. */
+const CATALOG = {
+  payroll: [
+    {
+      slug: "payroll.hours_answer",
+      display_name:
+        "Answer payroll questions — hours and punches only, never pay",
+      category: "payroll",
+      admin_grants_only: true,
+    },
+    {
+      slug: "payroll.view",
+      display_name: "View payroll reports",
+      category: "payroll",
+      admin_grants_only: false,
+    },
+  ],
+  production: [
+    {
+      slug: "production_log.view",
+      display_name: "production_log.view", // uncurated: the key IS the label
+      category: "production",
+      admin_grants_only: false,
+    },
+  ],
+};
+
 const DETAILS = {
   role_slug: "production",
   role_name: "Production",
@@ -56,6 +89,7 @@ beforeEach(() => {
   svc.permissionService.getUserPermissions.mockResolvedValue(DETAILS);
   svc.permissionService.getCustomPermissions.mockResolvedValue([]);
   svc.permissionService.getAuditLog.mockResolvedValue([]);
+  svc.permissionService.getPermissionsByCategory.mockResolvedValue(CATALOG);
 });
 
 describe("who granted this permission", () => {
@@ -158,5 +192,63 @@ describe("the change history", () => {
     render(<UserPermissionsSection userId="u-tom" canEdit />);
     await screen.findByTestId("override-provenance-payroll.hours_answer");
     expect(screen.queryByText("Permission Change History")).toBeNull();
+  });
+});
+
+describe("the screen is rendered from the registry", () => {
+  it("renders every permission the registry returns", async () => {
+    // ⚠️ THE CHECK THAT WOULD HAVE FAILED BEFORE 2026-12-11, on 163 of the
+    // 209 registered keys. The screen rendered a hand-maintained list of 46
+    // slugs, so a permission the registry gained afterwards was invisible —
+    // including `payroll.hours_answer` for three days, the one James needed to
+    // grant Tom.
+    render(<UserPermissionsSection userId="u-tom" canEdit />);
+
+    const all = Object.values(CATALOG).flat();
+    // NON-ZERO: an empty fixture would make the loop below assert nothing.
+    expect(all.length).toBeGreaterThan(0);
+
+    for (const perm of all) {
+      expect(
+        await screen.findByTestId(`perm-label-${perm.slug}`),
+      ).toBeInTheDocument();
+    }
+  });
+
+  it("shows a curated display name, and the key itself when there is none", async () => {
+    render(<UserPermissionsSection userId="u-tom" canEdit />);
+
+    // Curated.
+    expect(await screen.findByTestId("perm-label-payroll.view")).toHaveTextContent(
+      "View payroll reports",
+    );
+    // Uncurated: the key, not a generated title. "Production Log View" would
+    // read as a label somebody wrote and would be invented.
+    expect(
+      await screen.findByTestId("perm-label-production_log.view"),
+    ).toHaveTextContent("production_log.view");
+  });
+
+  it("marks an admin-grants-only permission, and only those", async () => {
+    render(<UserPermissionsSection userId="u-tom" canEdit />);
+
+    expect(
+      await screen.findByTestId("perm-admin-only-payroll.hours_answer"),
+    ).toBeInTheDocument();
+    // ⚠️ BOTH DIRECTIONS. A mark on every row would satisfy the assertion
+    // above and tell an admin nothing.
+    expect(
+      screen.queryByTestId("perm-admin-only-payroll.view"),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByTestId("perm-admin-only-production_log.view"),
+    ).not.toBeInTheDocument();
+  });
+
+  it("groups by the registry's categories", async () => {
+    render(<UserPermissionsSection userId="u-tom" canEdit />);
+    for (const category of Object.keys(CATALOG)) {
+      expect(await screen.findByText(category)).toBeInTheDocument();
+    }
   });
 });

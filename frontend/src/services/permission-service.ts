@@ -1,10 +1,19 @@
 import apiClient from "@/lib/api-client";
 
+/** The permission registry's own account of itself, from
+ *  `GET /api/v1/permissions`, keyed by category.
+ *
+ *  ⚠️ `display_name` IS CURATED OR IT IS THE SLUG — there is no third option,
+ *  and the backend has a test refusing one. It used to be a generated title
+ *  ("users.delete" -> "Delete Users") which read as authoritative and was
+ *  invented, for the 141 of 209 keys that carry no curated name. Render it as
+ *  given; do not prettify it here. */
 export interface PermissionCategory {
   [category: string]: Array<{
     slug: string;
-    name: string;
+    display_name: string;
     category: string;
+    admin_grants_only: boolean;
   }>;
 }
 

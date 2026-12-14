@@ -154,7 +154,31 @@ def get_all_permission_keys() -> list[str]:
 
 
 def get_permissions_by_category() -> dict[str, list[dict]]:
-    """Return permissions grouped by category for the UI."""
+    """Every registered permission, grouped by category, for the UI.
+
+    This is the registry's own account of itself, and it is what the
+    permissions screen renders. Four fields per key:
+
+        slug               the permission key, e.g. "payroll.hours_answer"
+        display_name       PERMISSION_DISPLAY_NAMES if curated, else the SLUG
+        category           the PERMISSION_CATEGORIES key it sits under
+        admin_grants_only  whether only an admin may grant it
+
+    ⚠️ THE FALLBACK IS THE RAW SLUG, NOT A GENERATED TITLE, AND THAT IS A
+    DELIBERATE CHANGE. This used to return `_slug_to_name(slug)`, which turned
+    "users.delete" into "Delete Users" — plausible, authoritative-looking, and
+    constructed. **141 of the 209 registered keys have no curated name**, so
+    that generator was writing most of what an admin read while granting
+    access, and for a three-part slug it DROPPED THE MODULE:
+    "financials.invoices.view" rendered as "View Invoices", which collides
+    across categories and is exactly the constructed-name hazard CLAUDE.md §11
+    describes.
+
+    Ruled by James, 2026-12-11: "display names with slug fallback". An
+    uncurated key now shows its key. That is uglier and it is honest — and it
+    makes the 141 missing names VISIBLE, so they can be written, rather than
+    papered over by a title generator.
+    """
     result: dict[str, list[dict]] = {}
     for category, modules in PERMISSION_CATEGORIES.items():
         perms = []
@@ -163,23 +187,12 @@ def get_permissions_by_category() -> dict[str, list[dict]]:
                 slug = f"{module}.{action}"
                 perms.append({
                     "slug": slug,
-                    "name": _slug_to_name(slug),
+                    "display_name": PERMISSION_DISPLAY_NAMES.get(slug, slug),
                     "category": category,
+                    "admin_grants_only": slug in ADMIN_GRANTS_ONLY,
                 })
         result[category] = perms
     return result
-
-
-def _slug_to_name(slug: str) -> str:
-    """Convert 'financials.invoices.view' → 'View Invoices'."""
-    parts = slug.split(".")
-    if len(parts) == 2:
-        module, action = parts
-        return f"{action.replace('_', ' ').title()} {module.replace('_', ' ').title()}"
-    elif len(parts) == 3:
-        _, sub, action = parts
-        return f"{action.replace('_', ' ').title()} {sub.replace('_', ' ').title()}"
-    return slug.replace(".", " ").replace("_", " ").title()
 
 
 # ── PERMISSION DISPLAY NAMES ────────────────────────────────────────────────

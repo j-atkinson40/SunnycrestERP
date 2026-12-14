@@ -5,6 +5,7 @@ import { permissionService } from "@/services/permission-service";
 import type {
   CustomPermission,
   PermissionAuditEntry,
+  PermissionCategory,
   UserPermissionDetails,
 } from "@/services/permission-service";
 import { Button } from "@/components/ui/button";
@@ -26,132 +27,26 @@ interface Props {
   canEdit: boolean;
 }
 
-// Permissions to show as toggles in the UI, grouped by section
-const TOGGLE_SECTIONS: Array<{
-  title: string;
-  subtitle?: string;
-  permissions: Array<{
-    slug: string;
-    label: string;
-    description?: string;
-  }>;
-}> = [
-  {
-    title: "Financials",
-    permissions: [
-      { slug: "financials.view", label: "Can view financials" },
-      { slug: "financials.ar.view", label: "Can view AR" },
-      { slug: "financials.ar.action", label: "Can take action on AR" },
-      { slug: "financials.invoices.view", label: "Can view invoices" },
-      { slug: "financials.invoices.create", label: "Can create invoices" },
-      {
-        slug: "invoice.approve",
-        label: "Invoice approval",
-        description: "Gets draft invoices in morning summary to approve",
-      },
-      { slug: "financials.ap.view", label: "Can view AP" },
-      { slug: "financials.ap.action", label: "Can take action on AP" },
-      { slug: "financials.statements.view", label: "Can view statements" },
-      { slug: "financials.statements.create", label: "Can create statements" },
-      { slug: "financials.price_management.view", label: "Can view price management" },
-      { slug: "financials.price_management.edit", label: "Can edit price management" },
-      { slug: "reports.view", label: "Can view reports" },
-    ],
-  },
-  {
-    title: "Operations",
-    permissions: [
-      { slug: "operations.view", label: "Can view operations" },
-      { slug: "operations_board.view", label: "Can view Operations Board" },
-      { slug: "operations_board.edit", label: "Can edit Operations Board" },
-      { slug: "order_station.view", label: "Can view Order Station" },
-      { slug: "scheduling_board.view", label: "Can view Scheduling Board" },
-      { slug: "orders.view", label: "Can view orders" },
-      { slug: "orders.create", label: "Can create orders" },
-      { slug: "orders.edit", label: "Can edit orders" },
-      { slug: "orders.edit_status", label: "Can update order status" },
-    ],
-  },
-  {
-    title: "CRM",
-    permissions: [
-      { slug: "crm.view", label: "Can view CRM" },
-      { slug: "crm.companies.create", label: "Can create companies" },
-      { slug: "crm.companies.edit", label: "Can edit companies" },
-      { slug: "crm.contacts.create", label: "Can create contacts" },
-      { slug: "crm.contacts.edit", label: "Can edit contacts" },
-      { slug: "crm.call_log.view", label: "Can view call log" },
-    ],
-  },
-  {
-    title: "Legacy Studio",
-    permissions: [
-      { slug: "legacy.view", label: "Can view legacy proofs" },
-      {
-        slug: "legacy.create",
-        label: "Can create legacy proofs",
-      },
-      {
-        slug: "legacy.review",
-        label: "Can review/approve proofs",
-        description: "Only 2-3 people should have this",
-      },
-    ],
-  },
-  {
-    title: "Production",
-    permissions: [
-      { slug: "production_hub.view", label: "Can view Production Hub" },
-      { slug: "production_hub.edit", label: "Can edit Production Hub" },
-    ],
-  },
-  {
-    title: "Knowledge & Training",
-    permissions: [
-      { slug: "knowledge_base.view", label: "Can view Knowledge Base" },
-      { slug: "knowledge_base.edit", label: "Can edit Knowledge Base" },
-      { slug: "training.view", label: "Can view training" },
-      { slug: "training.edit", label: "Can edit training" },
-      { slug: "training.admin", label: "Administer training" },
-    ],
-  },
-  {
-    // ⚠️ **ADDED 2026-12-08, AND ITS ABSENCE WAS BLOCKING.** `TOGGLE_SECTIONS`
-    // is a HAND-CURATED list — 44 slugs of the 209 the registry holds — and it
-    // had no payroll entry at all. So the screen an admin uses to grant
-    // `payroll.hours_answer` could neither show it nor toggle it, and an
-    // override on any payroll key rendered as nothing: no row, no
-    // "Granted by …" line, no sign it existed.
-    //
-    // ⚠️ The general shape is a sibling of the derived manager list: a
-    // hand-maintained list that silently omits every permission added after it
-    // was written. Nothing reconciles these 44 against the registry. Flagged,
-    // not fixed here — deciding which of the other 165 belong on a per-user
-    // toggle screen is a separate question from making this one work.
-    title: "Payroll",
-    permissions: [
-      { slug: "payroll.view", label: "Can view payroll" },
-      { slug: "payroll.approve", label: "Can approve a payroll week" },
-      { slug: "payroll.upload", label: "Can upload hours and registers" },
-      {
-        slug: "payroll.hours_answer",
-        label: "Answer hours questions (hours and punches only, never pay)",
-      },
-    ],
-  },
-  {
-    title: "Settings",
-    permissions: [
-      { slug: "settings.view", label: "Can view settings" },
-      { slug: "settings.users.manage", label: "Can manage users" },
-      { slug: "settings.permissions.manage", label: "Can manage permissions" },
-      { slug: "settings.integrations.manage", label: "Can manage integrations" },
-    ],
-  },
-];
+// ⚠️ THE HAND-MAINTAINED `TOGGLE_SECTIONS` LIST WAS DELETED 2026-12-11.
+//
+// It listed 46 slugs. The registry holds 209. So **163 permissions could not be
+// seen or toggled on this screen**, and an override on any of them rendered as
+// nothing at all: no row, no "granted by" line, no sign it existed. A note
+// added here on 2026-12-08 had already flagged the shape — "a hand-maintained
+// list that silently omits every permission added after it was written" — and
+// deferred deciding which of the rest belonged. James ruled on 2026-12-11:
+// render the screen from the registry.
+//
+// ⚠️ THE REGISTRY-DRIVEN PATH WAS ALREADY BUILT AND UNCONSUMED.
+// `GET /api/v1/permissions` has served all 209 the whole time, and
+// `permissionService.getPermissionsByCategory()` existed with exactly ONE
+// reference in the codebase: its own definition. This component is now its
+// caller — CLAUDE.md §11's "complete machinery behind an unprovisioned
+// entrance", entrance finally provisioned.
 
 export default function UserPermissionsSection({ userId, canEdit }: Props) {
   const [loading, setLoading] = useState(true);
+  const [catalog, setCatalog] = useState<PermissionCategory | null>(null);
   const [userPerms, setUserPerms] = useState<UserPermissionDetails | null>(null);
   const [customPerms, setCustomPerms] = useState<CustomPermission[]>([]);
   const [auditLog, setAuditLog] = useState<PermissionAuditEntry[]>([]);
@@ -168,14 +63,16 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
   const loadData = useCallback(async () => {
     setLoading(true);
     try {
-      const [perms, custom, audit] = await Promise.all([
+      const [perms, custom, audit, cat] = await Promise.all([
         permissionService.getUserPermissions(userId),
         permissionService.getCustomPermissions(),
         permissionService.getAuditLog(userId),
+        permissionService.getPermissionsByCategory(),
       ]);
       setUserPerms(perms);
       setCustomPerms(custom);
       setAuditLog(audit);
+      setCatalog(cat);
     } catch {
       toast.error("Failed to load permissions");
     } finally {
@@ -312,13 +209,19 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
         </p>
       </div>
 
-      {TOGGLE_SECTIONS.map((section) => (
-        <div key={section.title} className="space-y-2">
+      {Object.entries(catalog ?? {}).map(([category, perms]) => (
+        <div key={category} className="space-y-2">
+          {/* ⚠️ THE CATEGORY KEY IS RENDERED AS-IS (the CSS upper-cases it),
+              not title-cased in here. Prettifying "knowledge_training" into
+              "Knowledge & Training" is the same invention the display-name
+              fallback refuses: it reads as a curated label and is generated.
+              If these want proper labels they belong in the registry beside
+              the permissions they group. */}
           <h4 className="text-sm font-semibold uppercase tracking-wider text-muted-foreground">
-            {section.title}
+            {category.replace(/_/g, " ")}
           </h4>
           <div className="divide-y rounded-md border">
-            {section.permissions.map((perm) => {
+            {perms.map((perm) => {
               const enabled = effectivePerms.has(perm.slug);
               const overridden = isOverridden(perm.slug);
               const fromRole = rolePerms.has(perm.slug);
@@ -331,7 +234,27 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="text-sm font-medium">{perm.label}</span>
+                      <span
+                        className="text-sm font-medium"
+                        data-testid={`perm-label-${perm.slug}`}
+                      >
+                        {perm.display_name}
+                      </span>
+                      {perm.admin_grants_only && (
+                        // ⚠️ Only an admin may grant these four
+                        // (ADMIN_GRANTS_ONLY in the registry). The mark is on
+                        // the row because that is where the decision is made;
+                        // an admin reading this screen should not have to
+                        // know the set by heart.
+                        <Badge
+                          variant="outline"
+                          className="text-xs border-border-strong text-content-base"
+                          data-testid={`perm-admin-only-${perm.slug}`}
+                        >
+                          <Shield className="mr-1 size-3" />
+                          Admin only
+                        </Badge>
+                      )}
                       {fromRole && !overridden && (
                         <Badge
                           variant="outline"
@@ -349,11 +272,6 @@ export default function UserPermissionsSection({ userId, canEdit }: Props) {
                         </Badge>
                       )}
                     </div>
-                    {perm.description && (
-                      <p className="text-xs text-muted-foreground">
-                        {perm.description}
-                      </p>
-                    )}
                     {info?.granted_at && (
                       <p
                         className="text-xs text-muted-foreground"

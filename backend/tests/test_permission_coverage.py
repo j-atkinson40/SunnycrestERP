@@ -149,10 +149,17 @@ def test_an_admin_grants_only_key_is_really_a_registered_permission(key):
     # ⚠️ **NO ASSERTION ABOUT A DISPLAY NAME, AND THE FIRST DRAFT MADE ONE.**
     # It required `key in PERMISSION_DISPLAY_NAMES` and went red on
     # `users.delete` and `roles.delete` — correctly, because **141 of the 209
-    # registered keys have no explicit entry** and `_slug_to_name` renders the
-    # rest ("Delete Users"). The map is partial by design. Requiring one here
-    # would have been me inventing a convention this codebase does not hold and
-    # calling it a coverage failure.
+    # registered keys have no explicit entry.** The map is partial by design.
+    # Requiring one here would have been me inventing a convention this
+    # codebase does not hold and calling it a coverage failure.
+    #
+    # ⚠️ [CORRECTED 2026-12-11] This comment used to end "...and
+    # `_slug_to_name` renders the rest ('Delete Users')". That function is
+    # DELETED. A generated title read as authoritative and was invented, and
+    # for a three-part slug it dropped the module entirely
+    # ("financials.invoices.view" -> "View Invoices"). An uncurated key now
+    # shows the KEY, which is what makes the 141 missing names visible instead
+    # of papered over. See test_permissions_screen_payload.py.
 
 
 def test_admin_grants_only_is_not_empty():

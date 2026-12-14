@@ -2,6 +2,87 @@
 
 Single source of truth for what is true RIGHT NOW. Updated by Sonnet at the end of every build session. Canon lives elsewhere — see read order in CLAUDE.md.
 
+  ## 2026-12-11 (third) — THE PERMISSIONS SCREEN COMES FROM THE REGISTRY
+
+  **PR `permissions-screen-from-registry`.** First product work after the
+  test-infrastructure run. Briefed by James: *"grouped by category, display
+  names with slug fallback, every registered key present by test,
+  admin-grants-only marked."*
+
+  ⚠️ **THE SCREEN SHOWED 46 OF 209 PERMISSIONS. 163 WERE INVISIBLE.**
+  `UserPermissionsSection.tsx` rendered `TOGGLE_SECTIONS`, a hand-maintained
+  list, against a registry of 209 keys in 10 categories. Nothing reconciled
+  them, so every permission added after that list was written was absent by
+  default — and an override on an unlisted key rendered as NOTHING: no row, no
+  "granted by" line, no sign it existed. ⚠️ A note added here on 2026-12-08 had
+  already named the shape ("a hand-maintained list that silently omits every
+  permission added after it was written") and deferred the decision; the brief
+  resolves it. ⚠️ Its figures were 44 slugs / 165 missing; **measured today it
+  is 46 / 163**, which is why they were re-derived rather than inherited.
+
+  ⚠️ **AND THE REGISTRY-DRIVEN PATH WAS ALREADY BUILT AND UNCONSUMED.**
+  `GET /api/v1/permissions` has served all 209 the whole time, and
+  `permissionService.getPermissionsByCategory()` existed in the frontend with
+  **exactly one reference in the codebase: its own definition.** Every read
+  site correct, nothing producing the input — CLAUDE.md §11's "complete
+  machinery behind an unprovisioned entrance". This screen is now its caller.
+  The work was wiring, not building.
+
+  **The payload** (`get_permissions_by_category`) now carries four fields per
+  key: `slug`, `display_name`, `category`, `admin_grants_only`. Verified: 10
+  categories, 209 permissions, every registry key present, the 4
+  `ADMIN_GRANTS_ONLY` keys marked and no others, 68 curated names / 141
+  fallbacks.
+
+  ⚠️ **`_slug_to_name` IS DELETED, AND THAT IS THE SUBSTANTIVE CHANGE.** The
+  payload used to render a GENERATED title — "users.delete" became "Delete
+  Users" — and **141 of the 209 keys have no curated name**, so that generator
+  wrote most of what an admin reads while granting access. For a three-part
+  slug it dropped the module outright: `financials.invoices.view` rendered as
+  "View Invoices", which collides across categories. A plausible,
+  authoritative-looking, invented label is the constructed-name hazard, and the
+  ruling's "slug fallback" removes it: an uncurated key now shows its key.
+  Uglier, honest, and it makes the 141 missing names VISIBLE so they can be
+  written. A backend test refuses any third option.
+
+  ⚠️ **CATEGORY HEADINGS ARE NOT PRETTIFIED EITHER**, for the same reason.
+  `knowledge_training` renders as "knowledge training" (upper-cased by CSS),
+  not "Knowledge & Training" — that would be a curated-looking label generated
+  in the view layer. If these want proper names they belong in the registry
+  beside the permissions they group.
+
+  ⚠️ **FLAGGED, NOT FIXED: `other` HOLDS 111 OF THE 209 KEYS.** More than half
+  the registry sits in a catch-all, so "grouped by category" is only as useful
+  as the categories are. The screen renders it faithfully — a 111-row OTHER
+  group. Re-categorising is a product decision about what belongs where, not a
+  change to make while wiring a screen.
+
+      financials 19 · operations 13 · production 25 · crm 6 · legacy 13
+      disinterment 7 · knowledge_training 5 · payroll 4 · settings 6
+      other 111
+
+  **Tests.** Backend `test_permissions_screen_payload.py`, 6 tests: every
+  registered key present (the one that would have failed on 163 keys); nothing
+  invented; each key once; grouped by the registry's own categories with none
+  empty; admin-grants-only marked exactly, in both directions; and a display
+  name is curated or it is the slug, with **both arms asserted non-zero** so
+  the test is evidence only if both branches ran. Frontend, 4 tests: every
+  permission in the payload renders; a curated name shows and an uncurated one
+  shows its key; the admin mark appears on the right row and not the others;
+  grouped by category.
+
+  **Break-tested, each turning the right test red and leaving the rest green:**
+  a title generator reintroduced → only the display-name test; a category
+  dropped from the payload → the every-key test (plus categories and
+  admin-grants-only, correctly, since `payroll.hours_answer` lives in the
+  dropped group); the screen rendering one permission per category → the
+  every-permission and display-name tests; the admin mark on every row → only
+  the both-directions mark test.
+
+  Backend 40 passed; frontend **402 files / 5863 passed**, exit 0; tsc clean.
+  New test file added to `ci_gate.txt`.
+
+
   ## 2026-12-11 (second) — THE SEED CONDITION, DARK MODE, AND A BLANK IMAGE THAT CANNOT SCORE
 
   **PR `contrast-and-seed-fixed-point`.** James's three rulings on #77.
