@@ -25,10 +25,11 @@ from __future__ import annotations
 import hashlib
 import io
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 
 import pdfplumber
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.payroll_report import (
@@ -83,6 +84,44 @@ def _bucket_totals(lines) -> dict[str, Decimal]:
             continue                       # unknown type: reported, not bucketed
         out[bucket] = out.get(bucket, ZERO) + line.hours
     return out
+
+
+def current_import(db: Session, *, tenant_id: str, week_end_date: date,
+                   source_kind: str = "employee_hours"):
+    """The week's CURRENT import of that kind, or None.
+
+    ⚠️ **EVERY READER OF `payroll_hours_lines` GOES THROUGH THIS OR THROUGH
+    `current_import_id`.** A re-imported week holds both files' lines, so an
+    unscoped sum reads the sum of both — the defect this exists to close. Not a
+    convenience: a reader that forgets it is wrong by exactly one file.
+
+    `source_kind` is part of the question. A punch-location import must not
+    answer "what are the week's hours"; they are different files about the same
+    week and both are current.
+    """
+    return db.execute(
+        select(PayrollHoursImport)
+        .where(PayrollHoursImport.tenant_id == tenant_id)
+        .where(PayrollHoursImport.week_end_date == week_end_date)
+        .where(PayrollHoursImport.source_kind == source_kind)
+        .where(PayrollHoursImport.superseded_at.is_(None))
+        .limit(1)
+    ).scalars().first()
+
+
+def current_import_id(db: Session, *, tenant_id: str, week_end_date: date,
+                      source_kind: str = "employee_hours") -> str | None:
+    """Just the id. None means the week has no file of that kind at all.
+
+    ⚠️ **None IS NOT "MATCH EVERYTHING".** A caller that filters
+    `import_id == None` selects nothing, which is correct; one that SKIPS the
+    filter when the id is None selects every file the week ever had, which is
+    the bug this closes wearing a different hat. Callers return empty on None
+    and a test pins it.
+    """
+    row = current_import(db, tenant_id=tenant_id, week_end_date=week_end_date,
+                         source_kind=source_kind)
+    return row.id if row is not None else None
 
 
 def import_hours(db: Session, *, tenant_id: str, content: bytes, filename: str,
@@ -147,6 +186,25 @@ def import_hours(db: Session, *, tenant_id: str, content: bytes, filename: str,
             rows_stored=0, week_lines_written=0, duplicate_of=existing.id,
             report=shaped)
 
+    # ⚠️ **THE PREVIOUS FILE FOR THIS WEEK STOPS COUNTING, BEFORE THE NEW ONE
+    # EXISTS.** James, 2026-12-14: a week arrives twice — emailed Monday, then
+    # uploaded again after a correction — and before this every reader summed
+    # both files. The old import is KEPT (its lines are the only record of what
+    # Payentry printed the first time) and marked superseded, which is what
+    # makes "which lines are the week's" answerable at all.
+    #
+    # ⚠️ **ORDER: RETIRE, THEN INSERT, THEN POINT BACK.** The partial unique
+    # index allows one current import per (tenant, week, kind), so the old row
+    # must stop being current before the new one exists. `superseded_by` cannot
+    # do that job — it is a foreign key to this table and has nothing to point
+    # at yet. The same order `week_focus.record_decision` uses, and for the same
+    # reason: the first version there inserted first and raised.
+    prior = current_import(db, tenant_id=tenant_id,
+                           week_end_date=week_end_date)
+    if prior is not None:
+        prior.superseded_at = datetime.now(timezone.utc)
+        db.flush()
+
     batch = PayrollHoursImport(
         tenant_id=tenant_id, source_kind="employee_hours", file_sha256=digest,
         filename=filename, week_end_date=week_end_date,
@@ -154,6 +212,10 @@ def import_hours(db: Session, *, tenant_id: str, content: bytes, filename: str,
         rows_parsed=len(parsed.lines), report=shaped)
     db.add(batch)
     db.flush()
+
+    if prior is not None:
+        prior.superseded_by = batch.id
+        db.flush()
 
     raw_ids: dict[str, list[str]] = {}
     for line in parsed.lines:

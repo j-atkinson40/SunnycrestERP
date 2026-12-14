@@ -306,6 +306,18 @@ def _newer_import(db, seeded, *, lines) -> str:
     base = db.execute(text(
         "SELECT created_at FROM payroll_hours_imports WHERE id=:i"),
         {"i": seeded["hours_import_id"]}).scalar_one()
+    # ⚠️ **SUPERSEDE FIRST, EXACTLY AS `import_hours` DOES.** `r247` allows one
+    # CURRENT import per (tenant, week, kind), so a fixture that skipped this
+    # raises rather than modelling a re-import — which is the index working, and
+    # is how this helper was caught after the supersede landed.
+    from app.services.payroll.hours_import import current_import
+
+    prior = current_import(db, tenant_id=tenant.company_id,
+                           week_end_date=WEEK_END)
+    if prior is not None:
+        prior.superseded_at = base + timedelta(hours=1)
+        db.flush()
+
     later = PayrollHoursImport(
         id=str(uuid.uuid4()), tenant_id=tenant.company_id,
         source_kind="employee_hours", file_sha256="f" * 64,
@@ -314,6 +326,9 @@ def _newer_import(db, seeded, *, lines) -> str:
         created_at=base + timedelta(hours=1))
     db.add(later)
     db.flush()
+    if prior is not None:
+        prior.superseded_by = later.id
+        db.flush()
     for emp_id, name, work_date, pay_type, hours in lines:
         db.add(PayrollHoursLine(
             id=str(uuid.uuid4()), tenant_id=tenant.company_id,
