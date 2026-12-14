@@ -931,3 +931,7 @@ tests/test_payroll_computed_correction.py
 # Re-importing a week counts its hours once (2026-12-14) — the supersede,
 # the corrected-day drift finding, and the readers that were doubling.
 tests/test_hours_import_supersedes.py
+
+# The weekly dues sheet (2026-12-14) — the workbook's Dues tab, printed,
+# with a copy record like the union form.
+tests/test_weekly_dues_report.py

@@ -30,6 +30,7 @@ import {
   type UnionDuesPane,
 } from "@/lib/payroll/focus-api"
 
+import { WeeklyDuesSheet } from "../WeeklyDuesSheet"
 import { EmployeeStatusRow } from "./EmployeeStatusRow"
 
 
@@ -105,7 +106,15 @@ const BINDS: Record<string, string> = {
 }
 
 
-export function UnionDuesPaneBody({ weekId }: { weekId: string }) {
+export function UnionDuesPaneBody({
+  weekId,
+  canMarkSent = false,
+}: {
+  weekId: string
+  /** ⚠️ Threaded from the Focus's `readOnly`, not re-derived here. Printing is
+   *  reading; marking the sheet sent needs `payroll.approve`. */
+  canMarkSent?: boolean
+}) {
   const d = usePane<UnionDuesPane>(() => getUnionDuesPane(weekId), [weekId])
   if (d === null) return <Empty>Loading the week&rsquo;s dues…</Empty>
   if (d === false) return <Failed what="The week's dues" />
@@ -151,6 +160,14 @@ export function UnionDuesPaneBody({ weekId }: { weekId: string }) {
         and {d.basis.cap_multiplier} × the cap hours, plus ${d.basis.per_hour} an
         hour. Rules in force from {d.basis.rule_set_effective}.
       </p>
+
+      {/* ⚠️ **THE SHEET IS THE SAME FIGURES, ARRANGED FOR PAPER.** It is not a
+          second source: both read `weekly_dues_detail`, which reads stored
+          results. The table above is the week at a glance; this is what goes to
+          Tom, with the working and the deduction list. */}
+      <div className="mt-6 border-t border-border-subtle pt-4">
+        <WeeklyDuesSheet weekId={weekId} canMarkSent={canMarkSent} />
+      </div>
     </div>
   )
 }

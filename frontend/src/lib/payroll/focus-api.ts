@@ -1031,3 +1031,62 @@ export async function getAnswererTimecard(weekId: string, empId: string) {
   )
   return r.data
 }
+
+/** The printable weekly dues sheet — the workbook's Dues tab.
+ *
+ * ⚠️ `columns` is the REPORT'S own declaration, served with the rows rather
+ * than listed in the page. A print view with its own column list would drift
+ * from the screen the first time either changed. */
+export interface WeeklyDuesSheet {
+  week_number: number
+  week_end_date: string
+  check_date: string
+  status: string
+  columns: { key: string; label: string }[]
+  members: Record<string, string | null>[]
+  members_total: number
+  members_paying: number
+  total_dues: string | null
+  total_dues_hours: string | null
+  total_dues_wage: string | null
+  /** Name and amount, members paying only — what Susan hands to Payentry. */
+  deductions: { name: string | null; file_number: string | null; dues: string | null }[]
+  basis: {
+    sentence: string
+    percent: string
+    cap_multiplier: string
+    per_hour: string
+    rule_set_effective: string
+  }
+}
+
+export async function getWeeklyDuesSheet(weekId: string) {
+  const r = await apiClient.get<WeeklyDuesSheet>(
+    `${BASE}/weeks/${weekId}/weekly-dues`,
+  )
+  return r.data
+}
+
+/** Freeze a copy of the sheet as it leaves.
+ *
+ * ⚠️ **SENDS NO FIGURES.** The server rebuilds them — a client posting its own
+ * content could freeze anything, and a copy is evidence. Same position the
+ * R-115 copy route takes. */
+export async function postWeeklyDuesCopy(
+  weekId: string,
+  leftAs: "printed" | "downloaded" | "emailed" | "marked_sent",
+  opts: { sentHow?: string; emailTo?: string } = {},
+) {
+  const body = new URLSearchParams()
+  body.set("left_as", leftAs)
+  if (opts.sentHow) body.set("sent_how", opts.sentHow)
+  if (opts.emailTo) body.set("email_to", opts.emailTo)
+  const r = await apiClient.post<{
+    id: string
+    left_as: string
+    made_at: string | null
+    renderer: string
+    renderer_version: string
+  }>(`${BASE}/weeks/${weekId}/weekly-dues/copies`, body)
+  return r.data
+}

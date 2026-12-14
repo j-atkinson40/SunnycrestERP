@@ -2258,6 +2258,88 @@ def _limited_to_areas(db: Session, user: User):
     return getattr(role, "limited_to_areas", None) if role else None
 
 
+@router.get("/weeks/{week_id}/weekly-dues")
+def get_weekly_dues_sheet(
+    week_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """The printable weekly dues sheet — the workbook's Dues tab.
+
+    Reading only. Every figure comes from stored results; nothing here
+    recomputes dues.
+    """
+    from app.services.payroll import weekly_dues_report
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+    return weekly_dues_report.build(db, week)
+
+
+@router.post("/weeks/{week_id}/weekly-dues/copies", status_code=201)
+def record_weekly_dues_copy(
+    week_id: str,
+    left_as: str = Form(...),
+    sent_how: str | None = Form(None),
+    email_to: str | None = Form(None),
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Freeze a copy of this week's dues sheet as it leaves.
+
+    ⚠️ **THE SERVER REBUILDS THE FIGURES RATHER THAN TRUSTING THE PAGE.** The
+    same position the R-115 copy route takes, and for the same reason: a client
+    posting its own content could freeze anything, and a copy is evidence.
+
+    ⚠️ **MARKING SENT NEEDS `payroll.approve`; PRINTING NEEDS ONLY `view`.**
+    Printing is reading. Saying the sheet went to Tom is an assertion about the
+    outside world. Checked here rather than by a second route, so one place
+    builds the copy and one place freezes the content.
+    """
+    from app.services.outgoing_copies import service as copy_service
+    from app.services.payroll import weekly_dues_report
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+
+    if left_as == "marked_sent":
+        from app.services.permission_service import user_has_permission
+
+        if not user_has_permission(current_user, db, PAYROLL_WRITE):
+            raise HTTPException(
+                403,
+                "Marking the dues sheet sent is an assertion about the outside "
+                "world and needs payroll.approve. Printing needs only "
+                "payroll.view.")
+
+    sheet = weekly_dues_report.build(db, week)
+    try:
+        copy = copy_service.record_copy(
+            db, tenant_id=current_user.company_id,
+            document_kind=weekly_dues_report.DOCUMENT_KIND,
+            subject=f"Week {week.week_number} union dues "
+                    f"({week.week_end_date.isoformat()})",
+            content=weekly_dues_report.copy_content(sheet),
+            left_as=left_as, made_by_user_id=current_user.id,
+            sent_how=sent_how, email_to=email_to,
+        )
+    except copy_service.OutgoingCopyError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_weekly_dues_copy",
+        "payroll_week", week.id, user_id=current_user.id,
+        changes={"copy_id": copy.id, "left_as": left_as,
+                 "sent_how": sent_how})
+    db.commit()
+    return {"id": copy.id, "left_as": copy.left_as,
+            "made_at": copy.made_at.isoformat() if copy.made_at else None,
+            "renderer": copy.renderer,
+            "renderer_version": copy.renderer_version}
+
+
 @router.post("/r115/copies", status_code=201)
 def record_r115_copy(
     year: int = Form(...),

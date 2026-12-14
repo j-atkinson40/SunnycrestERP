@@ -412,7 +412,12 @@ export function WeeklyPayrollCore({
                 key: "union-dues",
                 title: `Week ${focus.week_number} dues`,
                 subtitle: `${focus.dues.members_paying} of ${focus.dues.members_total} paying`,
-                body: <UnionDuesPaneBody weekId={weekId} />,
+                body: (
+                  <UnionDuesPaneBody
+                    weekId={weekId}
+                    canMarkSent={!readOnly}
+                  />
+                ),
               })
             }
           >
