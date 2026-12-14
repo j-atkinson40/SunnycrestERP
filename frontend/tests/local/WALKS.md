@@ -96,7 +96,7 @@ the seed. It says so when the finding is already answered.
     "walk": "employee-status-walkthrough.spec.ts",
     "what": "Recording an employee's payroll status, and the union form's line 1 coming off its check-counting fallback.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
@@ -136,7 +136,7 @@ the seed. It says so when the finding is already answered.
     "walk": "hours-answer-round-trip-walkthrough.spec.ts",
     "what": "Two users, one question: Susan asks from the weekly Focus, Tom answers in his own browser context at phone width, and his answer comes back as a one-press decision she accepts. Then the unanswered path — the Wednesday 09:00 return, driven by an injected clock taken from what the seed printed, never by waiting for Wednesday.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_hours_question_walkthrough.py": "e391a9672e3c79f8f330a3ab8e4d3698c22d141c65b5572846a19b5525e8f047",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
@@ -151,7 +151,7 @@ the seed. It says so when the finding is already answered.
     "walk": "hours-question-phone-walkthrough.spec.ts",
     "what": "Tom answers one of Susan's hours questions on a phone (390x844): the question with Opas's reasons, the numbered answers, his tap targets, the hours-only timecard, and that answering shuts the week behind him. Also that he reaches nothing else of payroll.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_hours_question_walkthrough.py": "e391a9672e3c79f8f330a3ab8e4d3698c22d141c65b5572846a19b5525e8f047",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
@@ -200,7 +200,7 @@ the seed. It says so when the finding is already answered.
     "walk": "payroll-week44-walkthrough.spec.ts",
     "what": "Susan's week, start to finish: sign in, the note, both entrances, the finding, a correction, approve, the deduction list, the panes. Plus a real Employee Hours export through the real input.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/App.tsx": "5c2970a466725457198a38a2cf67cf87da13a74ed7e612c5151821e43c6677fb",
@@ -218,7 +218,7 @@ the seed. It says so when the finding is already answered.
     "walk": "register-backfill-walkthrough.spec.ts",
     "what": "Card 2's reply on the upload that inserts NOTHING: every check a duplicate, and the rate count the only number that says the backfill worked. The page had no walk at all until #53's rates_written reached no surface.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_register_backfill_walkthrough.py": "4ea75e1c88178750049fbdcafad79e41d5f7106c84409d3efb74a1f49518426a",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
@@ -232,7 +232,7 @@ the seed. It says so when the finding is already answered.
     "walk": "union-form-walkthrough.spec.ts",
     "what": "The R-115: filling to sent, the print view, the copies record, and a copy going stale underneath a figure.",
     "verified_on": "2026-12-14",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "fingerprints": {
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
@@ -243,7 +243,7 @@ the seed. It says so when the finding is already answered.
   {
     "walk": "vacation-pay-walkthrough.spec.ts",
     "what": "Vacation pay: the note line, the working with the rate's derivation (900.46 + 75.00 at a rate truncated to 4dp), approving both lines, and the line withdrawing afterwards.",
-    "verified_at_commit": "b5f45e31654c9a2627db30ef7e87d862ac692b15",
+    "verified_at_commit": "964efaf72faa62e25fd5bbffdd3b31b04ff9a27c",
     "verified_on": "2026-12-14",
     "fingerprints": {
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
