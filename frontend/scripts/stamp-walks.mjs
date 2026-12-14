@@ -10,6 +10,8 @@
  *   node scripts/stamp-walks.mjs                       # print the block
  *   node scripts/stamp-walks.mjs --write               # rewrite WALKS.md
  *   node scripts/stamp-walks.mjs --write union-form …  # ONLY those walks
+ *   node scripts/stamp-walks.mjs --write --add-dep=<path> union-form …
+ *                                                      # DECLARE a dependency
  *
  * The commit is read from `git rev-parse HEAD`, never typed.
  *
@@ -23,6 +25,18 @@
  *
  * Added 2026-12-14, after running seven of thirteen walks green and finding
  * that the only way to stamp those seven was to assert the other six.
+ *
+ * ⚠️ **`--add-dep` DECLARES A DEPENDENCY WITHOUT CLAIMING A RUN.** Adding a path
+ * to a walk's fingerprint set is not evidence that the walk passed again, so
+ * this mode computes the new path's hash, KEEPS every existing hash, and leaves
+ * `verified_on` and `verified_at_commit` exactly as they were. Without it the
+ * only way to declare a dependency was a full stamp, which re-dates the entry —
+ * a false claim about when somebody last watched the walk pass.
+ *
+ * ⚠️ **ONE THING THE SCRIPT CANNOT CHECK, AND THE CALLER MUST:** that the
+ * declared path's CURRENT content is what the walk ran green against. If it has
+ * moved since, run the walk before declaring it, or the stamp records a hash
+ * nobody has walked.
  */
 import { createHash } from "node:crypto"
 import { execFileSync } from "node:child_process"
@@ -91,12 +105,39 @@ if (only.length > 0) {
     `ran green. Name the walks you ran to stamp only those.`)
 }
 
+// Paths to DECLARE as dependencies, without claiming a new run.
+const addDeps = process.argv
+  .filter((a) => a.startsWith("--add-dep="))
+  .map((a) => a.slice("--add-dep=".length))
+  .filter(Boolean)
+
+if (addDeps.length && only.length === 0) {
+  throw new Error(
+    "--add-dep needs the walks to declare it on. Declaring a dependency on " +
+      "every walk is what `declared per walk` exists to prevent.",
+  )
+}
+
 for (const e of selected) {
   // Keep the declared dependency set; recompute every hash, and always include
   // the walk's own file — an edited walk has not been re-run.
   const paths = Object.keys(e.fingerprints ?? {})
   const deps = paths.length ? paths : [`tests/local/${e.walk}`]
   if (!deps.includes(`tests/local/${e.walk}`)) deps.unshift(`tests/local/${e.walk}`)
+  for (const d of addDeps) if (!deps.includes(d)) deps.push(d)
+
+  // ⚠️ **ADD-ONLY MODE LEAVES THE DATE, THE COMMIT AND THE EXISTING HASHES
+  // ALONE.** Declaring a dependency is not evidence the walk passed again, and
+  // recomputing the hashes it already had would silently absorb a change to a
+  // file nobody re-walked — which is the whole thing the guard detects.
+  if (addDeps.length) {
+    const kept = e.fingerprints ?? {}
+    e.fingerprints = Object.fromEntries(
+      deps.sort().map((p) => [p, kept[p] ?? fingerprintOf(p)]),
+    )
+    continue
+  }
+
   e.verified_at_commit = head
   e.verified_on = today
   e.fingerprints = Object.fromEntries(deps.sort().map((p) => [p, fingerprintOf(p)]))

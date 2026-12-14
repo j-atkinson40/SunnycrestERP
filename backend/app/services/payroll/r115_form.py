@@ -155,8 +155,23 @@ def _members_in_unit(db: Session, *, tenant_id: str, year: int, month: int,
       * **By STATUS** where statuses are set — union members not recorded as
         having left before the month began.
       * **By CHECK** otherwise — union members with a check dated in the
-        month. A fallback, because `payroll_status` is nullable and a NULL is
-        "not established", never "working normally" (the model says so).
+        month. A fallback for a roster where NOBODY has a status yet, which is
+        the only thing it can distinguish.
+
+    ⚠️ **CORRECTED 2026-12-14. THIS PARAGRAPH USED TO READ "a NULL is 'not
+    established', never 'working normally' (the model says so)", AND THE MODEL
+    DID NOT SAY SO.** `payroll_report_employees.payroll_status` carried no
+    comment at all; the "NULL MEANS NOBODY HAS SAID" note a few lines above it
+    belongs to `hire_date`. The citation was constructed — the §11 shape where
+    a stated reason redirects the reader's question away from checking it — and
+    James ruled the opposite on 2026-12-14: *"a blank status counts as active,
+    so you only set the six who aren't."*
+
+    ⚠️ **THE CODE WAS ALREADY RIGHT, WHICH IS WHY THIS WENT UNNOTICED.** A null
+    status reaches neither `began_before` (`""` is not in
+    `UNIT_AFFECTING_STATUSES`) nor `left_undated`, so it falls through to
+    `counted` — in the unit, exactly as the ruling wants. Only the explanation
+    was wrong, and an explanation is what the next reader checks against.
 
     The tier used is REPORTED rather than assumed, because the two can
     disagree and a reader reconciling a filed form needs to know which

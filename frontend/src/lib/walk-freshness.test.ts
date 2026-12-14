@@ -57,7 +57,7 @@
  * somebody has to remember to extend — which is how this gap existed.
  */
 import { createHash } from "node:crypto"
-import { readFileSync, readdirSync, statSync } from "node:fs"
+import { existsSync, readFileSync, readdirSync, statSync } from "node:fs"
 import { join, relative } from "node:path"
 
 import { describe, expect, it } from "vitest"
@@ -136,6 +136,80 @@ const NOT_YET_STAMPED: Record<string, string> = {
   // nothing ran it.
 }
 const NOT_YET_STAMPED_CEILING = 0
+
+/**
+ * ⚠️ **THE BACKEND SERVICES EACH WALK READS THROUGH, DECLARED PER WALK.**
+ *
+ * **The ruling** (James, 2026-12-14): *"Each walk declares the backend service
+ * modules it exercises… and their hashes go in the stamp alongside seeds and
+ * src. Declared per walk, not all of `backend/app`."*
+ *
+ * ⚠️ **THE GAP THIS CLOSES WAS MEASURED, NOT PREDICTED.** The guard went GREEN
+ * on the `day_hours` re-import fix — the function deciding the hours every walk
+ * reads off the timecard pane and the week table. At that moment it fingerprinted
+ * four backend paths, every one of them `scripts/seed_*.py`, and NONE under
+ * `backend/app/`. The 2026-12-10 ruling closed the seed half of the same hole
+ * ("everything a walk depends on to run, not just the spec and src files"); this
+ * is the service half.
+ *
+ * ⚠️ **A RATCHET, NOT A SNAPSHOT.** This map is the MINIMUM each walk must
+ * declare. The membership test asserts the declaration is a subset of the walk's
+ * fingerprints, so removing a path from `WALKS.md` fails here rather than quietly
+ * narrowing what the guard watches. Adding more to a walk is fine; taking one
+ * away is the thing that has to be deliberate.
+ *
+ * ⚠️ **THREE WALKS ARE DELIBERATELY ABSENT AND THAT IS COUNTED BELOW.**
+ * `payroll-inbound`, `payroll-week-states` and `opas-shell` were NOT run on
+ * 2026-12-14, and their stamps predate changes to the services they read
+ * through — so declaring a path with today's content would record a hash nobody
+ * has walked. They are owed their declarations the next time they are run, and
+ * `UNDECLARED_CEILING` may only ever shrink.
+ */
+const WALK_SERVICES: Record<string, string[]> = {
+  "payroll-week44-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/hours_import.py",
+    "../backend/app/services/payroll/week_focus.py",
+    "../backend/app/services/payroll/service.py",
+    "../backend/app/services/payroll/punch_import.py",
+    "../backend/app/services/payroll/punch_findings.py",
+    "../backend/app/services/payroll/week_findings.py",
+    "../backend/app/services/fragments/platform_defaults.py",
+  ],
+  "employee-status-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/employee_status.py",
+    "../backend/app/services/payroll/r115_form.py",
+    "../backend/app/services/payroll/week_focus.py",
+  ],
+  "union-form-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/r115_form.py",
+    "../backend/app/services/payroll/r115.py",
+    "../backend/app/services/outgoing_copies/service.py",
+  ],
+  "vacation-pay-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/vacation",
+    "../backend/app/services/payroll/engine.py",
+    "../backend/app/services/fragments/platform_defaults.py",
+  ],
+  "register-backfill-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/register_import.py",
+    "../backend/app/services/payroll/register_rates.py",
+    "../backend/app/services/payroll/rate_writer.py",
+  ],
+  "hours-question-phone-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/hours_questions.py",
+    "../backend/app/services/payroll/hours_answer.py",
+    "../backend/app/services/payroll/week_focus.py",
+  ],
+  "hours-answer-round-trip-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/hours_questions.py",
+    "../backend/app/services/payroll/hours_answer.py",
+    "../backend/app/services/payroll/week_focus.py",
+    "../backend/app/services/payroll/computed_correction.py",
+  ],
+}
+
+/** Walks that sign in but declare no backend service yet. MAY ONLY SHRINK. */
+const UNDECLARED_CEILING = 3
 
 /** Every Playwright spec in the walks directory. */
 function allSpecs(): string[] {
@@ -347,6 +421,63 @@ describe("a walk declares the scripts that build its world", () => {
   })
 })
 
+
+describe("a walk declares the backend services it reads through", () => {
+  it("every declared service is in the walk's fingerprints", () => {
+    const entries = manifest()
+    const missing: string[] = []
+    for (const [walk, services] of Object.entries(WALK_SERVICES)) {
+      const entry = entries.find((e) => e.walk === walk)
+      expect(entry, `${walk} is declared in WALK_SERVICES but absent from WALKS.md`)
+        .toBeTruthy()
+      for (const svc of services) {
+        if (!(svc in (entry!.fingerprints ?? {}))) missing.push(`${walk} -> ${svc}`)
+      }
+    }
+    // ⚠️ A ratchet: removing a declared path from WALKS.md fails HERE rather
+    // than quietly narrowing what the guard watches.
+    expect(missing, "declared services missing from the stamp").toEqual([])
+  })
+
+  it("every declared service file exists", () => {
+    /* ⚠️ A path that does not exist hashes an empty walk of the filesystem and
+       never moves — a fingerprint that can never go stale, which is the
+       absent-signal shape. The seed guard makes the same check for the same
+       reason. */
+    const gone: string[] = []
+    for (const services of Object.values(WALK_SERVICES)) {
+      for (const svc of services) {
+        if (!existsSync(join(FRONTEND, svc))) gone.push(svc)
+      }
+    }
+    expect(gone, "declared service paths that do not exist").toEqual([])
+  })
+
+  it("declares a service for every payroll walk that has one, within the ceiling", () => {
+    const entries = manifest()
+    /* ⚠️ The gap is COUNTED, not left implicit. `payroll-inbound`,
+       `payroll-week-states` and `opas-shell` read through services and declare
+       none, because they were not run on 2026-12-14 and their stamps predate
+       changes to those services — declaring a path with today's content would
+       record a hash nobody walked. */
+    const payrollWalks = entries
+      .map((e) => e.walk)
+      .filter((w) => /payroll|union-form|vacation-pay|employee-status|register-backfill|hours-|opas-shell/.test(w))
+    const undeclared = payrollWalks.filter((w) => !(w in WALK_SERVICES))
+
+    expect(payrollWalks.length, "the selector matched nothing — this would assert nothing")
+      .toBeGreaterThan(0)
+    expect(undeclared.length).toBeLessThanOrEqual(UNDECLARED_CEILING)
+    // ⚠️ Equality as well as the bound: a ceiling with slack has stopped
+    // ratcheting and rejects nothing.
+    expect(undeclared.length).toBe(UNDECLARED_CEILING)
+    expect(undeclared.sort()).toEqual([
+      "opas-shell-walkthrough.spec.ts",
+      "payroll-inbound-walkthrough.spec.ts",
+      "payroll-week-states-walkthrough.spec.ts",
+    ])
+  })
+})
 
 describe("nothing a walk depends on may change without the walk being re-run", () => {
   it("names every path whose bytes have moved since its walk ran green", () => {

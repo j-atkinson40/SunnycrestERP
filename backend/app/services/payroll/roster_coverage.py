@@ -25,8 +25,15 @@ from decimal import Decimal
 
 from app.services.payroll.employment import classify_employment
 
-#: Reasons a person legitimately has no hours. Anything else — including
-#: nothing at all — is flagged.
+#: Reasons a person legitimately has no hours.
+#:
+#: ⚠️ **A BLANK STATUS IS NOT ONE OF THEM, AND THAT IS CORRECT RATHER THAN AN
+#: OVERSIGHT.** James, 2026-12-14: *"a blank status counts as active."* An
+#: ACTIVE person who was paid in the last four registers and has no hours this
+#: week is exactly what this exists to flag — so blank falls through to the
+#: finding by meaning, not by omission. The wording of that finding used to say
+#: "and no payroll status", which read as though the blank were half the
+#: problem; it is not, and twenty-four of thirty are expected to stay blank.
 EXCUSED_STATUSES = frozenset({"workers_comp", "leave", "left"})
 
 #: How far back to look for "who is being paid". Four checks is about a month.
@@ -117,7 +124,7 @@ def check_roster_coverage(result, checks, *, week_check_date: date,
             emp_id=emp_id, kind="no_hours",
             detail=(f"employee {emp_id} was paid for hours in the last "
                     f"{REGISTERS_LOOKBACK} registers but has no hours this "
-                    f"week and no payroll status"
+                    f"week"
                     + (" (listed in the file with no hours)" if listed
                        else " (not in the hours file at all)"))))
     return out
