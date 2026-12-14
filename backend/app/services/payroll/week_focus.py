@@ -354,6 +354,31 @@ def _questions_for(db: Session, week: PayrollWeek) -> list[dict]:
     return computed_correction.attach_proposals(db, week, questions)
 
 
+def _payentry_checklist(db: Session, week: PayrollWeek) -> list[dict]:
+    """The punch changes on Susan's list, and the state of each.
+
+    ⚠️ Its own try/except, because a stored instruction is not worth losing a
+    whole Focus over — and reported as a row rather than as an empty list, so
+    "no changes" and "the list could not be read" do not render the same.
+    """
+    from app.services.payroll import computed_correction
+
+    try:
+        return computed_correction.checklist(db, week)
+    except Exception:
+        logger.exception("payentry checklist failed for week %s", week.id)
+        return [{
+            "id": "unavailable",
+            "state": "cannot_tell",
+            "sentence": ("The Payentry list could not be read. Any clock-out "
+                         "changes already recorded are still stored; this is a "
+                         "read failure, not an empty list."),
+            "emp_id": None, "work_date": None, "instruction": None,
+            "expected_reg": None, "expected_ot": None,
+            "actual_reg": None, "actual_ot": None,
+        }]
+
+
 def week_focus(db: Session, week: PayrollWeek) -> dict:
     """The weekly payroll Focus: the dues summary and what is outstanding."""
     from app.services.payroll import new_person
@@ -473,6 +498,15 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
                        "people": list(f.people),
                        "shift_status": f.shift_status},
         } for f in clock_findings)
+
+        # ⚠️ **RAISED ONLY WHERE PAYENTRY'S SPLIT DISAGREES WITH THE
+        # EXPECTATION**, never while a punch change is merely outstanding —
+        # see `computed_correction.split_findings`. Imported inside the
+        # function for the same reason `_questions_for` does it: that module
+        # imports THIS one.
+        from app.services.payroll import computed_correction
+
+        findings.extend(computed_correction.split_findings(db, week))
     except Exception:
         # A week that cannot be recalculated still has a Focus: its dues and
         # decisions are stored and readable. Reported as a flag of its own
@@ -535,6 +569,14 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         # finding that stopped firing (because somebody entered the correction)
         # must still be visible, or Tom's answer vanishes silently.
         "questions": _questions_for(db, week),
+        # ⚠️ **SUSAN'S PAYENTRY LIST — WHAT SHE CHANGES BY HAND, AND HOW IT
+        # CAME OUT.** James, 2026-12-14: *"Susan's Payentry list was always
+        # meant to say 'change these clock-outs', because that's what she does
+        # by hand today."* Outside the findings recompute on purpose: these are
+        # STORED instructions, so they must still render on a week whose
+        # findings could not be re-run — that is exactly the week somebody
+        # needs to know what they were told to do.
+        "payentry_checklist": _payentry_checklist(db, week),
         "decision_outcomes": DECISION_OUTCOMES,
     }
 

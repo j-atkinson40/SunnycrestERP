@@ -139,9 +139,47 @@ export interface WeekFocus {
     reason: string
     entered_at: string | null
   }[]
+  /** Susan's Payentry list: the clock-outs she changes by hand, and how each
+   *  came out once Payentry printed the week again. ⚠️ Served OUTSIDE the
+   *  findings recompute — these are stored instructions and must still render
+   *  on a week whose findings could not be re-run, which is exactly the week
+   *  somebody needs to know what they were told to do. */
+  payentry_checklist: PayentryChecklistItem[]
   /** The declared outcome set, served so the client renders the same words the
    *  server validates against rather than a list of its own that drifts. */
   decision_outcomes: Record<string, string>
+}
+
+/** One clock-out on Susan's Payentry list.
+ *
+ * ⚠️ `state` is the server's, not re-derived here. `outstanding` means no
+ * Employee Hours import has arrived since the change was listed; `cannot_tell`
+ * means the import it was derived from has gone, so there is no baseline —
+ * which is a different fact from "still waiting" and reads differently. */
+export interface PayentryChecklistItem {
+  id: string
+  emp_id: string | null
+  work_date: string | null
+  /** "change Tue 01 Dec clock-out 13:42 → 15:30" */
+  instruction: string | null
+  from_punch_at?: string
+  to_punch_at?: string
+  /** ⚠️ EXPECTED, never entered — what the department's rule says Payentry
+   *  should print once the clock-out is changed. */
+  expected_reg: string | null
+  expected_ot: string | null
+  /** What Payentry actually printed, once an import newer than the one this
+   *  was derived from has arrived. Null while `outstanding`. */
+  actual_reg: string | null
+  actual_ot: string | null
+  state: "outstanding" | "matches" | "differs" | "cannot_tell"
+  sentence: string
+  ot_rule?: string
+  ot_rule_status?: string
+  shift_status?: string
+  dept_code?: string | null
+  finding_key?: string
+  entered_at?: string | null
 }
 
 export interface WeekRow {
@@ -778,47 +816,60 @@ export interface HoursQuestion {
   computed_correction_absent: string | null
 }
 
-/** One person's share of a computed correction, and its working. */
-export interface ComputedPersonCorrection {
+/** One person's clock-out change, and the split expected after it.
+ *
+ * ⚠️ **NO PAY TYPE AND NO HOURS FIGURE.** James, 2026-12-14: Susan changes the
+ * clock-out in Payentry and Payentry works out regular and overtime itself. So
+ * the output is the punch change; `expected_*` is a CHECK on what Payentry then
+ * prints, never an instruction to it. */
+export interface ComputedPunchChange {
   emp_id: string
   person: string
   work_date: string
-  pay_type: string
-  /** Signed, like every correction — a delta against what the week has. */
-  hours: string
+  from_punch_at: string
+  to_punch_at: string
+  /** True when there is no clock-out to move and Susan adds one — a missed
+   *  punch. "change 13:42 to 15:30" and "add a 15:30 clock-out" are different
+   *  things to do, and a list that said the first would send her looking for a
+   *  punch that is not there. */
+  is_new_punch: boolean
+  /** "Staring: change Tue 01 Dec clock-out 13:42 → 15:30" */
+  instruction: string
+  expected_reg: string
+  expected_ot: string
+  expected_total: string
+  ot_rule: string
+  /** `from_registers` — read off the registers, unlike the shift end. */
+  ot_rule_status: string
+  dept_code: string | null
   /** The working, one sentence per line, in the order a reader checks it. */
   arithmetic: string[]
-  reason: string
   /** `default_unconfirmed` while nobody has agreed the shift times. ⚠️ Shown,
-   *  not hidden: a figure derived from a guessed shift end must not read like
-   *  one derived from an agreed one. */
+   *  not hidden: an instruction derived from a guessed shift end must not read
+   *  like one derived from an agreed one. */
   shift_status: string
-  /** Set when the corrected day crosses the daily overtime threshold.
-   *  Bridgeable does not split REG and OT1 — Payentry does — so this says so
-   *  rather than splitting it. */
-  overtime_note: string | null
 }
 
 export interface ComputedCorrection {
-  total_hours: string
-  corrections: ComputedPersonCorrection[]
-  /** People the finding named that no hours could be computed for, one reason
+  changes: ComputedPunchChange[]
+  /** People the finding named that no change could be computed for, one reason
    *  each. ⚠️ Rendered: a cluster of four where one is skipped must not look
    *  like a cluster of three. */
   skipped: { person: string; why: string }[]
 }
 
-export interface EnteredHours {
+export interface ListedPunchChanges {
   week_id: string
   question_id: string
   decision: { id: string; outcome: string; note: string }
-  corrections: {
+  punch_changes: {
     id: string
     emp_id: string
     work_date: string
-    pay_type: string
-    hours: string
-    reason: string
+    from_punch_at: string
+    to_punch_at: string
+    expected_reg: string
+    expected_ot: string
   }[]
 }
 
@@ -837,14 +888,14 @@ export async function getWeekQuestions(weekId: string) {
   return r.data
 }
 
-/** Susan's one press: enter the hours the answer implied, and decide it.
+/** Susan's one press: put the clock-out changes on her Payentry list.
  *
- * ⚠️ **SENDS NO FIGURES.** The hours are re-derived server-side from the
- * punches and the shift rule. Posting the computed numbers would make the
- * client the authority on what a man is owed. */
-export async function postEnteredHours(weekId: string, questionId: string) {
-  const r = await apiClient.post<EnteredHours>(
-    `${BASE}/weeks/${weekId}/questions/${questionId}/enter-hours`,
+ * ⚠️ **SENDS NO FIGURES.** The times are re-derived server-side from the
+ * punches and the shift rule. Posting the rendered ones would make the client
+ * the authority on what a man is owed. */
+export async function postPunchChanges(weekId: string, questionId: string) {
+  const r = await apiClient.post<ListedPunchChanges>(
+    `${BASE}/weeks/${weekId}/questions/${questionId}/punch-change`,
   )
   return r.data
 }

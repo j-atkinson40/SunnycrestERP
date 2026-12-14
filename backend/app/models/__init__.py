@@ -23,6 +23,10 @@ from app.models.payroll_hours_question import (
     STATUSES,
     PayrollHoursQuestion,
 )
+from app.models.payroll_punch_change import (
+    OT_RULE_DAILY,
+    PayrollPunchChange,
+)
 from app.models.payroll_question_grant import PayrollQuestionGrant
 from app.models.payroll_inbound import (
     ACCEPTING_OUTCOMES,
@@ -542,6 +546,8 @@ __all__ = [
     "InboundPayrollMessage",
     "PayrollInboundAddress",
     "PayrollInboundAttachment",
+    "OT_RULE_DAILY",
+    "PayrollPunchChange",
     "PayrollQuestionGrant",
     "PayrollHoursQuestion",
     "RELEASE_REASONS",

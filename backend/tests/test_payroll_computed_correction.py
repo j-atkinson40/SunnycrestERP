@@ -1,39 +1,48 @@
-"""The arithmetic behind "pay to the end of the shift", and Susan's one press.
+"""The computed correction: the clock-out to change, and what to expect after.
 
-James, 2026-12-10: *"when an answer implies arithmetic ('pay to shift end'),
-compute the proposed correction from the punches and the shift rule and offer
-Susan a one-press 'Enter these hours' with the arithmetic shown."*
+James, 2026-12-14, overruling the first build's output shape: *"when you let
+people go early, Susan changes their clock-out times in Payentry to the shift
+end, and Payentry works out regular and overtime itself. So the useful result is
+the punch change, not an hours figure on a pay type Bridgeable picks."*
 
-Six claims:
+Seven claims:
 
   (a) the set of answers that imply the arithmetic is DERIVED from the options'
       own `effect`, and holds in both directions;
   (b) `finding_key` round-trips through the parser that reads it back, and a
       key the parser cannot read proposes nothing rather than raising;
-  (c) the hours are right — hand-proven from the punch times below, for a
-      cluster of two and for a missed punch;
-  (d) one press writes a correction PER PERSON and one `corrected` decision,
-      and a second press proposes nothing because the day now totals the shift
-      end;
-  (e) every refusal says which refusal it was — no shift rule, two pay types,
-      an answer implying no arithmetic, free text, an unanswered question, an
-      approved week, a name carrying two employee numbers;
-  (f) the proposal reaches the endpoint the card actually reads.
+  (c) the instruction is right — hand-proven from the punch times below, for a
+      cluster of two and for a missed punch, which ADDS a clock-out rather than
+      moving one;
+  (d) the expectation is right, labelled expected, and taken under the one
+      overtime rule a department with a shift end can be subject to;
+  (e) one press puts a change on the list PER PERSON with one `corrected`
+      decision, and a second press is refused because it is already there;
+  (f) the later check compares against the NEWEST import only, raises a finding
+      on `differs` and on nothing else, and tells `outstanding` from
+      `cannot_tell`;
+  (g) every refusal says which refusal it was — and a day carrying two pay types
+      is NO LONGER one of them.
 
-⚠️ **THE HOURS ARE HAND-PROVEN, NOT COMPUTED BY THE CODE UNDER TEST.** Every
+⚠️ **THE FIGURES ARE HAND-PROVEN, NOT COMPUTED BY THE CODE UNDER TEST.** Every
 expected figure below is a literal with its arithmetic written beside it, from
-the punch times this file seeds. The shift is 06:30–15:30 for departments 101
-and 103 (`punch_findings.DEFAULT_SHIFT_RULES`, status `default_unconfirmed`).
+the punch times this file seeds. The shift is 06:30-15:30 for departments 101
+and 103 (`punch_findings.DEFAULT_SHIFT_RULES`, status `default_unconfirmed`) and
+those departments go to overtime after 8 hours in a day (`overtime_rules`,
+status `from_registers`).
 
     Staring  Tue  in 06:30  out 13:42   worked 7h12m = 7.20 h
                                         13:42 -> 15:30 = 1h48m = 1.80 h
                                         target 7.20 + 1.80 = 9.00 h
+                                        expect min(9.00, 8) = 8.00 REG + 1.00 OT
     Leopardi Tue  in 06:30  out 13:50   worked 7h20m = 7.3333 -> 7.33 h
                                         13:50 -> 15:30 = 1h40m = 1.6667 -> 1.67 h
                                         target 7.33 + 1.67 = 9.00 h
+                                        expect 8.00 REG + 1.00 OT
     Hunt     Wed  in 06:30  out 11:00   worked 4h30m = 4.50 h
                   in 11:30  (unpaired)  11:30 -> 15:30 = 4h00m = 4.00 h
                                         target 4.50 + 4.00 = 8.50 h
+                                        expect 8.00 REG + 0.50 OT
 
 ⚠️ **EVERY DATE IS A LITERAL.** Nothing here reads `date.today()`: 2026-12-05 is
 a Saturday, so 12-01 is the Tuesday, 12-02 the Wednesday, 12-03 the Thursday and
@@ -55,6 +64,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.main import app
+from app.models.payroll_punch_change import OT_RULE_DAILY, PayrollPunchChange
 from app.models.payroll_report import (
     PayrollHoursImport, PayrollHoursLine, PayrollPunch, PayrollWeek,
 )
@@ -162,6 +172,7 @@ def seeded():
             "week": week,
             "week_id": week.id,
             "hours_import_id": hours_import.id,
+            "punch_import_id": punch_import_row.id,
             "token": tenant_token(tenant.payroll_user_id, tenant.company_id),
             "headers": {"X-Company-Slug": tenant.slug,
                         "Authorization": f"Bearer "
@@ -177,21 +188,32 @@ def clean(seeded):
     """Hours lines, questions, corrections and decisions are PER TEST.
 
     ⚠️ The punches are the stable world and stay; everything a test writes
-    about them goes. A correction left behind would make the next test's delta
-    zero, which is a real refusal and would read as one.
+    about them goes. A punch change left behind would make the next test's
+    proposal say "already on the Payentry list", which is a real refusal and
+    would read as one.
+
+    ⚠️ **AND THE EXTRA IMPORTS A CHECKLIST TEST ADDS GO TOO**, because the
+    later check is "is there an Employee Hours import newer than the one this
+    was derived from" — a leftover newer import would move every following
+    test from `outstanding` to `differs`.
     """
     from app.database import SessionLocal
 
     tenant_id = seeded["tenant"].company_id
     db = SessionLocal()
-    tables = ("payroll_hour_corrections", "payroll_week_decisions",
-              "payroll_question_grants", "payroll_hours_questions",
-              "payroll_hours_lines")
+    tables = ("payroll_punch_changes", "payroll_hour_corrections",
+              "payroll_week_decisions", "payroll_question_grants",
+              "payroll_hours_questions", "payroll_hours_lines")
 
     def wipe():
         for table in tables:
             db.execute(text(f"DELETE FROM {table} WHERE tenant_id=:t"),
                        {"t": tenant_id})
+        db.execute(text(
+            "DELETE FROM payroll_hours_imports WHERE tenant_id=:t "
+            "AND id NOT IN (:keep_hours, :keep_punch)"),
+            {"t": tenant_id, "keep_hours": seeded["hours_import_id"],
+             "keep_punch": seeded["punch_import_id"]})
         db.commit()
 
     wipe()
@@ -269,7 +291,43 @@ def _answered_free_text(db, seeded, *, kind: str, on_date: date) -> dict:
 
 
 def _by_person(proposal) -> dict:
-    return {c.person_name: c for c in proposal.corrections}
+    return {c.person_name: c for c in proposal.changes}
+
+
+def _newer_import(db, seeded, *, lines) -> str:
+    """A LATER Employee Hours import for the week, with the lines it printed.
+
+    ⚠️ `created_at` is set explicitly and later than the seeded import's,
+    because "newer" is what the split check turns on and two rows written in
+    the same test can land on the same clock tick.
+    """
+    from datetime import timedelta
+    tenant = seeded["tenant"]
+    base = db.execute(text(
+        "SELECT created_at FROM payroll_hours_imports WHERE id=:i"),
+        {"i": seeded["hours_import_id"]}).scalar_one()
+    later = PayrollHoursImport(
+        id=str(uuid.uuid4()), tenant_id=tenant.company_id,
+        source_kind="employee_hours", file_sha256="f" * 64,
+        filename="hours-after-the-change.pdf", week_end_date=WEEK_END,
+        rows_parsed=len(lines), report={},
+        created_at=base + timedelta(hours=1))
+    db.add(later)
+    db.flush()
+    for emp_id, name, work_date, pay_type, hours in lines:
+        db.add(PayrollHoursLine(
+            id=str(uuid.uuid4()), tenant_id=tenant.company_id,
+            import_id=later.id, week_end_date=WEEK_END, emp_id=emp_id,
+            name=name, work_date=work_date, pay_type=pay_type,
+            hours=D(hours)))
+    db.commit()
+    return later.id
+
+
+def _press(client, seeded, question_id: str):
+    return client.post(
+        f"{BASE}/weeks/{seeded['week_id']}/questions/{question_id}"
+        f"/punch-change", headers=seeded["headers"])
 
 
 # ── (a) the set is derived, and holds both ways ────────────────────────────
@@ -328,24 +386,16 @@ def test_a_key_the_parser_cannot_read_yields_no_day(key):
     assert on_date is None
 
 
-# ── (c) the arithmetic ─────────────────────────────────────────────────────
+# ── (c) the instruction ───────────────────────────────────────────────────
 
 
-def test_a_cluster_of_two_proposes_one_correction_each_with_the_arithmetic(
-    clean, seeded
-):
-    """One question, two people, two corrections — hand-proven.
+def test_a_cluster_of_two_proposes_one_clock_out_change_each(clean, seeded):
+    """One question, two people, two clock-outs to change — hand-proven.
 
-        Staring  7.20 worked + 1.80 to 15:30 = 9.00; Payentry has 7.20 -> +1.80
-        Leopardi 7.33 worked + 1.67 to 15:30 = 9.00; Payentry has 7.33 -> +1.67
-        total                                                          +3.47
+        Staring  13:42 -> 15:30   7.20 + 1.80 = 9.00   expect 8.00 REG + 1.00 OT
+        Leopardi 13:50 -> 15:30   7.33 + 1.67 = 9.00   expect 8.00 REG + 1.00 OT
     """
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.20")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
-
     question = _asked_and_answered(
         db, seeded, kind="clustered_early_departure", on_date=TUE,
         option_id="let_go_early")
@@ -356,243 +406,428 @@ def test_a_cluster_of_two_proposes_one_correction_each_with_the_arithmetic(
     people = _by_person(proposal)
     assert set(people) == {"Staring", "Leopardi"}, sorted(people)
 
-    assert people["Staring"].hours == D("1.80")
-    assert people["Leopardi"].hours == D("1.67")
-    assert proposal.total_hours == D("3.47")
-
-    for correction in proposal.corrections:
-        assert correction.work_date == TUE
-        assert correction.pay_type == "REG"
-        # ⚠️ The provenance travels with the figure — the shift end is a
-        # default nobody has agreed, and the sentence Susan reads says so.
-        assert correction.shift_status == "default_unconfirmed"
-        assert "15:30 shift end" in " ".join(correction.arithmetic)
-        assert "default unconfirmed" in " ".join(correction.arithmetic)
-        assert "they were let go early" in correction.reason
-        assert len(correction.reason) <= 500
-
     staring = people["Staring"]
     assert staring.emp_id == "7001"
-    assert "13:42" in staring.arithmetic[0]
+    assert staring.work_date == TUE
+    assert staring.from_punch_at == datetime(2026, 12, 1, 13, 42)
+    assert staring.to_punch_at == datetime(2026, 12, 1, 15, 30)
+    assert staring.is_new_punch is False
+    # ⚠️ **THE OUTPUT IS AN INSTRUCTION, NOT AN HOURS FIGURE.** Nothing here
+    # names a pay type to enter against.
+    assert staring.instruction == (
+        "Staring: change Tue 01 Dec clock-out 13:42 → 15:30")
+    assert staring.shift_status == "default_unconfirmed"
+    assert "default unconfirmed" in " ".join(staring.arithmetic)
+    assert "clocked out at 13:42" in staring.arithmetic[0]
     assert "1.80 h (108 min) later" in staring.arithmetic[1]
     assert "7.20 h in completed pairs + 1.80 h" in staring.arithmetic[2]
     assert "9.00 h for the day" in staring.arithmetic[2]
-    assert "has 7.20 h REG" in staring.arithmetic[3]
+
+    assert people["Leopardi"].from_punch_at == datetime(2026, 12, 1, 13, 50)
+    assert people["Leopardi"].to_punch_at == datetime(2026, 12, 1, 15, 30)
 
 
-def test_the_corrected_day_past_eight_hours_says_so_and_does_not_split_it(
-    clean, seeded
-):
-    """9.00 h is 1.00 h past the daily threshold for department 103.
+def test_a_missed_punch_ADDS_a_clock_out_rather_than_moving_one(clean, seeded):
+    """⚠️ There is no clock-out to change — Susan enters one at the shift end.
 
-    ⚠️ The whole 1.80 h still lands on REG. Splitting REG and OT1 is Payentry's
-    job (`overtime_rules`: *"Bridgeable doesn't recalculate overtime"*), so the
-    proposal SAYS the day crosses the threshold rather than acting on it.
+    "change 13:42 to 15:30" and "add a 15:30 clock-out" are different things to
+    do in Payentry, and a list that said the first would send her looking for a
+    punch that is not there.
+
+        Hunt  4.50 worked + 4.00 from the open 11:30 punch = 8.50
+              expect 8.00 REG + 0.50 OT
     """
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.20")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
-
-    question = _asked_and_answered(
-        db, seeded, kind="clustered_early_departure", on_date=TUE,
-        option_id="sent_home")
-    proposal = computed_correction.propose(db, seeded["week"], question)
-    staring = _by_person(proposal)["Staring"]
-
-    assert staring.pay_type == "REG"
-    assert staring.overtime_note is not None
-    assert "1.00 h of the corrected 9.00 h" in staring.overtime_note
-    assert "department 103" in staring.overtime_note
-    assert "all 1.80 h are entered as REG" in staring.overtime_note
-
-
-def test_a_missed_punch_proposes_from_the_punch_that_was_never_closed(
-    clean, seeded
-):
-    """Hunt: 4.50 worked in one pair + 4.00 from the open 11:30 punch = 8.50.
-
-    Payentry has 4.50 for the day, so the correction is +4.00.
-    """
-    db = clean
-    _line(db, seeded, emp_id="7003", name="Hunt", work_date=WED,
-          pay_type="REG", hours="4.50")
-
     question = _asked_and_answered(
         db, seeded, kind="unpaired_punch", on_date=WED,
         option_id="worked_full_shift")
     proposal = computed_correction.propose(db, seeded["week"], question)
 
-    assert proposal.why_not is None, proposal.why_not
-    assert len(proposal.corrections) == 1
-    hunt = proposal.corrections[0]
+    assert len(proposal.changes) == 1
+    hunt = proposal.changes[0]
     assert hunt.person_name == "Hunt"
     assert hunt.emp_id == "7003"
-    assert hunt.work_date == WED
-    assert hunt.hours == D("4.00")
-    assert "11:30" in hunt.arithmetic[0]
-    assert "4.00 h (240 min) later" in hunt.arithmetic[1]
+    assert hunt.is_new_punch is True
+    assert hunt.from_punch_at == datetime(2026, 12, 2, 11, 30)
+    assert hunt.to_punch_at == datetime(2026, 12, 2, 15, 30)
+    assert hunt.instruction == (
+        "Hunt: add a 15:30 clock-out on Wed 02 Dec (the 11:30 punch was never "
+        "closed)")
+    assert "never clocked out" in hunt.arithmetic[0]
     assert "4.50 h in completed pairs + 4.00 h" in hunt.arithmetic[2]
     assert "8.50 h for the day" in hunt.arithmetic[2]
 
 
-def test_the_shown_figure_and_the_delta_reconcile_to_the_target_exactly(
-    clean, seeded
-):
-    """⚠️ **A SUB-HUNDREDTH PARSED FIGURE, WHICH IS THE ONLY CASE THAT BITES.**
+# ── (d) the expectation ───────────────────────────────────────────────────
 
-    `payroll_hours_lines.hours` is `Numeric(10, 4)`, so a day can arrive as
-    7.2050. Rounding only the DISPLAY would show "the week has 7.21 h" beside a
-    delta taken from 7.2050 — and 7.21 + 1.80 is 9.01, not the 9.00 target the
-    line above it states. Susan would be reading arithmetic that does not add
-    up, under a button that enters it.
 
-        worked 7.20 + 1.80 to 15:30 = 9.00 target
-        Payentry has 7.2050, shown as 7.21
-        delta 9.00 - 7.21 = 1.79          <- taken from the SHOWN figure
-        7.21 + 1.79 = 9.00                <- reconciles exactly
+@pytest.mark.parametrize("target,reg,ot", [
+    ("7.50", "7.50", "0.00"),   # under the threshold — no overtime at all
+    ("8.00", "8.00", "0.00"),   # exactly on it
+    ("8.50", "8.00", "0.50"),   # Hunt
+    ("9.00", "8.00", "1.00"),   # Staring and Leopardi — James's own example
+    ("12.25", "8.00", "4.25"),
+])
+def test_the_expected_split_is_the_daily_rule_and_nothing_else(target, reg, ot):
+    """`min(target, 8)` REG and the rest OT, for departments 101 and 103."""
+    assert computed_correction.expected_split(D(target), "103") == (D(reg), D(ot))
 
-    ⚠️ The other arithmetic tests seed exactly 7.20, which quantizes to itself —
-    so they pass under either rule and are no evidence about this one. Found by
-    break-testing them: the break "round the display only" left both green.
-    """
+
+def test_the_expectation_is_labelled_expected_in_the_words(clean, seeded):
+    """⚠️ Not only in the field name. The sentence Susan reads says "Expect",
+    and says who works the split out."""
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.2050")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
-
     question = _asked_and_answered(
         db, seeded, kind="clustered_early_departure", on_date=TUE,
         option_id="let_go_early")
-    staring = _by_person(computed_correction.propose(
-        db, seeded["week"], question))["Staring"]
+    staring = _by_person(
+        computed_correction.propose(db, seeded["week"], question))["Staring"]
 
-    assert staring.hours == D("1.79")
-    assert "has 7.21 h REG" in staring.arithmetic[3]
-    assert "9.00 h for the day" in staring.arithmetic[2]
-    # The claim in one line: what is shown, plus what is entered, is the target.
-    assert D("7.21") + staring.hours == D("9.00")
+    assert staring.expected_reg == D("8.00")
+    assert staring.expected_ot == D("1.00")
+    assert staring.expected_total == D("9.00")
+    assert staring.ot_rule == OT_RULE_DAILY
+    assert staring.ot_rule_status == "from_registers"
+    assert staring.dept_code == "103"
+    assert staring.arithmetic[3].startswith("Expect 8.00 REG + 1.00 OT")
+    assert "Payentry works the split out" in staring.arithmetic[3]
 
 
-def test_a_day_with_no_parsed_hours_at_all_enters_the_whole_target(
-    clean, seeded
-):
-    """⚠️ The commonest real case: a day that never reached Payentry's export.
+def test_the_shift_rule_departments_are_all_daily_overtime_departments():
+    """⚠️ **THE TWO SETS ARE PINNED TOGETHER, AND THE EXPECTATION DEPENDS ON IT.**
 
-    Nothing is seeded for Wednesday, so the delta is the whole 8.50 h rather
-    than a difference against a line that does not exist.
+    A shift rule exists only for 101 and 103, which are exactly
+    `DAILY_OT_DEPTS`, and that is why the weekly-over-40 branch is unreachable
+    rather than unimplemented. Add a shift rule for an office department and
+    this fails — rather than the expectation quietly taking the daily split for
+    somebody on the weekly rule.
     """
-    db = clean
-    question = _asked_and_answered(
-        db, seeded, kind="unpaired_punch", on_date=WED,
-        option_id="worked_full_shift")
-    proposal = computed_correction.propose(db, seeded["week"], question)
+    from app.services.payroll.overtime_rules import (
+        DAILY_OT_DEPTS, WEEKLY_OT_DEPTS,
+    )
+    from app.services.payroll.punch_findings import DEFAULT_SHIFT_RULES
 
-    assert len(proposal.corrections) == 1
-    hunt = proposal.corrections[0]
-    assert hunt.hours == D("8.50")
-    assert "no hours for that day" in hunt.arithmetic[3]
-    assert "enters 8.50 h as REG" in hunt.arithmetic[3]
+    with_a_shift = {d for rule in DEFAULT_SHIFT_RULES for d in rule.departments}
+    assert with_a_shift, "no department has a shift rule — this asserts nothing"
+    assert with_a_shift <= DAILY_OT_DEPTS, sorted(with_a_shift - DAILY_OT_DEPTS)
+    assert not (with_a_shift & WEEKLY_OT_DEPTS)
 
 
-# ── (d) one press, and the second press ────────────────────────────────────
+def test_a_department_on_the_weekly_rule_is_refused_rather_than_assumed():
+    """⚠️ Unreachable today, and it RAISES rather than guessing — so the day a
+    shift rule is added for 107 the failure is loud."""
+    with pytest.raises(ValueError, match="not a daily-overtime department"):
+        computed_correction.expected_split(D("9.00"), "107")
 
 
-def test_one_press_writes_a_correction_per_person_and_one_corrected_decision(
+# ── (e) one press, and the second press ───────────────────────────────────
+
+
+def test_one_press_lists_a_change_per_person_and_one_corrected_decision(
     client, clean, seeded, switch_on
 ):
     """The endpoint Susan's button posts to, end to end.
 
-    ⚠️ **THE REQUEST CARRIES NO FIGURES.** The body is empty; the hours below
+    ⚠️ **THE REQUEST CARRIES NO FIGURES.** The body is empty; the times below
     are what the server re-derived from the punches.
     """
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.20")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
     question = _asked_and_answered(
         db, seeded, kind="clustered_early_departure", on_date=TUE,
         option_id="let_go_early")
 
-    r = client.post(
-        f"{BASE}/weeks/{seeded['week_id']}/questions/{question['id']}"
-        f"/enter-hours", headers=seeded["headers"])
+    r = _press(client, seeded, question["id"])
     assert r.status_code == 201, r.text[:400]
     body = r.json()
 
     assert body["decision"]["outcome"] == "corrected"
-    assert "Staring +1.80" in body["decision"]["note"]
-    assert "Leopardi +1.67" in body["decision"]["note"]
+    assert "on the Payentry list" in body["decision"]["note"]
+    assert "change Tue 01 Dec clock-out 13:42 → 15:30" in body["decision"]["note"]
 
-    entered = {c["emp_id"]: c for c in body["corrections"]}
-    assert set(entered) == {"7001", "7002"}
-    assert entered["7001"]["hours"] == "1.8000"
-    assert entered["7002"]["hours"] == "1.6700"
-    assert all(c["work_date"] == TUE.isoformat() for c in body["corrections"])
-    assert all(c["pay_type"] == "REG" for c in body["corrections"])
+    listed = {c["emp_id"]: c for c in body["punch_changes"]}
+    assert set(listed) == {"7001", "7002"}
+    assert listed["7001"]["from_punch_at"] == "2026-12-01T13:42:00"
+    assert listed["7001"]["to_punch_at"] == "2026-12-01T15:30:00"
+    assert listed["7001"]["expected_reg"] == "8.0000"
+    assert listed["7001"]["expected_ot"] == "1.0000"
 
-    # The rows are really there, and the decision is keyed on the finding.
-    stored = db.execute(text(
-        "SELECT emp_id, hours FROM payroll_hour_corrections "
+    # ⚠️ **AND NOT ONE HOURS CORRECTION.** The whole point of the ruling: the
+    # output is the punch change, so nothing is written against a pay type.
+    corrections = db.execute(text(
+        "SELECT count(*) FROM payroll_hour_corrections WHERE tenant_id=:t"),
+        {"t": seeded["tenant"].company_id}).scalar_one()
+    assert corrections == 0
+
+    rows = db.execute(text(
+        "SELECT emp_id, work_date, expected_reg, expected_ot, ot_rule, "
+        "shift_status, derived_from_import_id FROM payroll_punch_changes "
         "WHERE tenant_id=:t AND superseded_at IS NULL ORDER BY emp_id"),
         {"t": seeded["tenant"].company_id}).all()
-    assert [(e, D(str(h))) for e, h in stored] == [
-        ("7001", D("1.8000")), ("7002", D("1.6700"))]
+    assert [r[0] for r in rows] == ["7001", "7002"]
+    assert all(r[1] == TUE for r in rows)
+    assert all(D(str(r[2])) == D("8.0000") for r in rows)
+    assert all(r[4] == OT_RULE_DAILY for r in rows)
+    assert all(r[5] == "default_unconfirmed" for r in rows)
+    # ⚠️ The load-bearing column: which import was current when she was told.
+    assert all(r[6] == seeded["hours_import_id"] for r in rows), (
+        "derived_from_import_id must name the import the expectation was "
+        "formed against, or the later split check has no baseline")
 
-    decisions = db.execute(text(
-        "SELECT finding_key, outcome FROM payroll_week_decisions "
-        "WHERE tenant_id=:t AND superseded_at IS NULL"),
-        {"t": seeded["tenant"].company_id}).all()
-    assert decisions == [(week_focus.finding_key(
-        "clustered_early_departure", on_date=TUE), "corrected")]
 
-
-def test_a_second_press_proposes_nothing_because_the_day_now_totals_the_shift_end(
+def test_a_second_press_is_refused_because_it_is_already_on_the_list(
     client, clean, seeded, switch_on
 ):
-    """⚠️ What makes one press safe to offer at all.
+    """⚠️ What makes one press safe to offer twice.
 
-    The delta is measured against parsed PLUS live corrections, so once the
-    hours are in, the same question computes zero and the button goes away. A
-    delta against the import alone would re-offer the same 1.80 h for ever.
+    The partial unique index would refuse the second row with an
+    IntegrityError; this refuses it with a sentence instead, and the card stops
+    offering the button.
     """
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.20")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
     question = _asked_and_answered(
         db, seeded, kind="clustered_early_departure", on_date=TUE,
         option_id="let_go_early")
-    url = (f"{BASE}/weeks/{seeded['week_id']}/questions/{question['id']}"
-           f"/enter-hours")
-
-    assert client.post(url, headers=seeded["headers"]).status_code == 201
+    assert _press(client, seeded, question["id"]).status_code == 201
 
     db.expire_all()
     again = computed_correction.propose(
         db, seeded["week"],
         hours_questions.one(db, tenant_id=seeded["tenant"].company_id,
                             question_id=question["id"]))
-    assert again.corrections == ()
-    assert "already totals 9.00 h" in (again.why_not or "")
-    assert "nothing to add" in (again.why_not or "")
+    assert again.changes == ()
+    assert "already on the Payentry list" in (again.why_not or "")
+    assert "13:42 → 15:30" in (again.why_not or "")
 
-    second = client.post(url, headers=seeded["headers"])
+    second = _press(client, seeded, question["id"])
     assert second.status_code == 422, second.text[:300]
-    assert "nothing to add" in second.json()["detail"]
+    assert "already on the Payentry list" in second.json()["detail"]
 
-    # ⚠️ And the refused press wrote nothing — two rows, not four.
     count = db.execute(text(
-        "SELECT count(*) FROM payroll_hour_corrections WHERE tenant_id=:t"),
+        "SELECT count(*) FROM payroll_punch_changes WHERE tenant_id=:t"),
         {"t": seeded["tenant"].company_id}).scalar_one()
-    assert count == 2
+    assert count == 2, "the refused press must write nothing"
 
 
-# ── (e) the refusals, each saying which ────────────────────────────────────
+def test_the_press_is_refused_on_an_approved_week_and_writes_nothing(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **THE CHECK MOVED, AND THAT IS WHY THIS TEST MATTERS MORE NOW.** The
+    first build inherited it from `record_correction`; this path no longer goes
+    through that function, so `apply` carries the check itself. Without this
+    test the guard would have been dropped silently in the rewrite."""
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+
+    db.execute(text("UPDATE payroll_weeks SET status='approved' WHERE id=:i"),
+               {"i": seeded["week_id"]})
+    db.commit()
+    try:
+        r = _press(client, seeded, question["id"])
+        assert r.status_code == 422, r.text[:300]
+        assert "approved" in r.json()["detail"]
+        for table in ("payroll_punch_changes", "payroll_week_decisions"):
+            n = db.execute(text(
+                f"SELECT count(*) FROM {table} WHERE tenant_id=:t"),
+                {"t": seeded["tenant"].company_id}).scalar_one()
+            assert n == 0, f"a refused press wrote into {table}"
+    finally:
+        db.execute(text("UPDATE payroll_weeks SET status='imported' "
+                        "WHERE id=:i"), {"i": seeded["week_id"]})
+        db.commit()
+
+
+# ── (f) the later check ───────────────────────────────────────────────────
+
+
+def test_a_listed_change_is_outstanding_until_a_newer_import_arrives(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **NOT `differs`, WHICH IS THE WHOLE REASON THE BASELINE IS STORED.**
+
+    Before Susan makes the change the week still holds the pre-change hours, so
+    comparing against them would report a difference on every row the moment it
+    was created.
+    """
+    db = clean
+    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
+          pay_type="REG", hours="7.20")
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    db.expire_all()
+    items = {i["emp_id"]: i for i in
+             computed_correction.checklist(db, seeded["week"])}
+    assert items["7001"]["state"] == "outstanding"
+    assert items["7001"]["actual_reg"] is None
+    assert "Waiting on Payentry" in items["7001"]["sentence"]
+    assert "Expect 8.0000 REG + 1.0000 OT" in items["7001"]["sentence"]
+    assert items["7001"]["instruction"] == (
+        "change Tue 01 Dec clock-out 13:42 → 15:30")
+
+    # ⚠️ And NO finding: an outstanding instruction is not a problem.
+    assert computed_correction.split_findings(db, seeded["week"]) == []
+
+
+def test_a_split_that_came_out_as_expected_matches_and_raises_nothing(
+    client, clean, seeded, switch_on
+):
+    """Payentry printed 8.00 REG + 1.00 OT, which is what the rule expected."""
+    db = clean
+    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
+          pay_type="REG", hours="7.20")
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    _newer_import(db, seeded, lines=[
+        ("7001", "Staring", TUE, "REG", "8.00"),
+        ("7001", "Staring", TUE, "OT1", "1.00"),
+        ("7002", "Leopardi", TUE, "REG", "8.00"),
+        ("7002", "Leopardi", TUE, "OT1", "1.00"),
+    ])
+
+    db.expire_all()
+    items = {i["emp_id"]: i for i in
+             computed_correction.checklist(db, seeded["week"])}
+    assert items["7001"]["state"] == "matches"
+    assert items["7001"]["actual_reg"] == "8.00"
+    assert items["7001"]["actual_ot"] == "1.00"
+    assert "is what the rule expected" in items["7001"]["sentence"]
+    assert computed_correction.split_findings(db, seeded["week"]) == []
+
+
+def test_a_split_that_came_out_differently_raises_one_finding(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **A FINDING ONLY HERE.** James, 2026-12-14: *"raise a finding only if
+    they differ."*
+
+    Payentry printed the whole 9.00 as REG — no overtime — which is exactly the
+    disagreement worth knowing about.
+    """
+    db = clean
+    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
+          pay_type="REG", hours="7.20")
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    _newer_import(db, seeded, lines=[
+        ("7001", "Staring", TUE, "REG", "9.00"),
+        ("7002", "Leopardi", TUE, "REG", "8.00"),
+        ("7002", "Leopardi", TUE, "OT1", "1.00"),
+    ])
+
+    db.expire_all()
+    items = {i["emp_id"]: i for i in
+             computed_correction.checklist(db, seeded["week"])}
+    assert items["7001"]["state"] == "differs"
+    assert items["7001"]["actual_reg"] == "9.00"
+    assert items["7001"]["actual_ot"] == "0.00"
+    assert items["7002"]["state"] == "matches"
+
+    findings = computed_correction.split_findings(db, seeded["week"])
+    assert len(findings) == 1, [f["key"] for f in findings]
+    finding = findings[0]
+    assert finding["code"] == computed_correction.SPLIT_DIFFERS
+    assert finding["key"] == week_focus.finding_key(
+        computed_correction.SPLIT_DIFFERS, emp_id="7001", on_date=TUE)
+    assert finding["file_number"] == "7001"
+    assert "9.00 REG + 0.00 OT" in finding["message"]
+    assert "8.0000 REG + 1.0000 OT" in finding["message"]
+    # ⚠️ Both provenances travel with it, so a reader can tell which half of
+    # the comparison is a guess.
+    assert finding["detail"]["shift_status"] == "default_unconfirmed"
+    assert finding["detail"]["ot_rule_status"] == "from_registers"
+
+
+def test_the_actual_split_is_read_from_the_newest_import_alone(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **`hours_import` ADDS ROWS RATHER THAN REPLACING THEM** — measured
+    2026-12-14, there is no delete on the `payroll_hours_lines` path.
+
+    So a sum over the WEEK's lines would read 7.20 + 8.00 = 15.20 REG against a
+    single 8.00 expectation and report a difference that is an artefact of the
+    query. The first import's 7.20 is seeded here precisely so that the wrong
+    query produces the wrong answer.
+    """
+    db = clean
+    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
+          pay_type="REG", hours="7.20")
+    question = _asked_and_answered(
+        db, seeded, kind="clustered_early_departure", on_date=TUE,
+        option_id="let_go_early")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    _newer_import(db, seeded, lines=[
+        ("7001", "Staring", TUE, "REG", "8.00"),
+        ("7001", "Staring", TUE, "OT1", "1.00"),
+    ])
+
+    db.expire_all()
+    item = next(i for i in computed_correction.checklist(db, seeded["week"])
+                if i["emp_id"] == "7001")
+    assert item["actual_reg"] == "8.00", (
+        "the week's lines summed to 15.20 — the check read more than one import")
+    assert item["state"] == "matches"
+
+
+def test_a_change_whose_baseline_import_is_gone_says_it_cannot_tell(
+    client, clean, seeded, switch_on
+):
+    """⚠️ **NULL MEANS CANNOT TELL, NEVER "A NEWER IMPORT ARRIVED".**
+
+    Treating the absence as newer would fire the split finding on every
+    orphaned row, against an actual split of 0.00 that nobody printed.
+    """
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    db.execute(text("UPDATE payroll_punch_changes SET derived_from_import_id "
+                    "= NULL WHERE tenant_id=:t"),
+               {"t": seeded["tenant"].company_id})
+    db.commit()
+    db.expire_all()
+
+    item = computed_correction.checklist(db, seeded["week"])[0]
+    assert item["state"] == "cannot_tell"
+    assert "no longer here" in item["sentence"]
+    assert computed_correction.split_findings(db, seeded["week"]) == [], (
+        "cannot_tell must not raise a finding — it is said on the list instead")
+
+
+def test_the_focus_carries_the_payentry_checklist(
+    client, clean, seeded, switch_on
+):
+    """⚠️ What Susan actually opens. Asserting `checklist` alone would leave the
+    surface unexercised."""
+    db = clean
+    question = _asked_and_answered(
+        db, seeded, kind="unpaired_punch", on_date=WED,
+        option_id="worked_full_shift")
+    assert _press(client, seeded, question["id"]).status_code == 201
+
+    r = client.get(f"{BASE}/weeks/{seeded['week_id']}/focus",
+                   headers=seeded["headers"])
+    assert r.status_code == 200, r.text[:300]
+    checklist = r.json()["payentry_checklist"]
+    assert len(checklist) == 1, checklist
+    assert checklist[0]["state"] == "outstanding"
+    assert checklist[0]["instruction"] == (
+        "change Wed 02 Dec clock-out 11:30 → 15:30")
+
+
+# ── (g) the refusals, each saying which ───────────────────────────────────
 
 
 def test_an_answer_that_implies_no_arithmetic_proposes_nothing_and_says_why(
@@ -603,7 +838,7 @@ def test_an_answer_that_implies_no_arithmetic_proposes_nothing_and_says_why(
         db, seeded, kind="unpaired_punch", on_date=WED,
         option_id="never_worked")
     proposal = computed_correction.propose(db, seeded["week"], question)
-    assert proposal.corrections == ()
+    assert proposal.changes == ()
     assert proposal.why_not == (
         "that answer does not imply any arithmetic, so there is nothing to "
         "compute")
@@ -614,7 +849,7 @@ def test_a_free_text_answer_proposes_nothing_and_says_why(clean, seeded):
     question = _answered_free_text(
         db, seeded, kind="clustered_early_departure", on_date=TUE)
     proposal = computed_correction.propose(db, seeded["week"], question)
-    assert proposal.corrections == ()
+    assert proposal.changes == ()
     assert "his own words" in (proposal.why_not or "")
 
 
@@ -633,7 +868,7 @@ def test_an_unanswered_question_proposes_nothing_and_says_why(clean, seeded):
     question = hours_questions.one(db, tenant_id=tenant.company_id,
                                    question_id=row.id)
     proposal = computed_correction.propose(db, seeded["week"], question)
-    assert proposal.corrections == ()
+    assert proposal.changes == ()
     assert proposal.why_not == "that question has not been answered"
 
 
@@ -653,7 +888,7 @@ def test_a_department_with_no_shift_rule_proposes_nothing_and_names_it(
         option_id="worked_full_shift")
     proposal = computed_correction.propose(db, seeded["week"], question)
 
-    assert proposal.corrections == ()
+    assert proposal.changes == ()
     assert len(proposal.skipped) == 1
     who, why = proposal.skipped[0]
     assert who == "Bell"
@@ -661,13 +896,17 @@ def test_a_department_with_no_shift_rule_proposes_nothing_and_names_it(
     assert "Bell — " in (proposal.why_not or "")
 
 
-def test_a_day_with_two_pay_types_refuses_rather_than_choosing_one(
-    clean, seeded
-):
-    """⚠️ Which of REG and OT1 an added hour belongs to is the overtime split.
+def test_a_day_with_two_pay_types_is_NO_LONGER_refused(clean, seeded):
+    """⚠️ **THE RULING THAT CHANGED, AND THE REASON IT CHANGED.**
 
-    Putting it on one of two would be answering that question by accident, so
-    the proposal is withheld and names both types.
+    The first build refused a day carrying both REG and OT1, because it had to
+    choose one to put an hours figure on. The output is now the punch change,
+    so there is nothing to choose: Payentry re-splits the whole day from the
+    corrected punches, and the expectation covers it.
+
+        Hunt Wed: Payentry has 4.00 REG + 0.50 OT1
+                  4.50 worked + 4.00 to the shift end = 8.50
+                  expect 8.00 REG + 0.50 OT
     """
     db = clean
     _line(db, seeded, emp_id="7003", name="Hunt", work_date=WED,
@@ -680,11 +919,12 @@ def test_a_day_with_two_pay_types_refuses_rather_than_choosing_one(
         option_id="worked_full_shift")
     proposal = computed_correction.propose(db, seeded["week"], question)
 
-    assert proposal.corrections == ()
-    who, why = proposal.skipped[0]
-    assert who == "Hunt"
-    assert "already has OT1 and REG hours" in why
-    assert "enter it by hand" in why
+    assert proposal.skipped == (), proposal.skipped
+    assert len(proposal.changes) == 1
+    hunt = proposal.changes[0]
+    assert hunt.expected_reg == D("8.00")
+    assert hunt.expected_ot == D("0.50")
+    assert hunt.to_punch_at == datetime(2026, 12, 2, 15, 30)
 
 
 def test_a_name_carrying_two_employee_numbers_is_skipped_and_others_compute(
@@ -694,7 +934,7 @@ def test_a_name_carrying_two_employee_numbers_is_skipped_and_others_compute(
 
     "Twin" has punches under 7005 and 7006. Attributing a man's hours to one of
     two numbers is the silent fuzzy match the punch ruling forbids — so Twin is
-    skipped WITH A REASON, and Staring's 9.00 h is still proposed. A cluster of
+    skipped WITH A REASON, and Staring's clock-out is still listed. A cluster of
     two where one is skipped must not render as a cluster of one.
     """
     db = clean
@@ -703,64 +943,14 @@ def test_a_name_carrying_two_employee_numbers_is_skipped_and_others_compute(
         option_id="let_go_early")
     proposal = computed_correction.propose(db, seeded["week"], question)
 
-    assert [c.person_name for c in proposal.corrections] == ["Staring"]
-    # 7.20 worked + 1.80 to the shift end, against a day with no parsed hours.
-    assert proposal.corrections[0].hours == D("9.00")
+    assert [c.person_name for c in proposal.changes] == ["Staring"]
+    assert proposal.changes[0].to_punch_at == datetime(2026, 12, 4, 15, 30)
 
     assert len(proposal.skipped) == 1
     who, why = proposal.skipped[0]
     assert who == "Twin"
     assert "carries 2 employee numbers" in why
     assert "7005, 7006" in why
-
-
-def test_the_press_is_refused_on_an_approved_week_and_writes_nothing(
-    client, clean, seeded, switch_on
-):
-    """⚠️ `record_correction` already refuses an approved week; this proves the
-    one-press path goes THROUGH it rather than around it.
-
-    ⚠️ **THE `decisions == 0` ASSERTION IS DEFENSIVE, NOT LOAD-BEARING, AND THE
-    DIFFERENCE IS MEASURED.** Break-tested 2026-12-14: recording the decision
-    BEFORE the corrections leaves this test green, because the route never
-    commits and the session is rolled back on the exception — the transaction
-    supplies the atomicity, not `apply`'s ordering. Kept anyway: it is
-    independence from a rollback this module did not choose, and it would fire
-    the day something commits mid-path. But a reader must not take it as
-    watching the ordering, because it is not.
-    """
-    db = clean
-    _line(db, seeded, emp_id="7003", name="Hunt", work_date=WED,
-          pay_type="REG", hours="4.50")
-    question = _asked_and_answered(
-        db, seeded, kind="unpaired_punch", on_date=WED,
-        option_id="worked_full_shift")
-
-    db.execute(text("UPDATE payroll_weeks SET status='approved' WHERE id=:i"),
-               {"i": seeded["week_id"]})
-    db.commit()
-    try:
-        r = client.post(
-            f"{BASE}/weeks/{seeded['week_id']}/questions/{question['id']}"
-            f"/enter-hours", headers=seeded["headers"])
-        assert r.status_code == 422, r.text[:300]
-        assert "approved" in r.json()["detail"]
-        count = db.execute(text(
-            "SELECT count(*) FROM payroll_hour_corrections WHERE tenant_id=:t"),
-            {"t": seeded["tenant"].company_id}).scalar_one()
-        assert count == 0, "a refused press must write nothing"
-        decisions = db.execute(text(
-            "SELECT count(*) FROM payroll_week_decisions WHERE tenant_id=:t"),
-            {"t": seeded["tenant"].company_id}).scalar_one()
-        assert decisions == 0, (
-            "the decision must not land without its corrections")
-    finally:
-        db.execute(text("UPDATE payroll_weeks SET status='imported' "
-                        "WHERE id=:i"), {"i": seeded["week_id"]})
-        db.commit()
-
-
-# ── (f) what the card reads ────────────────────────────────────────────────
 
 
 def test_the_questions_endpoint_carries_the_proposal_and_its_absence_reason(
@@ -771,10 +961,6 @@ def test_the_questions_endpoint_carries_the_proposal_and_its_absence_reason(
     shape this codebase calls complete machinery behind an unprovisioned
     entrance."""
     db = clean
-    _line(db, seeded, emp_id="7001", name="Staring", work_date=TUE,
-          pay_type="REG", hours="7.20")
-    _line(db, seeded, emp_id="7002", name="Leopardi", work_date=TUE,
-          pay_type="REG", hours="7.33")
     answered = _asked_and_answered(
         db, seeded, kind="clustered_early_departure", on_date=TUE,
         option_id="let_go_early")
@@ -789,13 +975,16 @@ def test_the_questions_endpoint_carries_the_proposal_and_its_absence_reason(
 
     offered = by_id[answered["id"]]
     assert offered["computed_correction_absent"] is None
-    assert offered["computed_correction"]["total_hours"] == "3.47"
-    assert len(offered["computed_correction"]["corrections"]) == 2
-    people = {c["person"]: c
-              for c in offered["computed_correction"]["corrections"]}
-    assert people["Staring"]["hours"] == "1.80"
-    assert people["Staring"]["arithmetic"], "the working is what Susan reads"
+    changes = offered["computed_correction"]["changes"]
+    assert len(changes) == 2
+    people = {c["person"]: c for c in changes}
+    assert people["Staring"]["instruction"] == (
+        "Staring: change Tue 01 Dec clock-out 13:42 → 15:30")
+    assert people["Staring"]["expected_reg"] == "8.00"
+    assert people["Staring"]["expected_ot"] == "1.00"
+    assert people["Staring"]["is_new_punch"] is False
     assert people["Staring"]["shift_status"] == "default_unconfirmed"
+    assert people["Staring"]["arithmetic"], "the working is what Susan reads"
 
     # ⚠️ Said, not left absent. "No proposal" and "the key never arrived" are
     # the same screen otherwise.

@@ -133,7 +133,7 @@ const api = vi.hoisted(() => ({
   passHoursQuestion: vi.fn(),
   getPassTargets: vi.fn(),
   getAnswererTimecard: vi.fn(),
-  postEnteredHours: vi.fn(),
+  postPunchChanges: vi.fn(),
 }))
 
 const setupApi = vi.hoisted(() => ({
@@ -821,26 +821,35 @@ function answeredQuestion(over: Record<string, unknown> = {}) {
 
 /** A proposal as the server computes it — Staring's Tuesday, hand-proven in
  *  `test_payroll_computed_correction.py`: 7.20 worked + 1.80 to the 15:30
- *  shift end = 9.00, against 7.20 already on the day. */
+ *  shift end = 9.00, so expect 8.00 REG + 1.00 OT.
+ *
+ *  ⚠️ **NO PAY TYPE AND NO HOURS DELTA.** James, 2026-12-14: Susan changes the
+ *  clock-out and Payentry works the split out. The expectation is a check on
+ *  what it then prints, never an instruction to it. */
 function proposal(over: Record<string, unknown> = {}) {
   return {
-    total_hours: "1.80",
-    corrections: [
+    changes: [
       {
         emp_id: "12008",
         person: "Staring",
         work_date: "2026-12-01",
-        pay_type: "REG",
-        hours: "1.80",
+        from_punch_at: "2026-12-01T13:42:00",
+        to_punch_at: "2026-12-01T15:30:00",
+        is_new_punch: false,
+        instruction: "Staring: change Tue 01 Dec clock-out 13:42 → 15:30",
+        expected_reg: "8.00",
+        expected_ot: "1.00",
+        expected_total: "9.00",
+        ot_rule: "daily_over_8",
+        ot_rule_status: "from_registers",
+        dept_code: "103",
         arithmetic: [
-          "Staring was left on a punch at 13:42 on Tue 01 Dec.",
+          "Staring clocked out at 13:42 on Tue 01 Dec.",
           "The 15:30 shift end is 1.80 h (108 min) later. That shift time is default unconfirmed.",
           "7.20 h in completed pairs + 1.80 h to the shift end = 9.00 h for the day.",
-          "The week has 7.20 h REG for that day, so this adds 1.80 h.",
+          "Expect 8.00 REG + 1.00 OT that day — department 103 goes to overtime after 8 hours in a day. Payentry works the split out; this is what to check it against.",
         ],
-        reason: "Tom Dalton: they were let go early — pay to the end of the shift.",
         shift_status: "default_unconfirmed",
-        overtime_note: null,
       },
     ],
     skipped: [],
@@ -961,10 +970,12 @@ describe("Tom's answer in Susan's Focus", () => {
 
   // ── the computed correction ──────────────────────────────────────────────
 
-  it("⚠️ offers the hours with the arithmetic ON SCREEN, not behind the press", async () => {
-    /* James asked for "a one-press 'Enter these hours' WITH THE ARITHMETIC
-       SHOWN". The working is what makes one press defensible, so it is
-       rendered before the press rather than in a confirmation step after it. */
+  it("⚠️ the INSTRUCTION is the headline and the arithmetic is on screen", async () => {
+    /* James asked for a one-press action "with the arithmetic shown", and on
+       2026-12-14 ruled that the action is the punch change rather than an
+       hours figure. So the headline is what Susan does in Payentry, the
+       working is above the press rather than in a confirmation after it, and
+       nothing on screen names a pay type to enter against. */
     api.getWeekQuestions.mockResolvedValue({
       week_id: WEEK_ID,
       questions: [impliesArithmetic({ computed_correction: proposal() })],
@@ -973,16 +984,23 @@ describe("Tom's answer in Susan's Focus", () => {
     renderCore()
 
     const button = await screen.findByTestId("finding-enter-hours")
-    expect(button).toHaveTextContent("Enter these hours — 1.80 h across 1 person")
+    expect(button).toHaveTextContent(
+      "Add to the Payentry list — 1 clock-out to change",
+    )
+    expect(screen.getByTestId("computed-correction-instruction"))
+      .toHaveTextContent("Staring: change Tue 01 Dec clock-out 13:42 → 15:30")
+    // ⚠️ Labelled expected in the WORDS, not only the field name.
+    expect(screen.getByTestId("computed-correction-expected"))
+      .toHaveTextContent("Expect 8.00 REG + 1.00 OT that day")
 
     const lines = screen.getAllByTestId("computed-correction-arithmetic")
     expect(lines).toHaveLength(4)
     expect(lines[1]).toHaveTextContent("The 15:30 shift end is 1.80 h (108 min) later")
-    // ⚠️ The provenance reaches the SCREEN, not just the payload. A figure
-    // derived from a shift end nobody has agreed must not read like one
-    // derived from an agreed one.
+    // ⚠️ The provenance reaches the SCREEN, not just the payload. An
+    // instruction derived from a shift end nobody has agreed must not read
+    // like one derived from an agreed one.
     expect(lines[1]).toHaveTextContent("default unconfirmed")
-    expect(lines[3]).toHaveTextContent("The week has 7.20 h REG for that day")
+    expect(lines[3]).toHaveTextContent("Payentry works the split out")
 
     // The settling path and this one are mutually exclusive on screen.
     expect(screen.queryByTestId("finding-accept-answer")).toBeNull()
@@ -997,19 +1015,23 @@ describe("Tom's answer in Susan's Focus", () => {
       questions: [impliesArithmetic({ computed_correction: proposal() })],
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
-    api.postEnteredHours.mockResolvedValue({
+    api.postPunchChanges.mockResolvedValue({
       week_id: WEEK_ID, question_id: "q-1",
-      decision: { id: "d-1", outcome: "corrected", note: "Staring +1.80" },
-      corrections: [],
+      decision: {
+        id: "d-1", outcome: "corrected",
+        note: "Tom Dalton: they were let go early — on the Payentry list: " +
+          "Staring: change Tue 01 Dec clock-out 13:42 → 15:30.",
+      },
+      punch_changes: [],
     })
     renderCore()
 
     fireEvent.click(await screen.findByTestId("finding-enter-hours"))
     await waitFor(() =>
-      expect(api.postEnteredHours).toHaveBeenCalledWith(WEEK_ID, "q-1"),
+      expect(api.postPunchChanges).toHaveBeenCalledWith(WEEK_ID, "q-1"),
     )
     // Exactly two arguments — a third would be figures travelling from here.
-    expect(api.postEnteredHours.mock.calls[0]).toHaveLength(2)
+    expect(api.postPunchChanges.mock.calls[0]).toHaveLength(2)
     // ⚠️ And the decision is NOT posted separately: the one press writes the
     // corrections and the decision in one server-side transaction, so a second
     // call from here would be a second decision on the same finding.
@@ -1045,21 +1067,26 @@ describe("Tom's answer in Susan's Focus", () => {
     expect(screen.getAllByTestId("computed-correction-person")).toHaveLength(1)
   })
 
-  it("⚠️ a day crossing the daily overtime threshold says so on screen", async () => {
-    /* Bridgeable does not split REG and OT1 — Payentry does. So the proposal
-       reports that the corrected day crosses the threshold rather than acting
-       on it, and Susan reads that before she presses. */
+  it("⚠️ a missed punch says ADD a clock-out, not change one", async () => {
+    /* There is no clock-out to move, so the instruction is different work in
+       Payentry. A list that said "change 11:30 to 15:30" would send Susan
+       looking for a punch that is not there. */
     api.getWeekQuestions.mockResolvedValue({
       week_id: WEEK_ID,
       questions: [impliesArithmetic({
+        answer_option_id: "worked_full_shift",
+        answer_label: "They worked the full shift",
         computed_correction: proposal({
-          corrections: [{
-            ...proposal().corrections[0],
-            overtime_note:
-              "1.00 h of the corrected 9.00 h fall past the 8-hour daily " +
-              "overtime threshold for department 103. Bridgeable does not " +
-              "split REG and OT1 — Payentry does — so all 1.80 h are entered " +
-              "as REG.",
+          changes: [{
+            ...proposal().changes[0],
+            is_new_punch: true,
+            from_punch_at: "2026-12-02T11:30:00",
+            to_punch_at: "2026-12-02T15:30:00",
+            instruction:
+              "Hunt: add a 15:30 clock-out on Wed 02 Dec (the 11:30 punch " +
+              "was never closed)",
+            expected_reg: "8.00",
+            expected_ot: "0.50",
           }],
         }),
       })],
@@ -1067,8 +1094,10 @@ describe("Tom's answer in Susan's Focus", () => {
     })
     renderCore()
 
-    expect(await screen.findByTestId("computed-correction-overtime"))
-      .toHaveTextContent("does not split REG and OT1")
+    expect(await screen.findByTestId("computed-correction-instruction"))
+      .toHaveTextContent("add a 15:30 clock-out on Wed 02 Dec")
+    expect(screen.getByTestId("computed-correction-expected"))
+      .toHaveTextContent("Expect 8.00 REG + 0.50 OT that day")
   })
 
   it("E enters the hours, and does nothing while focus is in a field", async () => {
@@ -1080,10 +1109,10 @@ describe("Tom's answer in Susan's Focus", () => {
       questions: [impliesArithmetic({ computed_correction: proposal() })],
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
-    api.postEnteredHours.mockResolvedValue({
+    api.postPunchChanges.mockResolvedValue({
       week_id: WEEK_ID, question_id: "q-1",
       decision: { id: "d-1", outcome: "corrected", note: "" },
-      corrections: [],
+      punch_changes: [],
     })
     renderCore()
     await screen.findByTestId("finding-enter-hours")
@@ -1091,12 +1120,12 @@ describe("Tom's answer in Susan's Focus", () => {
     const field = document.createElement("textarea")
     document.body.appendChild(field)
     fireEvent.keyDown(field, { key: "e" })
-    expect(api.postEnteredHours).not.toHaveBeenCalled()
+    expect(api.postPunchChanges).not.toHaveBeenCalled()
     field.remove()
 
     fireEvent.keyDown(window, { key: "e" })
     await waitFor(() =>
-      expect(api.postEnteredHours).toHaveBeenCalledWith(WEEK_ID, "q-1"),
+      expect(api.postPunchChanges).toHaveBeenCalledWith(WEEK_ID, "q-1"),
     )
   })
 
@@ -1116,7 +1145,83 @@ describe("Tom's answer in Susan's Focus", () => {
     await screen.findByTestId("finding-answer-needs-you")
 
     fireEvent.keyDown(window, { key: "e" })
-    expect(api.postEnteredHours).not.toHaveBeenCalled()
+    expect(api.postPunchChanges).not.toHaveBeenCalled()
+  })
+
+  // ── Susan's Payentry list ────────────────────────────────────────────────
+
+  it("⚠️ the Payentry list says CHANGE THESE CLOCK-OUTS, with the state", async () => {
+    /* James, 2026-12-14: "Susan's Payentry list was always meant to say
+       'change these clock-outs', because that's what she does by hand today."
+       The four states come from the server; re-deriving which is which here
+       would be a second copy of that judgement, on a question about whether
+       somebody was paid right. */
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [
+        {
+          id: "pc-1", emp_id: "12008", work_date: "2026-12-01",
+          instruction: "change Tue 01 Dec clock-out 13:42 → 15:30",
+          expected_reg: "8.00", expected_ot: "1.00",
+          actual_reg: null, actual_ot: null,
+          state: "outstanding",
+          sentence: "Waiting on Payentry. Expect 8.00 REG + 1.00 OT once the clock-out is changed.",
+        },
+        {
+          id: "pc-2", emp_id: "12011", work_date: "2026-12-02",
+          instruction: "change Wed 02 Dec clock-out 11:30 → 15:30",
+          expected_reg: "8.00", expected_ot: "0.50",
+          actual_reg: "8.50", actual_ot: "0.00",
+          state: "differs",
+          sentence: "Payentry printed 8.50 REG + 0.00 OT; the rule expected 8.00 REG + 0.50 OT. One of the two is wrong and it is worth knowing which.",
+        },
+      ],
+    })
+    renderCore()
+
+    const list = await screen.findByTestId("payentry-checklist")
+    expect(list).toHaveTextContent("Change these clock-outs in Payentry")
+    // ⚠️ The count names the DISAGREEMENTS when there are any — that is the
+    // half somebody has to act on today.
+    expect(list).toHaveTextContent("1 disagree")
+
+    const items = screen.getAllByTestId("payentry-checklist-item")
+    expect(items).toHaveLength(2)
+    expect(items[0]).toHaveTextContent("change Tue 01 Dec clock-out 13:42 → 15:30")
+    expect(items[0]).toHaveAttribute("data-state", "outstanding")
+    expect(items[1]).toHaveAttribute("data-state", "differs")
+    expect(items[1]).toHaveTextContent("the rule expected 8.00 REG + 0.50 OT")
+  })
+
+  it("⚠️ an empty Payentry list says so rather than rendering nothing", async () => {
+    /* "Nothing to change" and "the list failed to load" are the same screen
+       otherwise — and the failure case arrives as a `cannot_tell` row for the
+       same reason, never as an empty list. */
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, payentry_checklist: [] })
+    renderCore()
+
+    const list = await screen.findByTestId("payentry-checklist")
+    expect(list).toHaveTextContent(/Nothing to change by hand/i)
+    expect(screen.queryByTestId("payentry-checklist-item")).toBeNull()
+  })
+
+  it("⚠️ a list that could not be read renders as cannot tell, not as empty", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [{
+        id: "unavailable", emp_id: null, work_date: null, instruction: null,
+        expected_reg: null, expected_ot: null, actual_reg: null,
+        actual_ot: null, state: "cannot_tell",
+        sentence: "The Payentry list could not be read. Any clock-out changes already recorded are still stored; this is a read failure, not an empty list.",
+      }],
+    })
+    renderCore()
+
+    const item = await screen.findByTestId("payentry-checklist-item")
+    expect(item).toHaveAttribute("data-state", "cannot_tell")
+    expect(screen.getByTestId("payentry-checklist-state"))
+      .toHaveTextContent("cannot tell")
+    expect(item).toHaveTextContent(/not an empty list/i)
   })
 
   it("an OPEN question says who it is with, and offers no Ask", async () => {

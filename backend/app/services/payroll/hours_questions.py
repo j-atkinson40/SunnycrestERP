@@ -127,6 +127,10 @@ ANSWER_OPTIONS: dict[str, tuple[AnswerOption, ...]] = {
 #: omission reads as a decision. Each is about payroll arithmetic or the import
 #: itself; none is answerable from the yard.
 NO_OPTIONS_BY_DESIGN = frozenset({
+    # ⚠️ Payentry's split disagreeing with the department's rule is Susan's
+    # problem and an accountant's. A foreman cannot know which of the two is
+    # right, and a numbered answer would collect his authority for a guess.
+    "payentry_split_differs",
     "zero_hours_with_pay",
     "missing_rate",
     "ot_rate_not_one_and_a_half",

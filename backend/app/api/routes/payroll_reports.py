@@ -3053,31 +3053,36 @@ def withdraw_week_question(
     return hours_questions._shape(db, row, tenant_id=current_user.company_id)
 
 
-@router.post("/weeks/{week_id}/questions/{question_id}/enter-hours",
+@router.post("/weeks/{week_id}/questions/{question_id}/punch-change",
              status_code=201)
-def enter_computed_hours(
+def put_punch_changes_on_the_payentry_list(
     week_id: str,
     question_id: str,
     current_user: User = Depends(require_permission(PAYROLL_WRITE)),
     db: Session = Depends(get_db),
 ):
-    """Susan's one press: enter the hours the answer implied, and decide it.
+    """Susan's one press: put the clock-out changes on her list, and decide it.
+
+    James, 2026-12-14: *"The correction's output is the punch change Susan makes
+    in Payentry… Bridgeable doesn't choose a pay type."* So this writes no hours
+    at all. It records what to change, and what the department's overtime rule
+    says to expect once Payentry has worked the split out.
 
     ⚠️ **THE BODY CARRIES NO FIGURES, AND THAT IS THE POINT.** The press sends a
-    question id; the hours are re-derived here from the punches and the shift
+    question id; the times are re-derived here from the punches and the shift
     rule. A client that posted them would be trusted to have computed them, and
-    a correction that cannot be re-derived from the punches that produced it is
-    exactly what this arc's first rule forbids.
+    the one thing an instruction must be is re-derivable from the punches that
+    produced it.
 
-    ⚠️ **ONE TRANSACTION FOR THE CORRECTIONS AND THE DECISION.** A clustered
-    departure is one answer about several people, so this writes N corrections
-    and one `corrected` decision. Committing the corrections without the
-    decision would leave the finding reading unanswered on a week whose hours
-    had just been changed.
+    ⚠️ **ONE TRANSACTION FOR THE CHANGES AND THE DECISION.** A clustered
+    departure is one answer about several people, so this writes N punch changes
+    and one `corrected` decision. Committing the changes without the decision
+    would leave the finding reading unanswered on a week Susan has already been
+    given instructions for.
 
-    422 when there is nothing to enter, with the reason — a week that is already
-    approved, a day whose pay types are ambiguous, a punch that no longer
-    supports the arithmetic. The reason is the same sentence the card showed.
+    422 when there is nothing to put on the list, with the reason — an approved
+    week, a department with no shift rule, a name carrying two employee numbers,
+    a clock-out already on the list. The reason is the sentence the card showed.
     """
     company = db.query(Company).filter(Company.id == current_user.company_id).first()
     assert_payroll_data_enabled(company)
@@ -3102,15 +3107,18 @@ def enter_computed_hours(
         raise HTTPException(422, str(exc)) from exc
 
     audit_service.log_action(
-        db, current_user.company_id, "payroll_hours_entered_from_answer",
+        db, current_user.company_id, "payroll_punch_change_listed",
         "payroll_week", week.id, user_id=current_user.id,
         changes={"question_id": question_id,
                  "finding_key": question["finding_key"],
                  "decision_id": decision.id,
-                 "corrections": [
-                     {"correction_id": r.id, "emp_id": r.emp_id,
+                 "punch_changes": [
+                     {"punch_change_id": r.id, "emp_id": r.emp_id,
                       "work_date": r.work_date.isoformat(),
-                      "pay_type": r.pay_type, "hours": str(r.hours)}
+                      "from_punch_at": r.from_punch_at.isoformat(),
+                      "to_punch_at": r.to_punch_at.isoformat(),
+                      "expected_reg": str(r.expected_reg),
+                      "expected_ot": str(r.expected_ot)}
                      for r in rows]})
     db.commit()
     return {
@@ -3118,10 +3126,13 @@ def enter_computed_hours(
         "question_id": question_id,
         "decision": {"id": decision.id, "outcome": decision.outcome,
                      "note": decision.note},
-        "corrections": [
+        "punch_changes": [
             {"id": r.id, "emp_id": r.emp_id,
-             "work_date": r.work_date.isoformat(), "pay_type": r.pay_type,
-             "hours": str(r.hours), "reason": r.reason}
+             "work_date": r.work_date.isoformat(),
+             "from_punch_at": r.from_punch_at.isoformat(),
+             "to_punch_at": r.to_punch_at.isoformat(),
+             "expected_reg": str(r.expected_reg),
+             "expected_ot": str(r.expected_ot)}
             for r in rows],
     }
 
