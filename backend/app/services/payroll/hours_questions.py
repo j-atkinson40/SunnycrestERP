@@ -130,6 +130,7 @@ NO_OPTIONS_BY_DESIGN = frozenset({
     # ⚠️ Payentry's split disagreeing with the department's rule is Susan's
     # problem and an accountant's. A foreman cannot know which of the two is
     # right, and a numbered answer would collect his authority for a guess.
+    "correction_day_changed_in_reimport",
     "payentry_split_differs",
     "zero_hours_with_pay",
     "missing_rate",

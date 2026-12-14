@@ -927,3 +927,7 @@ tests/test_permissions_screen_payload.py
 # The computed correction (2026-12-14) — "pay to the end of the shift"
 # derived from the punches and the shift rule, and Susan's one press.
 tests/test_payroll_computed_correction.py
+
+# Re-importing a week counts its hours once (2026-12-14) — the supersede,
+# the corrected-day drift finding, and the readers that were doubling.
+tests/test_hours_import_supersedes.py

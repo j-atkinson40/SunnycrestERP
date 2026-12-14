@@ -785,7 +785,11 @@ def checklist(db: Session, week: PayrollWeek) -> list[dict]:
             .where(PayrollHoursImport.source_kind == "employee_hours")
         ).scalars().all()
     }
-    newest = max(imports.values(), key=lambda i: i.created_at, default=None)
+    # ⚠️ **CURRENT, NOT NEWEST.** Until 2026-12-14 "which import counts" had to
+    # be inferred from `created_at` because nothing recorded it; `r247` makes it
+    # a stored fact, and a superseded file is no longer a candidate however
+    # recently it arrived. The two agree today and the stored one is the answer.
+    newest = next((i for i in imports.values() if i.superseded_at is None), None)
     names = _person_names(db, tenant_id=week.tenant_id,
                           emp_ids={r.emp_id for r in rows})
 
