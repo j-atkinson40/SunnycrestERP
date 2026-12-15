@@ -47,11 +47,20 @@
  *      deducted nothing. The old sentence — "we calculate dues and the
  *      register shows no Union deduction" — was true and buried the finding.
  *
- * ⚠️ **(3) IS A DEFECT UPSTREAM OF THIS WALK AND IS NOT FIXED HERE.** On the
- * real week 44 the dues report totals $264.13 over 17 rows, of which $85.70 is
- * six non-members; the register deducted $193.93. This walk asserts that the
- * comparison SAYS so. Making `calculate_week` consult `is_union_member` moves
- * the figure Susan types into Payentry, so it is its own ruling.
+ * ⚠️ **(3) WAS A DEFECT UPSTREAM OF THIS WALK AND IS NOW FIXED** — ruled by
+ * James on 2026-12-15: *"Bridgeable has been charging union dues to people who
+ * aren't in the union. Fix it before week 50."* `calculate_week` now computes
+ * dues only for people who owe them, so a non-member gets no row at all. The
+ * goldens this walk asserts, all on the real week-44 data:
+ *
+ *     members-only total                                    $178.43 / 11 rows
+ *     plus Stevenson's 40 REG + 2 OT once entered          +$ 16.05
+ *                                                         = $194.48 / 12 rows
+ *     and the comparison then reads: the pennies, nothing else
+ *
+ * $194.48 is the spec's correct-rates golden from before the engine existed,
+ * so the fix lands on a figure derived by a route that does not pass through
+ * this code. The pre-fix total was $264.13 over 17 rows.
  *
  * ⚠️ **BOTH REAL FILES ARE READ IN PLACE AND NEVER COPIED INTO THE TREE.**
  * `PW_REGISTER_PDF` and `PW_HOURS_PDF` point outside it. The walk prints no
@@ -352,6 +361,38 @@ test.describe("week 44's real register, compared with what Susan approved", () =
       + `${served.incomparable.length} not comparable`,
     )
 
+    // ── the goldens, on the real data ───────────────────────────────────────
+    // ⚠️ **THE FIGURES ARE JAMES'S AND THEY WERE DERIVED OUTSIDE THIS CODE.**
+    // $178.43 is week 44's members-only total; $194.48 is the spec's
+    // correct-rates golden from before the engine existed. Asserting them
+    // here is the only place either meets the real register, the real hours
+    // and the real roster at once.
+    const detail = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/reports/weekly_dues_detail`,
+      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
+                   "X-Company-Slug": SLUG } },
+    )).json()
+    console.log(`[walk] members-only total $${detail.totals.dues} across `
+      + `${detail.totals.row_count} rows`)
+    expect(detail.totals.dues).toBe("178.43")
+    expect(detail.totals.row_count).toBe(11)
+
+    // ⚠️ **AND THE PEOPLE WHO OWE NOTHING ARE COUNTED, NOT VANISHED.** A
+    // report that silently went from 17 rows to 11 is the same failure as one
+    // that silently included six people who owe nothing.
+    const focus = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/focus`,
+      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
+                   "X-Company-Slug": SLUG } },
+    )).json()
+    console.log(`[walk] ${focus.dues.no_dues.length} of `
+      + `${focus.dues.on_the_week} on the week owe no dues`)
+    expect(focus.dues.no_dues.length).toBeGreaterThan(0)
+    expect(focus.dues.on_the_week).toBe(
+      detail.totals.row_count + focus.dues.no_dues.length)
+    await expect(page.getByTestId("owes-no-dues")).toContainText(
+      "not on the roster as a union member")
+
     // ── a workbook week is information ──────────────────────────────────────
     // ⚠️ The week is unanswered, which READS as the workbook. The real weeks
     // Susan has run so far are all this.
@@ -388,19 +429,97 @@ test.describe("week 44's real register, compared with what Susan approved", () =
         page.getByTestId(`register-gap-reason-${g.reason}`),
       ).toBeVisible()
     }
-    // ⚠️ **THE FINDING FROM THE FIRST RUN.** Six of seven were non-members and
-    // the old sentence said something else about them. Asserted as a property
-    // of the real data, not as a fixed count, because the roster can change.
-    const notMembers = served.incomparable.filter(
-      (g: { reason: string }) => g.reason === "not_a_union_member")
-    expect(notMembers.length).toBeGreaterThan(0)
-    await expect(page.getByTestId("register-match-sentence")).toContainText(
-      notMembers.length === 1
-        ? "1 is not a union member"
-        : `${notMembers.length} are not union members`,
-    )
+    // ⚠️ **THE FINDING FROM THE FIRST RUN, AND WHERE IT WENT.** Six of the
+    // seven gaps were people not in the union, reported here as members the
+    // register had failed to deduct from. They now have no dues row at all,
+    // so they are not in this comparison's population — and the fact has
+    // moved to the week's own denominator, where it belongs. Asserted in both
+    // directions, because "gone from here" and "said over there" are
+    // different claims and only the pair rules out a silent drop.
+    expect(served.incomparable.filter(
+      (g: { reason: string }) => g.reason === "not_a_union_member")).toEqual([])
+    const nonMembers = focus.dues.no_dues.filter(
+      (n: { reason: string }) => n.reason === "not_a_union_member")
+    expect(nonMembers.length).toBeGreaterThan(0)
+    console.log(`[walk] ${nonMembers.length} non-members, now excluded from `
+      + `dues rather than reported as unmatched`)
     await page.getByTestId(/^register-gap-reason-/).last().scrollIntoViewIfNeeded()
     await shotFull(page, "match-04-the-tail-and-the-gaps")
+  })
+
+  test("entering Stevenson's hours lands on the spec's correct-rates golden", async ({
+    page,
+  }) => {
+    // ⚠️ **THE SECOND GOLDEN, AND IT CLOSES THE LAST GAP.** One union member
+    // paid dues on the register and has no week line, because the Employee
+    // Hours export does not list him — the Stevenson shape, which is the
+    // finding this whole arc started from. Entering his 40 REG + 2 OT brings
+    // the week to $194.48, which is the spec's correct-rates figure derived
+    // before the engine existed, and leaves the comparison with the pennies
+    // and nothing else.
+    //
+    // The line is written directly rather than through the hours upload
+    // because the real export does not contain him — that is the point.
+    const weekId = sql(py(
+      "r = db.execute(text(\"SELECT id FROM payroll_weeks WHERE tenant_id=:c \"\n"
+      + "    \"AND week_end_date='2026-10-31'\"), {'c': C}).first()\n"
+      + "print(r[0] if r else '')"))
+
+    const before = sql(py(
+      "import json\n"
+      + "from app.models.payroll_report import PayrollWeek\n"
+      + "from app.services.payroll import register_match\n"
+      + `w = db.get(PayrollWeek, ${JSON.stringify(weekId)})\n`
+      + "m = register_match.build(db, w)\n"
+      + "print(json.dumps({'gaps': [g['emp_id'] for g in m['incomparable']]}))"))
+    const missing = JSON.parse(before).gaps
+    console.log(`[walk] gaps before entering his hours: ${missing.join(", ")}`)
+    expect(missing).toHaveLength(1)
+
+    console.log(`[walk] entered 40 REG + 2 OT: ${sql(py(
+      "import uuid\n"
+      + "from decimal import Decimal as D\n"
+      + "from app.models.payroll_report import PayrollReportEmployee, PayrollWeek, PayrollWeekLine\n"
+      + "from app.services.payroll import service\n"
+      + `w = db.get(PayrollWeek, ${JSON.stringify(weekId)})\n`
+      + `e = db.query(PayrollReportEmployee).filter(\n`
+      + "    PayrollReportEmployee.tenant_id==C,\n"
+      + `    PayrollReportEmployee.payentry_file_number==${JSON.stringify(missing[0])}).first()\n`
+      + "db.add(PayrollWeekLine(id=str(uuid.uuid4()), week_id=w.id,\n"
+      + "    employee_id=e.id, reg_hrs=D('40'), ot_hrs=D('2')))\n"
+      + "db.flush()\n"
+      + "service.calculate_week(db, w, persist=True)\n"
+      + "db.commit()\n"
+      + "print(e.payentry_file_number)"))}`)
+
+    await signIn(page, SUSAN)
+    await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await expect(page.getByTestId("register-match")).toBeVisible({
+      timeout: 60_000,
+    })
+
+    const detail = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/reports/weekly_dues_detail`,
+      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
+                   "X-Company-Slug": SLUG } },
+    )).json()
+    console.log(`[walk] after: $${detail.totals.dues} across `
+      + `${detail.totals.row_count} rows`)
+    expect(detail.totals.dues).toBe("194.48")
+    expect(detail.totals.row_count).toBe(12)
+
+    // ⚠️ **"THE PENNIES PLUS NOTHING ELSE"** — James's own test of the fix.
+    const served = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/register-match`,
+      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
+                   "X-Company-Slug": SLUG } },
+    )).json()
+    expect(served.incomparable).toEqual([])
+    expect(served.sentence).toBe(
+      "Payentry deducted the workbook's figures. 8 members differ by "
+      + "1\u201316\u00a2 ($0.55 total).")
+    await page.getByTestId("register-match-sentence").scrollIntoViewIfNeeded()
+    await shotFull(page, "match-06-the-pennies-and-nothing-else")
   })
 
   test("answering Bridgeable's list turns every difference into one decision", async ({

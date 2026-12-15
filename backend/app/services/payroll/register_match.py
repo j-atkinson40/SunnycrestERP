@@ -114,9 +114,16 @@ GROUP_FINDING_KIND = "dues_differences"
 #: member". Number-neutral phrasing fixes that without a second plural field
 #: and without the screen doing any of the wording.
 GAP_REASONS: dict[str, str] = {
+    # ⚠️ **REACHABLE ONLY ON A WEEK CALCULATED BEFORE 2026-12-15.** Since the
+    # dues-eligibility fix a non-member gets no dues row at all, so they
+    # cannot enter this comparison's population — except on a week whose
+    # stored results predate the fix, and an APPROVED week is locked against
+    # recalculation, so those results stay as they are. The branch is kept for
+    # exactly that, and says so, rather than being removed as dead.
     "not_a_union_member":
         "not on the roster as a union member, so Payentry correctly deducted "
-        "nothing — but Bridgeable calculated dues anyway",
+        "nothing — this week's figures were calculated before dues were "
+        "limited to members, and still include them",
     "member_without_deduction":
         "on the roster as a union member and charged dues by us, with no "
         "Union deduction on the register",

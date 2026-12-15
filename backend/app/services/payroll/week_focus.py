@@ -557,9 +557,23 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
     # that produced it — an answered finding would keep reappearing, or a new
     # one would never show until somebody re-imported.
     findings: list[dict] = []
+    #: ⚠️ **PEOPLE ON THE WEEK WHO OWE NO DUES, COUNTED AND SAID.** NOT a
+    #: finding — being outside the union is normal and asking about it every
+    #: week would be noise. It is reported because the opposite silence is
+    #: what let the defect live: until 2026-12-15 the dues total covered six
+    #: non-members and $85.70, and nothing on any screen stated the population
+    #: it was over. A total whose set can shrink or grow unseen is the §11
+    #: missing-denominator shape, and this is the denominator.
+    no_dues: list[dict] = []
     try:
         recomputed = payroll_service.calculate_week(db, week, persist=False)
         flags = list(recomputed.flags or ())
+        no_dues = [
+            {"emp_id": e.file_number, "person": e.display_name,
+             "reason": e.reason, "why": e.why}
+            for e in sorted(recomputed.excluded,
+                            key=lambda e: (len(e.file_number), e.file_number))
+        ]
 
         # ⚠️ **THE ROSTER MISMATCH IS NOT IN `calculate_week`, AND IT IS THE
         # FINDING THAT MATTERS MOST.**
@@ -686,6 +700,11 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             "total": dues["total_dues"],
             "members_paying": dues["members_paying"],
             "members_total": dues["members_total"],
+            # ⚠️ The denominator. `members_total` counts rows that EXIST; this
+            # counts the people the week has that deliberately produced none,
+            # so "11 of 17 on the week owe dues" is sayable.
+            "no_dues": no_dues,
+            "on_the_week": dues["members_total"] + len(no_dues),
         },
         # ⚠️ **THE NEW-PERSON QUESTION, DERIVED LIVE RATHER THAN READ FROM THE
         # IMPORT'S FINDING.** A finding is a sentence written once at import

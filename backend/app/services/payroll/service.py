@@ -11,7 +11,7 @@ restriction — the service is the boundary (the precedent and the reasoning are
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
@@ -27,6 +27,7 @@ from app.models.payroll_report import (
     PayrollWeekResult,
 )
 from app.services.payroll import reports as report_builders
+from app.services.payroll.dues_eligibility import dues_eligibility
 from app.services.payroll.column_mapping import load_mapping
 from app.services.payroll.engine import LineInputs, compute_dues
 from app.services.payroll.parsers import ExportPayload, get_parser
@@ -251,12 +252,32 @@ def import_week(
 # -------------------------------------------------------------- calculate
 
 
+@dataclass(frozen=True)
+class ExcludedFromDues:
+    """Somebody on the week who owes no dues, and why.
+
+    ⚠️ **COUNTED AND SAID, NEVER SILENTLY DROPPED.** Six of week 44's
+    seventeen people are not union members; a dues report that quietly went
+    from 17 rows to 11 is the same failure as one that quietly included six
+    people who owed nothing — a population nobody can see. See
+    `dues_eligibility`.
+    """
+
+    employee_id: str
+    file_number: str
+    display_name: str
+    reason: str
+    why: str
+
+
 @dataclass
 class CalculationResult:
     week: PayrollWeek
     rows: list[MemberDuesRow]
     flags: list[ValidationFlag]
     rule_set_id: str
+    #: People with a week line who owe no dues. Empty is a real answer.
+    excluded: list[ExcludedFromDues] = field(default_factory=list)
 
 
 def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> CalculationResult:
@@ -325,8 +346,33 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
     #: session until `add_all` below, so autoflush cannot reach them.
     pending_results: list[PayrollWeekResult] = []
 
+    excluded: list[ExcludedFromDues] = []
+
     for line in lines:
         emp = db.get(PayrollReportEmployee, line.employee_id)
+
+        # ⚠️ **DUES ONLY FOR SOMEBODY WHO OWES THEM, AND THIS GATE IS THE
+        # WHOLE FIX.** Until 2026-12-15 this loop computed dues for every week
+        # line with a rate and never asked whether the person was in the
+        # union. Measured on week 44's real data: 17 rows totalling $264.13,
+        # of which SIX people totalling $85.70 are not union members — about a
+        # third of the figure Susan types into Payentry, charged to people who
+        # owe nothing. Nothing failed; the population was wrong, and a total
+        # over the wrong set reads exactly like a total over the right one.
+        #
+        # ⚠️ NO ROW AT ALL, NOT A $0.00 ROW (James). A zero line on the sheet
+        # she retypes is a line she reads and skips every week.
+        verdict = dues_eligibility(emp, week.week_end_date)
+        if not verdict.eligible:
+            excluded.append(ExcludedFromDues(
+                employee_id=line.employee_id,
+                file_number=getattr(emp, "payentry_file_number", "?"),
+                display_name=getattr(emp, "display_name", "?"),
+                reason=verdict.reason,
+                why=verdict.why,
+            ))
+            continue
+
         rate = resolve_rate(db, line.employee_id, week.week_end_date)
         if rate is None:
             flags.append(ValidationFlag.of(
@@ -404,7 +450,8 @@ def calculate_week(db: Session, week: PayrollWeek, *, persist: bool = True) -> C
         week.calculated_at = _now()
         db.flush()
 
-    return CalculationResult(week=week, rows=rows, flags=flags, rule_set_id=rule_row.id)
+    return CalculationResult(week=week, rows=rows, flags=flags,
+                             rule_set_id=rule_row.id, excluded=excluded)
 
 
 def _resolve_initiation_fees(db: Session, week: PayrollWeek, lines) -> dict:
@@ -413,6 +460,20 @@ def _resolve_initiation_fees(db: Session, week: PayrollWeek, lines) -> dict:
     An employee owes it when `initiation_fee_due` is set AND they have no
     earlier week (strictly before this `week_end_date`) that produced non-zero
     dues. Computed for the whole set in one pass, before any write.
+
+    ⚠️ **NO ELIGIBILITY GATE HERE, AND THERE WAS ONE FOR AN HOUR.** It read
+    well — "somebody who owes no dues owes no fee either" — and a break test
+    showed it changed nothing: the caller skips an ineligible line before it
+    ever reads this dict. Worse, its comment claimed to be what makes "the $10
+    initiation on the first check after probation" work, and that is not what
+    makes it work.
+
+    ⚠️ **WHAT ACTUALLY MAKES IT WORK:** somebody on probation produces NO
+    result row at all, so their first eligible week is their first result, and
+    the `prior is None` test below charges the fee then. The rule falls out of
+    two existing parts meeting. A guard whose stated reason is not its real
+    mechanism is the §11 shape that gets believed instead of checked, so it is
+    gone rather than kept and re-documented.
     """
     out: dict[str, bool] = {}
     for line in lines:
