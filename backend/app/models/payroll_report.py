@@ -89,6 +89,18 @@ class PayrollReportEmployee(Base):
     # (CLAUDE.md §5).
     union_join_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
+    #: ⚠️ **r249. NULL DOES NOT BLOCK DUES, AND NULL IS WHAT EVERY ROW HOLDS.**
+    #: James's rule is "past probation and with a signed dues card, WHERE
+    #: RECORDED". NULL means nobody established the fact — not "still on
+    #: probation", not "never signed". Writing either onto the existing roster
+    #: would assert something nobody measured (§5), and both are plausible
+    #: values, so nothing afterwards would look wrong.
+    #:
+    #: ⚠️ Probation is tested against the week's START, not its end: "no dues
+    #: until the week AFTER probation ends". See `dues_eligibility`.
+    probation_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    dues_card_signed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+
     initiation_fee_due: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
 
     # ⚠️ Payroll 4 Phase 4. A DIFFERENT FACT from `initiation_fee_due`, not a

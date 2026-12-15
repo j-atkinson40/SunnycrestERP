@@ -128,11 +128,11 @@ PEOPLE = [
     ("E04", "40", "2",    "24.39", "36.585", True),
     # Zero hours, so zero dues and no Union line — absent and zero agree.
     ("E09", "0",  "0",    "22.34", None,     True),
-    # ⚠️ **NOT A UNION MEMBER, AND THIS IS THE ROW THE REAL REGISTER FORCED.**
-    # Bridgeable calculates dues for every week line with a rate, union or
-    # not; Payentry correctly deducts nothing. Six of week 44's seven gaps are
-    # this, and the first version of this module reported them as if the
-    # register had failed to deduct from somebody who owed.
+    # ⚠️ **NOT A UNION MEMBER, AND SINCE 2026-12-15 THEY GET NO DUES ROW AT
+    # ALL.** This row is kept because its ABSENCE is now the assertion: before
+    # the dues-eligibility fix they appeared in the comparison as a member the
+    # register had failed to deduct from, which is how the overcharge was
+    # found. `test_a_non_member_is_not_in_the_comparison_at_all` holds it.
     ("E30", "40", "0",    "20.00", None,     False),
     # A union member we calculated dues for with no deduction taken — which IS
     # the thing the sentence above was wrongly claiming about E30's kind.
@@ -502,17 +502,14 @@ def test_the_workbook_findings_state_the_cause_without_hedging(match):
 # ── the gaps, and why each one is one ────────────────────────────────────────
 
 def test_each_member_who_cannot_be_compared_says_which_reason(match):
-    """⚠️ **THREE DIFFERENT FACTS, AND THE FIRST VERSION HAD ONE SENTENCE FOR
-    ALL OF THEM.** Six of week 44's seven real gaps are people who are not
-    union members at all; reporting that as "we calculate dues and the register
-    shows no Union deduction" is true and hides the finding underneath it —
-    that Bridgeable is calculating dues for people who owe none."""
+    """⚠️ **DIFFERENT FACTS, AND THE FIRST VERSION HAD ONE SENTENCE FOR ALL OF
+    THEM.** Six of week 44's seven real gaps were people not in the union at
+    all; reporting that as "we calculate dues and the register shows no Union
+    deduction" was true and hid the finding underneath it — that Bridgeable
+    was calculating dues for people who owe none. That is now fixed upstream,
+    so only two kinds remain live here."""
     gaps = {g["emp_id"]: g for g in match["incomparable"]}
-    assert set(gaps) == {"E30", "E31", STRANGER}
-
-    assert gaps["E30"]["reason"] == "not_a_union_member"
-    assert gaps["E30"]["ours"] == OURS["E30"] == "12.40"
-    assert "Bridgeable calculated dues anyway" in gaps["E30"]["why"]
+    assert set(gaps) == {"E31", STRANGER}
 
     assert gaps["E31"]["reason"] == "member_without_deduction"
     assert gaps["E31"]["ours"] == OURS["E31"] == "9.92"
@@ -522,12 +519,72 @@ def test_each_member_who_cannot_be_compared_says_which_reason(match):
     assert gaps[STRANGER]["ours"] is None
 
 
+def test_a_non_member_is_not_in_the_comparison_at_all(match):
+    """⚠️ **THE OVERCHARGE, ASSERTED AS AN ABSENCE.**
+
+    E30 has 40 hours, a rate and no union membership. Before 2026-12-15 they
+    had a $12.40 dues row and appeared here as a member the register had
+    failed to deduct from — six people of exactly this shape, $85.70, about a
+    third of week 44's real dues figure. They now have no dues row, so they
+    are not in this comparison's population: not matched, not differing, not a
+    gap.
+    """
+    assert "E30" not in {d["emp_id"] for d in match["differing"]}
+    assert "E30" not in {g["emp_id"] for g in match["incomparable"]}
+
+
+def test_a_week_calculated_before_the_fix_still_names_its_non_members(
+    client, week_id, with_register
+):
+    """⚠️ **THE BRANCH IS NOT DEAD, AND THIS IS WHAT KEEPS IT.**
+
+    An APPROVED week is locked against recalculation, so a week approved
+    before 2026-12-15 keeps stored results that include non-members. The
+    comparison must still say what they are rather than reporting them as
+    members the register short-changed — and must say that the figures predate
+    the fix, which is the actionable part.
+    """
+    from app.database import SessionLocal
+    from app.models.payroll_report import PayrollWeekResult
+
+    db = SessionLocal()
+    try:
+        emp_id = db.execute(text(
+            "SELECT id FROM payroll_report_employees WHERE tenant_id=:t "
+            "AND payentry_file_number='E30'"), {"t": TESTCO_ID}).scalar()
+        rule_set_id = db.execute(text(
+            "SELECT id FROM payroll_rule_sets WHERE tenant_id=:t LIMIT 1"),
+            {"t": TESTCO_ID}).scalar()
+        stale = PayrollWeekResult(
+            week_id=week_id, employee_id=emp_id,
+            report_key="weekly_dues_detail",
+            values_json={"dues_wage": "800.00", "dues_hours": "40",
+                         "component_a": "11.60", "component_b": "12.92",
+                         "component_c": "0.80", "capped": "11.60",
+                         "initiation_fee": "0.00", "dues": "12.40",
+                         "binds": "a", "ot_rate_used": "30.0000",
+                         "ot_rate_derived": True},
+            rule_set_id=rule_set_id, rate_ids=[])
+        db.add(stale)
+        db.commit()
+
+        body = client.get(f"{BASE}/weeks/{week_id}/register-match").json()
+        gaps = {g["emp_id"]: g for g in body["incomparable"]}
+        assert gaps["E30"]["reason"] == "not_a_union_member"
+        assert "calculated before dues were limited to members" in gaps["E30"]["why"]
+        assert gaps["E30"]["ours"] == "12.40"
+    finally:
+        db.execute(text("DELETE FROM payroll_week_results WHERE week_id=:w "
+                        "AND employee_id=:e"), {"w": week_id, "e": emp_id})
+        db.commit()
+        db.close()
+
+
 def test_the_sentence_says_which_reason_and_how_many(match):
     """⚠️ "7 cannot be compared" is a count with no finding in it. James asked
     for the breakdown, and on week 44 the breakdown IS the finding."""
-    assert ("3 cannot be compared: 1 is not a union member, 1 is a union "
-            "member with no deduction taken, 1 paid dues and is not in the "
-            "hours file.") in match["sentence"]
+    assert ("2 cannot be compared: 1 is a union member with no deduction "
+            "taken, 1 paid dues and is not in the hours file.") in match["sentence"]
 
 
 def test_every_gap_reason_is_worded_in_exactly_one_place():

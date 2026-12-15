@@ -553,16 +553,33 @@ test("the REAL Employee Hours PDF, through the Focus, reaches the Payroll 3 pars
   //
   // ⚠️ **AND IT DOES NOT SHOW A WEEK TABLE, WHICH IS CORRECT HERE AND WAS MY
   // FIRST ASSERTION.** Dues need a pay rate, and the roster rows this walk
-  // seeds are ids with no rates — so Opas flags "no effective pay rate on or
-  // before the week end date" for each and no line is calculated. That is the
+  // seeds are ids with no rates — so no line is calculated. That is the
   // engine being right about a synthetic roster, not the import failing, and
   // asserting a table here would have been a claim about the fixture dressed
   // as a claim about the product.
+  //
+  // ⚠️ **THIS USED TO ASSERT A "no effective pay rate" FINDING, AND THAT
+  // FINDING IS CORRECTLY GONE SINCE 2026-12-15.** Dues are now computed only
+  // for union members, and the gate sits BEFORE the rate lookup — so a
+  // person who owes no dues no longer produces a missing-rate flag. The
+  // flag's own words say why that is right: *"Without a rate there is no dues
+  // wage, so this person's dues cannot be calculated at all."* Nothing is
+  // owed, so nothing could not be calculated. The ids this walk seeds carry
+  // `is_union_member=False`, so every one of them falls that way.
+  //
+  // Asserted in both directions, because an absence alone cannot tell a
+  // deliberate change from a broken findings pane.
   await page.goto("/home?focus=weekly-payroll&week_end=2026-10-31")
   await expect(
     page.getByRole("heading", { name: /Week 44/ }),
   ).toBeVisible({ timeout: 20_000 })
-  await expect(page.getByTestId("findings")).toContainText(/pay rate/i)
+  const findings = page.getByTestId("findings")
+  await expect(findings).toBeVisible()
+  // The pane IS working: the roster-mismatch finding is the one that matters
+  // and is still here.
+  await expect(findings).toContainText(/no row in this week.s export/i)
+  // And the rate finding is not, because nobody it would name owes dues.
+  await expect(findings).not.toContainText(/pay rate/i)
   await shot(page, "11-week-loaded-from-the-real-export")
 
   const weekRow = sql(

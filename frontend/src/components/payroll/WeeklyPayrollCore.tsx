@@ -417,7 +417,15 @@ export function WeeklyPayrollCore({
               openPane({
                 key: "union-dues",
                 title: `Week ${focus.week_number} dues`,
-                subtitle: `${focus.dues.members_paying} of ${focus.dues.members_total} paying`,
+                // ⚠️ Both numbers. "11 of 12 paying" says nothing about the
+                // seven people on the week who owe none — and a dues figure
+                // whose population is invisible is exactly how six
+                // non-members stayed in it.
+                subtitle:
+                  `${focus.dues.members_paying} of ${focus.dues.members_total} paying` +
+                  (focus.dues.no_dues.length > 0
+                    ? ` · ${focus.dues.no_dues.length} of ${focus.dues.on_the_week} owe none`
+                    : ""),
                 body: (
                   <UnionDuesPaneBody
                     weekId={weekId}
@@ -1333,6 +1341,31 @@ function ApproveSection({
               <span className="text-content-muted">Dues this week</span>
               <span className="text-content-strong">
                 {focus.dues.total ? `$${focus.dues.total}` : "—"}
+              </span>
+            </li>
+            {/* ⚠️ **THE POPULATION THE TOTAL IS OVER, SAID BEFORE SHE
+                APPROVES.** Until 2026-12-15 the figure above covered everybody
+                with hours and a rate, union or not — on week 44's real data
+                that was 17 people and $264.13, of which $85.70 belonged to six
+                who owe nothing. Nothing on any screen said what the total
+                covered, which is why it took a register to find it. This is
+                not a finding and needs no answer; it is the denominator. */}
+            <li
+              className="flex items-baseline justify-between gap-3"
+              data-testid="owes-no-dues"
+            >
+              <span className="text-content-muted">
+                On the week, owing no dues
+              </span>
+              <span className="text-content-strong">
+                {focus.dues.no_dues.length === 0
+                  ? "none"
+                  : `${focus.dues.no_dues.length} of ${focus.dues.on_the_week} — ` +
+                    [
+                      ...new Map(
+                        focus.dues.no_dues.map((n) => [n.reason, n.why]),
+                      ).values(),
+                    ].join("; ")}
               </span>
             </li>
           </ul>

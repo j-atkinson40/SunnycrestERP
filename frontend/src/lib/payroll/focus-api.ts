@@ -123,7 +123,24 @@ export interface WeekFocus {
   dues: {
     total: Money | null
     members_paying: number
+    /** Rows that EXIST — people the week calculated dues for. */
     members_total: number
+    /** ⚠️ **THE DENOMINATOR, AND ITS ABSENCE IS WHAT LET THE OVERCHARGE
+     *  LIVE.** `members_total` counts rows; this counts everybody the week
+     *  has. A dues total that silently covered six non-members and one that
+     *  silently covers six fewer are the same failure — a population nobody
+     *  can see. Week 44, measured: 17 rows, $264.13, of which $85.70 was six
+     *  people who owe nothing. */
+    on_the_week: number
+    /** People on the week who owe no dues, with the reason for each. NOT
+     *  findings: being outside the union is normal, and asking about it every
+     *  week would be noise. */
+    no_dues: {
+      emp_id: string
+      person: string
+      reason: string
+      why: string
+    }[]
   }
   decisions: {
     finding_key: string

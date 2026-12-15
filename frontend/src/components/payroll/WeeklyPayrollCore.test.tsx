@@ -23,7 +23,29 @@ const FOCUS = {
   check_date: "2026-11-05",
   status: "calculated",
   approved_at: null,
-  dues: { total: "193.93", members_paying: 11, members_total: 13 },
+  dues: {
+    total: "193.93",
+    members_paying: 11,
+    members_total: 13,
+    // ⚠️ Two people on the week owe no dues. The denominator, since
+    // 2026-12-15: a total whose population is invisible is how six
+    // non-members stayed inside week 44's figure.
+    on_the_week: 15,
+    no_dues: [
+      {
+        emp_id: "9100",
+        person: "Nobody, Office",
+        reason: "not_a_union_member",
+        why: "not on the roster as a union member",
+      },
+      {
+        emp_id: "9101",
+        person: "New, Hire",
+        reason: "still_on_probation",
+        why: "still on probation this week — dues start the week after it ends",
+      },
+    ],
+  },
   decisions: [],
   corrections: [],
   findings: [
@@ -1678,6 +1700,54 @@ describe("the register match", () => {
     const sentence = await screen.findByTestId("register-match-sentence")
     expect(sentence.textContent).toContain("has been imported")
     expect(screen.queryByTestId("register-match-differences")).toBeNull()
+  })
+})
+
+describe("the population the dues total is over", () => {
+  it("says how many on the week owe no dues, and why, before she approves", async () => {
+    renderCore()
+    const row = await screen.findByTestId("owes-no-dues")
+    // ⚠️ **THE DENOMINATOR.** Until 2026-12-15 the dues total covered
+    // everybody with hours and a rate, union or not — six non-members and
+    // $85.70 inside week 44's real figure — and no screen said what the total
+    // covered. That silence is why a register was needed to find it.
+    expect(row.textContent).toContain("2 of 15")
+    expect(row.textContent).toContain("not on the roster as a union member")
+    expect(row.textContent).toContain("still on probation")
+  })
+
+  it("says each reason once, however many people share it", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      dues: {
+        ...FOCUS.dues,
+        on_the_week: 17,
+        no_dues: [1, 2, 3, 4].map((i) => ({
+          emp_id: `91${i}`,
+          person: `Nobody ${i}`,
+          reason: "not_a_union_member",
+          why: "not on the roster as a union member",
+        })),
+      },
+    })
+    renderCore()
+    const row = await screen.findByTestId("owes-no-dues")
+    expect(row.textContent).toContain("4 of 17")
+    expect(
+      row.textContent!.match(/not on the roster as a union member/g),
+    ).toHaveLength(1)
+  })
+
+  it("says 'none' rather than going blank when everybody owes dues", async () => {
+    // ⚠️ A blank line and "nobody was excluded" are different facts, and the
+    // blank is the one that reads as "this was not checked".
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      dues: { ...FOCUS.dues, on_the_week: 13, no_dues: [] },
+    })
+    renderCore()
+    const row = await screen.findByTestId("owes-no-dues")
+    expect(row.textContent).toContain("none")
   })
 })
 
