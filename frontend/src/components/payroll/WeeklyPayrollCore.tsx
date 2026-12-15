@@ -44,6 +44,10 @@ import {
   type WeekFinding,
   type WeekFocus,
   getWeekFocus,
+  getRegisterMatch,
+  type RegisterMatch,
+  type RegisterMatchAnswer,
+  type RegisterMatchDifference,
   askWeekQuestion,
   getWeekQuestions,
   type PayentryChecklistItem,
@@ -620,8 +624,8 @@ export function WeeklyPayrollCore({
         />
 
         {/* ── 6. after Thursday ──────────────────────────────────────── */}
-        <RegisterSection readOnly={readOnly} busy={busy} setBusy={setBusy}
-                         onError={setError} />
+        <RegisterSection weekId={weekId} readOnly={readOnly} busy={busy}
+                         setBusy={setBusy} onError={setError} />
 
       </div>
 
@@ -1587,17 +1591,22 @@ function PayentryChecklist({
 }
 
 function RegisterSection({
+  weekId,
   readOnly,
   busy,
   setBusy,
   onError,
 }: {
+  weekId: string
   readOnly: boolean
   busy: boolean
   setBusy: (b: boolean) => void
   onError: (m: string | null) => void
 }) {
   const file = useRef<HTMLInputElement>(null)
+  // Bumped when a register lands, so the comparison below re-reads rather than
+  // showing the pre-upload answer under a "register loaded" message.
+  const [matchKey, setMatchKey] = useState(0)
   return (
     <section aria-label="The register" data-testid="register-section">
       <SectionHead title="After the checks are dated" />
@@ -1632,6 +1641,7 @@ function RegisterSection({
               setBusy(true)
               try {
                 await uploadRegister(f)
+                setMatchKey((k) => k + 1)
                 onError("Register loaded. Opas is comparing it line by line.")
               } catch (err) {
                 if (!gotNoReply(err)) {
@@ -1645,6 +1655,7 @@ function RegisterSection({
                     (log) => log.imports.some((i) => i.filename === f.name),
                   )
                   if (verdict === "landed") {
+                    setMatchKey((k) => k + 1)
                     onError("No reply reached this page, but the server DID load the register. Nothing to re-upload.")
                   } else if (verdict === "did-not-land") {
                     onError("No reply reached this page, and the register is not in the server's import log — it is safe to try again.")
@@ -1661,19 +1672,215 @@ function RegisterSection({
           </button>
         </div>
       )}
-      {/* ⚠️ The match items are NOT rendered, because nothing serves them.
-          `explain_dues_difference` and the comparison live in
-          `week_findings.py` and are not exposed by any endpoint — so the
-          "doesn't match → 1 catch up / 2 Payentry is right / 3 ask HR One"
-          answers have no data to attach to yet. Said here rather than shown
-          as an empty list that looks like "everything matched". */}
-      <p className="mt-2 text-caption text-content-muted">
-        The line-by-line comparison is not shown on this screen yet: no
-        endpoint serves it. An empty list here would read as
-        &ldquo;everything matched&rdquo;, which is not something this screen
-        can currently claim.
-      </p>
+      <RegisterMatchBody
+        weekId={weekId}
+        readOnly={readOnly}
+        reloadKey={matchKey}
+        onError={onError}
+      />
     </section>
+  )
+}
+
+/** Group in first-seen order of the key. Ordinary, and declared here rather
+ *  than reached for from a library the rest of this file does not use. */
+function groupBy<T>(items: T[], key: (t: T) => string): [string, T[]][] {
+  const out = new Map<string, T[]>()
+  for (const item of items) {
+    const k = key(item)
+    const bucket = out.get(k)
+    if (bucket) bucket.push(item)
+    else out.set(k, [item])
+  }
+  return [...out.entries()]
+}
+
+/**
+ * Our approved dues against the Union deduction on the register.
+ *
+ * ⚠️ **THIS IS THE CALLER `explain_dues_difference` DID NOT HAVE.** Until
+ * 2026-12-15 the comparison was complete, tested, and reachable only from
+ * `test_payroll_hours_followup.py`, and this section said so in a note where
+ * the figures should have been. The note is gone because the endpoint exists;
+ * if the fetch fails, THAT is said, and never as an empty list.
+ *
+ * ⚠️ **MATCHING MEMBERS ARE COUNTED, NOT LISTED.** The server serves no array
+ * of them. Eleven agreeing rows above two disagreeing ones buries the two.
+ *
+ * ⚠️ **"Doesn't match" IS THE WHOLE SENTENCE WHEN THERE IS NO CAUSE.** A
+ * difference the recompute could not reproduce exactly gets no reason — a
+ * guessed one would send Susan to change a rate that was not the problem.
+ */
+function RegisterMatchBody({
+  weekId,
+  readOnly,
+  reloadKey,
+  onError,
+}: {
+  weekId: string
+  readOnly: boolean
+  reloadKey: number
+  onError: (m: string | null) => void
+}) {
+  const [match, setMatch] = useState<RegisterMatch | null | false>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+
+  const load = useCallback(async () => {
+    try {
+      setMatch(await getRegisterMatch(weekId))
+    } catch {
+      // ⚠️ `false` is "could not be read", which is NOT "nothing differs".
+      setMatch(false)
+    }
+  }, [weekId])
+
+  useEffect(() => {
+    void load()
+  }, [load, reloadKey])
+
+  const answer = useCallback(
+    async (d: RegisterMatchDifference, a: RegisterMatchAnswer) => {
+      if (readOnly) return
+      setBusy(`${d.emp_id}:${a.id}`)
+      try {
+        await postWeekDecision(weekId, d.finding_key, a.id, a.label)
+        onError(null)
+        await load()
+      } catch (err) {
+        if (!gotNoReply(err)) {
+          onError(failureText(err))
+        } else {
+          // Same reasoning as FindingCard: no reply is not "nothing happened".
+          const verdict = await didWriteLand(
+            () => getWeekFocus(weekId),
+            (f) => f.decisions.some((x) => x.finding_key === d.finding_key),
+          )
+          if (verdict === "landed") {
+            onError("No reply reached this page, but the answer WAS recorded. Nothing to redo.")
+            await load()
+          } else if (verdict === "did-not-land") {
+            onError("No reply reached this page, and the answer is not on the server — answer it again.")
+          } else {
+            onError("No reply from the server, and the follow-up check could not reach it either. Whether the answer was recorded is unknown; do not answer again until it responds.")
+          }
+        }
+      } finally {
+        setBusy(null)
+      }
+    },
+    [readOnly, weekId, load, onError],
+  )
+
+  if (match === null) {
+    return (
+      <p className="mt-2 text-caption text-content-muted" data-testid="register-match-loading">
+        Reading the register comparison&hellip;
+      </p>
+    )
+  }
+
+  if (match === false) {
+    return (
+      <p className="mt-2 text-caption text-content-muted" data-testid="register-match-unread">
+        The comparison could not be read just now. That is not the same as
+        &ldquo;everything matched&rdquo; &mdash; nothing here has been checked.
+      </p>
+    )
+  }
+
+  return (
+    <div className="mt-3" data-testid="register-match">
+      <p
+        className="text-body-sm text-content-base"
+        data-testid="register-match-sentence"
+      >
+        <b className="font-medium text-content-strong">Opas:</b> {match.sentence}
+      </p>
+
+      {match.differing.length > 0 ? (
+        <ul className="mt-3 space-y-3" data-testid="register-match-differences">
+          {match.differing.map((d) => (
+            <li
+              key={d.emp_id}
+              data-testid={`register-difference-${d.emp_id}`}
+              className="rounded-lg border border-border-subtle bg-surface-elevated p-3"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2">
+                <span className="text-body-sm font-medium text-content-strong">
+                  {d.person}{" "}
+                  <span className="font-mono text-caption text-content-muted">
+                    {d.emp_id}
+                  </span>
+                </span>
+                <span className="font-mono text-caption text-content-base">
+                  {/* ⚠️ The difference carries its own label and its own $.
+                      Read on the week-44 walk it rendered as "ours $18.84 ·
+                      Payentry $18.68 · 0.16" — a bare number after two
+                      currency figures, which is the kind of third column a
+                      reader has to decode. */}
+                  ours ${d.ours} &middot; Payentry ${d.payentry} &middot; off
+                  by{" "}
+                  <b className="font-medium text-content-strong">
+                    ${d.difference}
+                  </b>
+                </span>
+              </div>
+              <p className="mt-1 text-caption text-content-muted">
+                {d.cause
+                  ? `${d.cause}. The register prints their overtime at $${d.workbook_ot_rate}; we used $${d.current_ot_rate}. Updating that rate would close it.`
+                  : "Doesn\u2019t match. Nothing tested reproduces the difference, so no cause is offered."}
+              </p>
+              {readOnly ? null : (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  {match.answers.map((a, i) => (
+                    <button
+                      key={a.id}
+                      type="button"
+                      title={a.effect}
+                      disabled={busy !== null}
+                      data-testid={`register-answer-${d.emp_id}-${a.id}`}
+                      className="rounded-lg border border-border-subtle bg-surface-base px-2.5 py-1 text-caption text-content-strong hover:border-border-strong disabled:opacity-50"
+                      onClick={() => void answer(d, a)}
+                    >
+                      <span className="font-mono text-content-muted">
+                        {i + 1}
+                      </span>{" "}
+                      {a.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      {/* ⚠️ **GROUPED BY REASON, AND READING THE WALK IS WHY.** Seven gaps
+          rendered as seven sentences, six of them the SAME sentence — a
+          paragraph a reader scans for the one word that differs, which is the
+          name. The reason is said once and the people are listed under it. */}
+      {match.incomparable.length > 0 ? (
+        <ul className="mt-3 space-y-2" data-testid="register-match-gaps">
+          {groupBy(match.incomparable, (g) => g.why).map(([why, people]) => (
+            <li key={why} className="text-caption text-content-muted">
+              {people.map((g, i) => (
+                <span key={g.emp_id}>
+                  {i > 0 ? ", " : null}
+                  <span
+                    className="text-content-base"
+                    data-testid={`register-gap-${g.emp_id}`}
+                  >
+                    {g.person}
+                  </span>
+                </span>
+              ))}
+              {people.length === 1 ? " \u2014 " : " \u2014 "}
+              {why}.
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
   )
 }
 

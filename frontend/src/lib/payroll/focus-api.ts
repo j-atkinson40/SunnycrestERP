@@ -1090,3 +1090,72 @@ export async function postWeeklyDuesCopy(
   }>(`${BASE}/weeks/${weekId}/weekly-dues/copies`, body)
   return r.data
 }
+
+/* ── the register match ─────────────────────────────────────────────────── */
+
+/** One member whose dues and the register's Union deduction disagree.
+ *
+ * ⚠️ `cause` is NULL unless recomputing with the workbook's printed overtime
+ * rate lands on Payentry's figure exactly. On null the screen says "doesn't
+ * match" and offers no reason — a guessed cause would send Susan to update a
+ * rate that was not the problem. */
+export interface RegisterMatchDifference {
+  emp_id: string
+  person: string
+  /** What an answer is recorded against. Built server-side by `finding_key`. */
+  finding_key: string
+  ours: Money
+  payentry: Money
+  difference: Money
+  cause: string | null
+  workbook_ot_rate: string | null
+  current_ot_rate: string | null
+}
+
+/** A member with a figure on only one side. Said, never dropped. */
+export interface RegisterMatchGap {
+  emp_id: string
+  person: string
+  ours: Money | null
+  payentry: Money | null
+  why: string
+}
+
+export interface RegisterMatchAnswer {
+  id: string
+  label: string
+  effect: string
+}
+
+/** ⚠️ **MATCHING MEMBERS ARE COUNTED, NOT LISTED.** `matched` and `compared`
+ * carry them; there is no array of them, by design — a list of eleven agreeing
+ * rows above two disagreeing ones buries the two. */
+export interface RegisterMatch {
+  week_number: number
+  week_end_date: string
+  check_date: string
+  /** False until a check dated `check_date` has been imported. An empty
+   *  comparison would read as agreement, so the state is reported as itself. */
+  imported: boolean
+  matched: number
+  compared: number
+  explained: number
+  differing: RegisterMatchDifference[]
+  incomparable: RegisterMatchGap[]
+  findings: {
+    kind: string
+    line: string
+    emp_ids: string[]
+    cause: string | null
+    finding_key: string
+  }[]
+  sentence: string
+  answers: RegisterMatchAnswer[]
+}
+
+export async function getRegisterMatch(weekId: string) {
+  const r = await apiClient.get<RegisterMatch>(
+    `${BASE}/weeks/${weekId}/register-match`,
+  )
+  return r.data
+}

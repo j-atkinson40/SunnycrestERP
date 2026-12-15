@@ -2692,6 +2692,28 @@ def get_week_focus(
     return week_focus.week_focus(db, week)
 
 
+@router.get("/weeks/{week_id}/register-match")
+def get_register_match(
+    week_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Our approved dues against the Union deduction on the register.
+
+    Reading only. `ours` comes from the stored, approved results; `payentry`
+    from the register's own `deduction`/`Union` lines. Matching members are
+    counted, not listed, and a difference carries a cause only when the
+    recompute with the workbook's printed overtime rate lands on Payentry's
+    figure exactly.
+    """
+    from app.services.payroll import register_match
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+    return register_match.build(db, week)
+
+
 @router.get("/weeks/{week_id}/panes/union-dues")
 def get_union_dues_pane(
     week_id: str,

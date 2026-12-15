@@ -100,10 +100,18 @@ const head = execFileSync("git", ["rev-parse", "HEAD"], {
   cwd: FRONTEND,
   encoding: "utf8",
 }).trim()
-const today = execFileSync("git", ["log", "-1", "--format=%cs"], {
-  cwd: FRONTEND,
-  encoding: "utf8",
-}).trim()
+/** ⚠️ **THE DAY THE WALK RAN, NOT THE DAY HEAD LANDED.** This read
+ *  `git log -1 --format=%cs`, which is the HEAD COMMIT'S date — so a walk run
+ *  on the 15th against a commit from the 14th was stamped `verified_on:
+ *  2026-12-14`. Measured and corrected 2026-12-15 while stamping the
+ *  register-match walk; the field is named for when somebody watched it pass,
+ *  and a field that reads as one thing and holds another is the dating defect
+ *  CLAUDE.md names, committed by a tool rather than by a person.
+ *
+ *  `verified_at_commit` still carries the commit, so the pairing the old
+ *  derivation was presumably reaching for is kept — it is just carried by the
+ *  field that means it. */
+const today = new Date().toISOString().slice(0, 10)
 
 const text = readFileSync(WALKS_MD, "utf8")
 const m = /<!-- walks:begin -->\s*```json\s*([\s\S]*?)```\s*<!-- walks:end -->/.exec(text)
