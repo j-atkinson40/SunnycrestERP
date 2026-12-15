@@ -30,17 +30,28 @@
  * that embellished an unexplained row would send Susan to change a rate that
  * was not the problem. That cannot be checked from inside the page.
  *
- * ⚠️ **WHAT THE FIRST GREEN RUN FOUND, 2026-12-15: 3 of 11 match, 8 differ,
- * and NONE of the 8 is explained.** That is not a failure and it is the most
- * useful thing this walk has produced. The attribution looks for the
- * workbook's stale overtime rate in the rate the register PRINTS — and over
- * the whole year register, 0 of the 773 checks printing both a Reg and an OT
- * rate print an OT rate that is anything other than exactly 1.5x the Reg rate.
- * Our own stored rates derive 1.5x too, so the two agree on every real check
- * and the explainer declines, correctly. The workbook's typed rate is in Sue's
- * workbook and nowhere in Bridgeable. `register_match`'s docstring carries the
- * measurement; a reader surprised by `explained: 0` should start there rather
- * than looking for a defect here.
+ * ⚠️ **WHAT THE FIRST GREEN RUN FOUND, AND WHAT IT CHANGED.** 2026-12-15: 3 of
+ * 11 matching, 8 differing, NONE explained, 7 not comparable. Three findings
+ * came out of reading that, and all three are what this walk now asserts.
+ *
+ *   1. **The stale-overtime attribution could never fire.** It looked for the
+ *      workbook's typed rate in the rate the register PRINTS, and over the
+ *      whole year register 0 of the 773 checks printing both a Reg and an OT
+ *      rate print anything other than exactly 1.5x. It was removed.
+ *   2. **The eight differences are 1-16c — 55c across the week** — and every
+ *      one of them is Payentry deducting the figure Sue typed. James: eight
+ *      decisions a week about pennies is the wrong shape. The week now records
+ *      where its deductions came from, and a workbook week is INFORMATION.
+ *   3. **Six of the seven gaps are not union members at all.** Bridgeable
+ *      calculates dues for every week line with a rate; the register correctly
+ *      deducted nothing. The old sentence — "we calculate dues and the
+ *      register shows no Union deduction" — was true and buried the finding.
+ *
+ * ⚠️ **(3) IS A DEFECT UPSTREAM OF THIS WALK AND IS NOT FIXED HERE.** On the
+ * real week 44 the dues report totals $264.13 over 17 rows, of which $85.70 is
+ * six non-members; the register deducted $193.93. This walk asserts that the
+ * comparison SAYS so. Making `calculate_week` consult `is_union_member` moves
+ * the figure Susan types into Payentry, so it is its own ruling.
  *
  * ⚠️ **BOTH REAL FILES ARE READ IN PLACE AND NEVER COPIED INTO THE TREE.**
  * `PW_REGISTER_PDF` and `PW_HOURS_PDF` point outside it. The walk prints no
@@ -52,7 +63,14 @@
  * Run it with both servers up, after the seed:
  *
  *   SECRET_KEY=… DATABASE_URL=…note5a_clean python scripts/seed_week44_walkthrough.py
- *   uvicorn app.main:app --port 8000
+ *   uvicorn app.main:app --port 8000 --reload
+ *
+ * ⚠️ **`--reload`, AND THE FIRST RUN WITHOUT IT COST A SCREENSHOT.** A server
+ * started before a service change serves the old words; the walk went GREEN
+ * against it, because every assertion compares the screen to what that same
+ * server said. Only reading the screenshot showed the stale sentence. A walk
+ * cannot detect this — the server is its only source of truth — so the
+ * instruction is here rather than in an assertion.
  *   npx vite --port 5199
  *   PW_BASE_URL=http://localhost:5199 \
  *     PW_REGISTER_PDF=~/Downloads/Sunnycrest_Payroll_Register_2025-11-09_to_2026-11-09.pdf \
@@ -209,19 +227,6 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     console.log(`[walk] stored rates: ${rateRows}`)
     expect(Number(rateRows)).toBeGreaterThan(4)   // more than the seed's four
 
-    // ⚠️ **UNION MEMBERSHIP IS A ROSTER FACT THE REGISTER ESTABLISHES.** Who
-    // pays dues is who the register deducted them from; setting it from the
-    // register is what the tenant does on the roster card, and without it the
-    // comparison would be over a roster that says nobody is a member.
-    console.log(`[walk] union members: ${sql(py(
-      "n = db.execute(text(\"UPDATE payroll_report_employees SET \"\n"
-      + "    \"is_union_member = true WHERE tenant_id = :c AND \"\n"
-      + "    \"payentry_file_number IN (SELECT DISTINCT c.emp_id FROM \"\n"
-      + "    \"payroll_check_lines l JOIN payroll_checks c ON c.id = l.check_id \"\n"
-      + "    \"WHERE c.tenant_id = :c AND l.kind = 'deduction' AND \"\n"
-      + "    \"l.code = 'Union')\"), {'c': C}).rowcount\n"
-      + "db.commit()\n"
-      + "print(n)"))}`)
 
     // ⚠️ **THE SEED'S OWN SYNTHETIC CHECKS ARE REMOVED, AND THAT IS A CHOICE
     // THIS WALK STATES.** `seed_week44_walkthrough` writes its four invented
@@ -240,6 +245,29 @@ test.describe("week 44's real register, compared with what Susan approved", () =
       + "    db.execute(text('DELETE FROM payroll_checks WHERE id = ANY(:i)'), {'i': ids})\n"
       + "db.commit()\n"
       + "print(f'{len(ids)} synthetic check(s)')"))}`)
+
+    // ⚠️ **AFTER the seed's own checks are gone, and THE ORDER WAS WRONG
+    // ON THE FIRST RUN.** Computed before the delete, this counted the
+    // seed's three synthetic union people too — so the walk reported 16
+    // members where the real register has 13, and three roster rows were
+    // left marked union with no check behind them, landing in the
+    // comparison as gaps the data does not contain. A setup step that
+    // reads state another setup step is about to delete is measuring a
+    // world that will not exist.
+    //
+    // ⚠️ **UNION MEMBERSHIP IS A ROSTER FACT THE REGISTER ESTABLISHES.** Who
+    // pays dues is who the register deducted them from; setting it from the
+    // register is what the tenant does on the roster card, and without it the
+    // comparison would be over a roster that says nobody is a member.
+    console.log(`[walk] union members: ${sql(py(
+      "n = db.execute(text(\"UPDATE payroll_report_employees SET \"\n"
+      + "    \"is_union_member = true WHERE tenant_id = :c AND \"\n"
+      + "    \"payentry_file_number IN (SELECT DISTINCT c.emp_id FROM \"\n"
+      + "    \"payroll_check_lines l JOIN payroll_checks c ON c.id = l.check_id \"\n"
+      + "    \"WHERE c.tenant_id = :c AND l.kind = 'deduction' AND \"\n"
+      + "    \"l.code = 'Union')\"), {'c': C}).rowcount\n"
+      + "db.commit()\n"
+      + "print(n)"))}`)
   })
 
   test("the real hours go into week 44 and the week calculates", async ({ page }) => {
@@ -300,13 +328,9 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     // none of the comparison on it. A screenshot nobody can read the subject
     // in is the walk reporting green on an instrument that photographed the
     // wrong thing.
-    // ⚠️ Two shots, because the Focus scrolls inside a fixed frame and no one
-    // position shows both halves: the sentence (which carries the counts) and
-    // the rows (which carry the figures and the answers).
     await page.getByTestId("register-match-sentence").scrollIntoViewIfNeeded()
-    await shotFull(page, "match-03-the-comparison")
+    await shotFull(page, "match-03-a-workbook-week")
 
-    // ── what the server says ────────────────────────────────────────────────
     const weekId = sql(py(
       "r = db.execute(text(\"SELECT id FROM payroll_weeks WHERE tenant_id=:c \"\n"
       + "    \"AND week_end_date='2026-10-31'\"), {'c': C}).first()\n"
@@ -323,46 +347,114 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     expect(served.imported).toBe(true)
     expect(served.matched).toBeGreaterThan(0)
     console.log(
-      `[walk] ${served.matched} of ${served.compared} match, `
-      + `${served.differing.length} differ (${served.explained} explained), `
+      `[walk] ${served.mode}: ${served.matched} of ${served.compared} match, `
+      + `${served.differing.length} differ, `
       + `${served.incomparable.length} not comparable`,
     )
 
-    // ── and the screen says the same ────────────────────────────────────────
+    // ── a workbook week is information ──────────────────────────────────────
+    // ⚠️ The week is unanswered, which READS as the workbook. The real weeks
+    // Susan has run so far are all this.
+    expect(served.dues_source).toBe("workbook")
+    expect(served.dues_source_answered).toBe(false)
+    expect(served.mode).toBe("information")
+    expect(served.answers).toEqual([])
+    expect(served.group).toBeNull()
     await expect(page.getByTestId("register-match-sentence")).toContainText(
-      `${served.matched} of ${served.compared}`,
+      "Payentry deducted the workbook's figures",
     )
+    await expect(page.getByTestId("register-match-group")).toHaveCount(0)
+    expect(await page.getByTestId(/^register-group-answer-/).count()).toBe(0)
+    expect(await page.getByTestId(/^register-answer-/).count()).toBe(0)
+
+    // ── and the screen says what the server said ────────────────────────────
     const rows = await page.getByTestId(/^register-difference-/).all()
     expect(rows).toHaveLength(served.differing.length)
-
     for (const d of served.differing) {
       const row = page.getByTestId(`register-difference-${d.emp_id}`)
       await expect(row).toBeVisible()
       await expect(row).toContainText(d.difference)
-      if (d.cause) {
-        // The cause the server established, and the two rates behind it.
-        await expect(row).toContainText(d.cause)
-        await expect(row).toContainText(d.workbook_ot_rate)
-        await expect(row).toContainText(d.current_ot_rate)
-      } else {
-        // ⚠️ **THE ASSERTION THIS WALK IS FOR.** An unexplained difference says
-        // it does not match and names no rate. A screen that filled the gap in
-        // would be sending Susan to change a rate nothing implicated.
-        await expect(row).toContainText(/doesn.t match/i)
-        if (d.current_ot_rate) {
-          await expect(row).not.toContainText(d.current_ot_rate)
-        }
-      }
+      // ⚠️ The cause is DECLARED on a workbook week — it comes from the week's
+      // own answer, not from a recompute — so the row states it flatly.
+      expect(d.cause).toBeTruthy()
+      await expect(row).toContainText(d.cause)
+      await expect(row).not.toContainText("Most likely")
     }
 
-    // Every member the server could not compare is on the screen, said.
+    // ── the gaps, each with the reason that is actually true of it ──────────
     for (const g of served.incomparable) {
       await expect(page.getByTestId(`register-gap-${g.emp_id}`)).toBeVisible()
+      await expect(
+        page.getByTestId(`register-gap-reason-${g.reason}`),
+      ).toBeVisible()
     }
-
-    // The tail of the list: the last difference and the members that could not
-    // be compared, which the first shot cannot reach.
-    await page.getByTestId(/^register-gap-/).last().scrollIntoViewIfNeeded()
+    // ⚠️ **THE FINDING FROM THE FIRST RUN.** Six of seven were non-members and
+    // the old sentence said something else about them. Asserted as a property
+    // of the real data, not as a fixed count, because the roster can change.
+    const notMembers = served.incomparable.filter(
+      (g: { reason: string }) => g.reason === "not_a_union_member")
+    expect(notMembers.length).toBeGreaterThan(0)
+    await expect(page.getByTestId("register-match-sentence")).toContainText(
+      notMembers.length === 1
+        ? "1 is not a union member"
+        : `${notMembers.length} are not union members`,
+    )
+    await page.getByTestId(/^register-gap-reason-/).last().scrollIntoViewIfNeeded()
     await shotFull(page, "match-04-the-tail-and-the-gaps")
+  })
+
+  test("answering Bridgeable's list turns every difference into one decision", async ({
+    page,
+  }) => {
+    // ⚠️ **THE SWITCH-OVER, ON REAL DATA.** Written straight to the row rather
+    // than through the approve screen because this week is deliberately left
+    // unapproved — approval is a one-way lock and the walk above has to be
+    // able to re-read it. What the approve screen does with the answer is held
+    // by the component tests and by
+    // `test_payroll_register_match.py::test_the_answer_is_recorded_when_the_week_is_approved`.
+    console.log(`[walk] switched to Bridgeable's list: ${sql(py(
+      "n = db.execute(text(\"UPDATE payroll_weeks SET \"\n"
+      + "    \"dues_source='bridgeable_list' WHERE tenant_id=:c AND \"\n"
+      + "    \"week_end_date='2026-10-31'\"), {'c': C}).rowcount\n"
+      + "db.commit()\n"
+      + "print(f'{n} week')"))}`)
+
+    try {
+      await signIn(page, SUSAN)
+      await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+      await expect(page.getByTestId("register-match")).toBeVisible({
+        timeout: 60_000,
+      })
+
+      const group = page.getByTestId("register-match-group")
+      await group.scrollIntoViewIfNeeded()
+      await expect(group).toBeVisible()
+      await expect(group).toContainText("don't match what you approved")
+      await shotFull(page, "match-05-a-bridgeable-week")
+
+      // One decision for the week, with the three answers on it.
+      for (const id of ["catch_up", "payentry_is_right", "ask_hr_one"]) {
+        await expect(page.getByTestId(`register-group-answer-${id}`)).toBeVisible()
+      }
+
+      // ⚠️ **AND A PER-MEMBER OVERRIDE UNDERNEATH** — "plus per-member override
+      // if she wants", James. Keyed on the member, not on the week.
+      const first = await page.getByTestId(/^register-difference-/).first()
+      const empId = (await first.getAttribute("data-testid"))!
+        .replace("register-difference-", "")
+      await expect(
+        page.getByTestId(`register-answer-${empId}-catch_up`),
+      ).toBeVisible()
+
+      // The declared cause is gone: Payentry deducted what she approved.
+      await expect(first).toContainText("this is a real difference")
+      await expect(first).not.toContainText("typed from the workbook")
+    } finally {
+      sql(py(
+        "db.execute(text(\"UPDATE payroll_weeks SET dues_source=NULL \"\n"
+        + "    \"WHERE tenant_id=:c AND week_end_date='2026-10-31'\"), {'c': C})\n"
+        + "db.commit()\n"
+        + "print('restored')"))
+    }
   })
 })

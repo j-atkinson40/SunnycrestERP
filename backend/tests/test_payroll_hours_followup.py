@@ -290,32 +290,72 @@ def test_a_dues_difference_line_carries_both_figures():
     assert "18.84" in out[0].line and "18.68" in out[0].line and "0.16" in out[0].line
 
 
-def test_an_untested_cause_is_called_unexplained():
-    """⚠️ A cause is named only when it has been tested.
+def test_no_cause_says_so_without_reciting_hypotheses():
+    """⚠️ **THE OLD TAIL NAMED THE HYPOTHESES AND WENT STALE WITHOUT FAILING.**
 
-    Two were tested against week 44 and disproved; the line says so rather
-    than offering the most plausible-sounding story.
+    It read "Unexplained — the pre-raise rate and the register's own wage and
+    hours were both tested and ruled out", from an investigation that closed
+    on 2026-11-10. The third hypothesis, the workbook's stale overtime rate,
+    was removed on 2026-12-15 when its input turned out not to exist in
+    Bridgeable — and nothing in the tree would have failed if that sentence
+    had gone on listing two of three forever.
+
+    The default now says only that no cause is established. The caller that
+    knows what the week is supplies its own words.
     """
-    out = dues_difference_findings([("3", D("18.84"), D("18.68"), None)], names={})
-    assert "Unexplained" in out[0].line
-    assert "pre-raise" in out[0].line
+    out = dues_difference_findings(
+        [("3", D("18.84"), D("18.68"), None)], names={"3": "Skutt"})
+    assert out[0].line.endswith("No cause has been established for this one.")
+    assert "pre-raise" not in out[0].line
     assert out[0].cause is None
 
 
-def test_a_tested_cause_is_stated():
+def test_the_caller_supplies_the_tail_when_it_knows_better():
+    """`register_match` passes a Bridgeable week's own sentence."""
     out = dues_difference_findings(
-        [("5", D("13.39"), D("23.39"), "an initiation fee")], names={})
-    assert "Most likely an initiation fee" in out[0].line
-    assert out[0].cause == "an initiation fee"
+        [("3", D("18.84"), D("18.68"), None)], names={"3": "Skutt"},
+        no_cause_tail="Payentry deducted what you approved, so this is a real difference.")
+    assert out[0].line.endswith(
+        "Payentry deducted what you approved, so this is a real difference.")
 
 
-# ── why the dues differ: settled 2026-11-10 ──────────────────────────────────
+def test_a_cause_is_rendered_verbatim_as_a_clause():
+    """⚠️ **A COMPLETE CLAUSE, NOT A NOUN PHRASE THIS FUNCTION DRESSES UP.**
+
+    The old template wrote "Most likely {cause}", which forced every caller to
+    phrase its cause as something that could follow those two words. The
+    week's declared dues source does not: "Payentry deducted the figures typed
+    from the workbook" is not a guess and must not be hedged into one.
+    """
+    out = dues_difference_findings(
+        [("3", D("18.84"), D("18.68"),
+          "Payentry deducted the figures typed from the workbook")],
+        names={"3": "Skutt"})
+    assert out[0].line.endswith(
+        "Payentry deducted the figures typed from the workbook.")
+    assert "Most likely" not in out[0].line
+
+
+# ── why the dues differ: settled 2026-11-10, machinery removed 2026-12-15 ───
 #
 # ⚠️ **PAYENTRY DOES NOT CALCULATE DUES. IT DEDUCTS WHAT THE ACCOUNTANT TYPES
 # IN FROM HER WORKBOOK.** That one fact explains all eight differences, and it
 # is why the first two hypotheses failed: both assumed Payentry was computing
 # something. The tests below need no real file, because the workbook's week-44
 # figures are already in the repository as the spec's golden table.
+#
+# ⚠️ **THE ARITHMETIC IS KEPT AND THE ATTRIBUTION CODE IS GONE.**
+# `explain_dues_difference` applied this mechanism by re-running our formula
+# with the workbook's typed overtime rate. That rate does not exist in
+# Bridgeable: measured over the real year register on 2026-12-15, 0 of the 773
+# checks printing both a Reg and an OT rate print an OT rate that is not
+# exactly 1.5x the Reg rate. So the function declined on every real call and
+# always would have, and James ruled it removed.
+#
+# These two tests remain because THE FACT REMAINS TRUE and is the reason a
+# workbook week's differences are information rather than decisions. They now
+# prove it from the golden table and the engine directly, which is where the
+# evidence always was.
 
 
 def test_the_workbook_golden_explains_skutts_dues():
@@ -328,13 +368,14 @@ def test_the_workbook_golden_explains_skutts_dues():
     So the workbook pays his regular hours at the new rate and his overtime at
     the old one, and its dues figure is 18.68. Payentry deducted 18.68. We
     calculate 18.84. The difference is the stale rate and nothing else.
+
+    ⚠️ This used to end by feeding the figures to `explain_dues_difference`
+    and asserting it claimed the cause. The assertion that mattered was never
+    that one — it is the two recomputes below, which are what make the claim
+    true. The function is gone; the evidence is not.
     """
     from app.services.payroll.engine import LineInputs, compute_dues
     from app.services.payroll.rules import DEFAULT_RULES
-    from app.services.payroll.week_findings import (
-        TYPED_FROM_WORKBOOK,
-        explain_dues_difference,
-    )
     from tests.test_payroll_dues_golden import GOLDEN
 
     row = next(r for r in GOLDEN if r[0] == "E02")
@@ -350,16 +391,11 @@ def test_the_workbook_golden_explains_skutts_dues():
     def recompute(ot_rate):
         return compute_dues(line, reg_rate, ot_rate, DEFAULT_RULES).dues
 
-    ours = recompute(current_ot)
-    assert ours == D("18.84")
+    # Ours, at the rate a NULL `ot_rate` derives.
+    assert recompute(current_ot) == D("18.84")
+    # The workbook's, at the rate it still has typed in — and what Payentry
+    # therefore deducted.
     assert recompute(typed_ot) == workbook_dues == D("18.68")
-
-    cause = explain_dues_difference(
-        emp_id="3", ours=ours, payentry=workbook_dues, recompute=recompute,
-        current_ot_rate=current_ot, stale_ot_rate=typed_ot)
-    assert cause.explained
-    assert cause.cause == TYPED_FROM_WORKBOOK
-    assert cause.workbook_ot_rate == typed_ot
 
 
 def test_the_three_that_agree_have_an_updated_workbook_rate():
@@ -381,54 +417,20 @@ def test_the_three_that_agree_have_an_updated_workbook_rate():
             f"{gid}'s typed overtime rate is 1.5x its CURRENT rate")
 
 
-def test_a_cause_is_not_claimed_unless_the_recomputation_lands_exactly():
-    """⚠️ "Close enough" would send Susan to fix a rate that was not the
-    problem."""
-    from app.services.payroll.week_findings import explain_dues_difference
+def test_the_attribution_machinery_is_gone_and_stays_gone():
+    """⚠️ **A RATCHET ON A REMOVAL.** The four names below were deleted because
+    their input does not exist in Bridgeable. Re-adding one would re-add a
+    cause nothing can produce, and the symptom — every call declining — looks
+    identical to the code working.
+    """
+    from app.services.payroll import week_findings
 
-    cause = explain_dues_difference(
-        emp_id="9", ours=D("20.00"), payentry=D("19.00"),
-        recompute=lambda ot: D("19.50"),          # never reaches 19.00
-        current_ot_rate=D("30.0000"), stale_ot_rate=D("28.0000"))
-    assert not cause.explained and cause.cause is None
-
-
-def test_no_difference_means_no_cause_and_no_finding():
-    from app.services.payroll.week_findings import (
-        dues_cause_findings,
-        explain_dues_difference,
-    )
-
-    same = explain_dues_difference(
-        emp_id="1", ours=D("21.77"), payentry=D("21.77"),
-        recompute=lambda ot: D("21.77"),
-        current_ot_rate=D("45.0000"), stale_ot_rate=D("39.0600"))
-    assert not same.explained
-    assert dues_cause_findings([same]) == []
-
-
-def test_an_identical_stale_rate_cannot_explain_anything():
-    """If the workbook's rate equals the current one, it is not the cause."""
-    from app.services.payroll.week_findings import explain_dues_difference
-
-    cause = explain_dues_difference(
-        emp_id="9", ours=D("20.00"), payentry=D("19.00"),
-        recompute=lambda ot: D("19.00"),
-        current_ot_rate=D("30.0000"), stale_ot_rate=D("30.0000"))
-    assert not cause.explained
-
-
-def test_the_finding_names_the_remedy():
-    from app.services.payroll.week_findings import (
-        dues_cause_findings,
-        explain_dues_difference,
-    )
-
-    cause = explain_dues_difference(
-        emp_id="3", ours=D("18.84"), payentry=D("18.68"),
-        recompute=lambda ot: D("18.68") if ot == D("35.8350") else D("18.84"),
-        current_ot_rate=D("36.8100"), stale_ot_rate=D("35.8350"))
-    line = dues_cause_findings([cause], names={"3": "Skutt"})[0].line
-    assert "35.8350" in line and "36.8100" in line
-    assert "workbook" in line
-    assert "Updating that rate would close it" in line
+    for name in ("explain_dues_difference", "DuesCause", "TYPED_FROM_WORKBOOK",
+                 "dues_cause_findings"):
+        assert not hasattr(week_findings, name), (
+            f"{name} is back. Its input is the workbook's typed overtime rate, "
+            f"which no Bridgeable surface carries — 0 of 773 real register "
+            f"checks print an OT rate that is not 1.5x the Reg rate. If "
+            f"something now produces that number, say so here and delete this "
+            f"assertion deliberately."
+        )
