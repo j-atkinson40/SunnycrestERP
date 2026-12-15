@@ -459,8 +459,20 @@ export async function uploadWeekHours(args: {
   return r.data
 }
 
-export async function approveWeek(weekId: string) {
-  const r = await apiClient.post(`${BASE}/weeks/${weekId}/approve`)
+/** Where a week's Payentry deductions came from.
+ *
+ * ⚠️ The server stores NULL when nobody was asked, which READS as `workbook`
+ * but is not the same fact — `RegisterMatch.dues_source_answered` is which. */
+export type DuesSource = "workbook" | "bridgeable_list"
+
+export async function approveWeek(weekId: string, duesSource?: DuesSource) {
+  // ⚠️ **SENT ONLY WHEN THERE IS AN ANSWER.** Omitting the field leaves the
+  // column NULL, which means nobody was asked. A client that always sent
+  // "workbook" would write "Susan said the workbook" onto every week,
+  // including ones where the question was never on screen.
+  const body = new URLSearchParams()
+  if (duesSource) body.set("dues_source", duesSource)
+  const r = await apiClient.post(`${BASE}/weeks/${weekId}/approve`, body)
   return r.data
 }
 
@@ -1102,15 +1114,22 @@ export async function postWeeklyDuesCopy(
 export interface RegisterMatchDifference {
   emp_id: string
   person: string
-  /** What an answer is recorded against. Built server-side by `finding_key`. */
+  /** The per-member override key. Built server-side by `finding_key`. */
   finding_key: string
   ours: Money
   payentry: Money
   difference: Money
+  /** Declared on a workbook week, null on a Bridgeable one. ⚠️ Never inferred:
+   *  it comes from the week's own `dues_source`, which Susan answered. */
   cause: string | null
-  workbook_ot_rate: string | null
-  current_ot_rate: string | null
 }
+
+/** Why a member could not be compared. ⚠️ Three different facts — the screen
+ *  groups on the code and the server words it once. */
+export type RegisterMatchGapReason =
+  | "not_a_union_member"
+  | "member_without_deduction"
+  | "deducted_without_a_week_line"
 
 /** A member with a figure on only one side. Said, never dropped. */
 export interface RegisterMatchGap {
@@ -1118,7 +1137,15 @@ export interface RegisterMatchGap {
   person: string
   ours: Money | null
   payentry: Money | null
+  reason: RegisterMatchGapReason
   why: string
+}
+
+/** The week's differences taken together — the ONE decision on a Bridgeable
+ *  week. Null on a workbook week, where there is nothing to decide. */
+export interface RegisterMatchGroup {
+  finding_key: string
+  label: string
 }
 
 export interface RegisterMatchAnswer {
@@ -1134,6 +1161,14 @@ export interface RegisterMatch {
   week_number: number
   week_end_date: string
   check_date: string
+  /** ⚠️ `workbook` when the week says so AND when nobody was asked. */
+  dues_source: DuesSource
+  /** Which of those two it was. */
+  dues_source_answered: boolean
+  /** `information` on a workbook week, `decisions` on a Bridgeable one.
+   *  Derived by the server so the screen does not branch on `dues_source`
+   *  a second time and reach a different answer about an unanswered week. */
+  mode: "information" | "decisions"
   /** False until a check dated `check_date` has been imported. An empty
    *  comparison would read as agreement, so the state is reported as itself. */
   imported: boolean
@@ -1150,7 +1185,10 @@ export interface RegisterMatch {
     finding_key: string
   }[]
   sentence: string
+  /** Empty on a workbook week: a difference there is expected, and three
+   *  buttons would be asking Susan to rule on arithmetic nobody disputes. */
   answers: RegisterMatchAnswer[]
+  group: RegisterMatchGroup | null
 }
 
 export async function getRegisterMatch(weekId: string) {

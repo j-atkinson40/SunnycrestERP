@@ -45,9 +45,11 @@ import {
   type WeekFocus,
   getWeekFocus,
   getRegisterMatch,
+  type DuesSource,
   type RegisterMatch,
   type RegisterMatchAnswer,
   type RegisterMatchDifference,
+  type RegisterMatchGroup,
   askWeekQuestion,
   getWeekQuestions,
   type PayentryChecklistItem,
@@ -1273,6 +1275,12 @@ function ApproveSection({
   onApproved: () => Promise<void> | void
 }) {
   const approved = focus.status === "approved"
+  // ⚠️ **"THE WORKBOOK" IS PRE-SELECTED, AND THAT IS NOT THE SAME AS STORED.**
+  // The server leaves the column NULL when nobody was asked; this is the
+  // screen's default answer, sent only when Susan presses Approve. Defaulting
+  // in the database instead would have written "Susan said the workbook" onto
+  // every week that predates the question.
+  const [duesSource, setDuesSource] = useState<DuesSource>("workbook")
   const paidWithNoHours = useMemo(
     () =>
       (dues?.members ?? []).filter(
@@ -1336,6 +1344,47 @@ function ApproveSection({
             The comparison against last week is not shown yet — it needs the
             previous week&rsquo;s total, which this screen is not given.
           </p>
+          {/* ⚠️ **ASKED ONCE, AT THE MOMENT IT IS ANSWERABLE.** Susan knows
+              what she typed into Payentry when she approves, and nowhere
+              else. The answer decides whether Thursday's register comparison
+              is information or a set of decisions, and the first week she
+              picks Bridgeable's list a register that matches to the cent is
+              the proof that Bridgeable is right. */}
+          <div className="mt-3" data-testid="dues-source">
+            <p className="text-body-sm text-content-base">
+              Dues entered from:
+            </p>
+            <div className="mt-1 flex flex-wrap gap-2">
+              {(
+                [
+                  ["workbook", "The workbook"],
+                  ["bridgeable_list", "Bridgeable\u2019s list"],
+                ] as const
+              ).map(([id, label]) => (
+                <button
+                  key={id}
+                  type="button"
+                  disabled={readOnly || busy}
+                  aria-pressed={duesSource === id}
+                  data-testid={`dues-source-${id}`}
+                  className={
+                    "rounded-lg border px-2.5 py-1 text-caption disabled:opacity-50 " +
+                    (duesSource === id
+                      ? "border-accent bg-accent-subtle text-content-strong"
+                      : "border-border-subtle bg-surface-base text-content-muted hover:border-border-strong")
+                  }
+                  onClick={() => setDuesSource(id)}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+            <p className="mt-1 text-caption text-content-muted">
+              {duesSource === "workbook"
+                ? "Payentry deducted the figures typed from the workbook, so Thursday\u2019s differences are expected."
+                : "Payentry deducted the list you approved here, so Thursday\u2019s register should match to the cent."}
+            </p>
+          </div>
           {readOnly ? (
             <p className="mt-3 text-body-sm text-content-muted">
               Approving needs{" "}
@@ -1350,7 +1399,7 @@ function ApproveSection({
               onClick={async () => {
                 setBusy(true)
                 try {
-                  await approveWeek(focus.week_id)
+                  await approveWeek(focus.week_id, duesSource)
                   onError(null)
                   await onApproved()
                 } catch {
@@ -1738,12 +1787,17 @@ function RegisterMatchBody({
     void load()
   }, [load, reloadKey])
 
+  /** Record one answer against one finding key — the week's, or a member's.
+   *
+   * ⚠️ **THE KEY IS ALWAYS THE SERVED ONE.** The group's and a member's are
+   * different kinds on purpose, so recording one never supersedes the other;
+   * a key this page assembled could collide with either. */
   const answer = useCallback(
-    async (d: RegisterMatchDifference, a: RegisterMatchAnswer) => {
+    async (findingKey: string, label: string, a: RegisterMatchAnswer) => {
       if (readOnly) return
-      setBusy(`${d.emp_id}:${a.id}`)
+      setBusy(`${findingKey}:${a.id}`)
       try {
-        await postWeekDecision(weekId, d.finding_key, a.id, a.label)
+        await postWeekDecision(weekId, findingKey, a.id, label)
         onError(null)
         await load()
       } catch (err) {
@@ -1753,7 +1807,7 @@ function RegisterMatchBody({
           // Same reasoning as FindingCard: no reply is not "nothing happened".
           const verdict = await didWriteLand(
             () => getWeekFocus(weekId),
-            (f) => f.decisions.some((x) => x.finding_key === d.finding_key),
+            (f) => f.decisions.some((x) => x.finding_key === findingKey),
           )
           if (verdict === "landed") {
             onError("No reply reached this page, but the answer WAS recorded. Nothing to redo.")
@@ -1769,6 +1823,17 @@ function RegisterMatchBody({
       }
     },
     [readOnly, weekId, load, onError],
+  )
+
+  const answerGroup = useCallback(
+    (g: RegisterMatchGroup, a: RegisterMatchAnswer) =>
+      answer(g.finding_key, a.label, a),
+    [answer],
+  )
+  const answerOne = useCallback(
+    (d: RegisterMatchDifference, a: RegisterMatchAnswer) =>
+      answer(d.finding_key, `${a.label} (${d.person})`, a),
+    [answer],
   )
 
   if (match === null) {
@@ -1788,6 +1853,8 @@ function RegisterMatchBody({
     )
   }
 
+  const decisions = match.mode === "decisions"
+
   return (
     <div className="mt-3" data-testid="register-match">
       <p
@@ -1796,6 +1863,45 @@ function RegisterMatchBody({
       >
         <b className="font-medium text-content-strong">Opas:</b> {match.sentence}
       </p>
+
+      {/* ⚠️ **THE DECISION IS THE WEEK'S, NOT EACH MEMBER'S.** James: eight
+          decisions a week about pennies is the wrong shape. On a Bridgeable
+          week the answers sit here once, above the list; each row keeps its
+          own override underneath for the case where one member differs for a
+          reason the others do not. */}
+      {decisions && match.group ? (
+        <div
+          className="mt-3 rounded-lg border border-border-base bg-surface-raised p-3"
+          data-testid="register-match-group"
+        >
+          <p className="text-body-sm font-medium text-content-strong">
+            {match.group.label}
+          </p>
+          {readOnly ? (
+            <p className="mt-1 text-caption text-content-muted">
+              Answering needs{" "}
+              <span className="font-mono">payroll.approve</span>.
+            </p>
+          ) : (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {match.answers.map((a, i) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  title={a.effect}
+                  disabled={busy !== null}
+                  data-testid={`register-group-answer-${a.id}`}
+                  className="rounded-lg border border-border-subtle bg-surface-base px-2.5 py-1 text-caption text-content-strong hover:border-border-strong disabled:opacity-50"
+                  onClick={() => void answerGroup(match.group!, a)}
+                >
+                  <span className="font-mono text-content-muted">{i + 1}</span>{" "}
+                  {a.label}
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : null}
 
       {match.differing.length > 0 ? (
         <ul className="mt-3 space-y-3" data-testid="register-match-differences">
@@ -1813,11 +1919,6 @@ function RegisterMatchBody({
                   </span>
                 </span>
                 <span className="font-mono text-caption text-content-base">
-                  {/* ⚠️ The difference carries its own label and its own $.
-                      Read on the week-44 walk it rendered as "ours $18.84 ·
-                      Payentry $18.68 · 0.16" — a bare number after two
-                      currency figures, which is the kind of third column a
-                      reader has to decode. */}
                   ours ${d.ours} &middot; Payentry ${d.payentry} &middot; off
                   by{" "}
                   <b className="font-medium text-content-strong">
@@ -1825,31 +1926,36 @@ function RegisterMatchBody({
                   </b>
                 </span>
               </div>
+              {/* ⚠️ On a workbook week the cause is DECLARED — the week says
+                  Payentry deducted the workbook's figures — so it is stated
+                  flatly. On a Bridgeable week there is none, and the line says
+                  what that means rather than naming a rate nothing
+                  implicated. */}
               <p className="mt-1 text-caption text-content-muted">
                 {d.cause
-                  ? `${d.cause}. The register prints their overtime at $${d.workbook_ot_rate}; we used $${d.current_ot_rate}. Updating that rate would close it.`
-                  : "Doesn\u2019t match. Nothing tested reproduces the difference, so no cause is offered."}
+                  ? `${d.cause}.`
+                  : "Payentry deducted what you approved, so this is a real difference."}
               </p>
-              {readOnly ? null : (
+              {decisions && !readOnly ? (
                 <div className="mt-2 flex flex-wrap gap-2">
-                  {match.answers.map((a, i) => (
+                  <span className="self-center text-caption text-content-muted">
+                    just this one:
+                  </span>
+                  {match.answers.map((a) => (
                     <button
                       key={a.id}
                       type="button"
                       title={a.effect}
                       disabled={busy !== null}
                       data-testid={`register-answer-${d.emp_id}-${a.id}`}
-                      className="rounded-lg border border-border-subtle bg-surface-base px-2.5 py-1 text-caption text-content-strong hover:border-border-strong disabled:opacity-50"
-                      onClick={() => void answer(d, a)}
+                      className="rounded-lg border border-border-subtle bg-surface-base px-2 py-0.5 text-caption text-content-muted hover:border-border-strong hover:text-content-strong disabled:opacity-50"
+                      onClick={() => void answerOne(d, a)}
                     >
-                      <span className="font-mono text-content-muted">
-                        {i + 1}
-                      </span>{" "}
                       {a.label}
                     </button>
                   ))}
                 </div>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>
@@ -1861,8 +1967,12 @@ function RegisterMatchBody({
           name. The reason is said once and the people are listed under it. */}
       {match.incomparable.length > 0 ? (
         <ul className="mt-3 space-y-2" data-testid="register-match-gaps">
-          {groupBy(match.incomparable, (g) => g.why).map(([why, people]) => (
-            <li key={why} className="text-caption text-content-muted">
+          {groupBy(match.incomparable, (g) => g.reason).map(([reason, people]) => (
+            <li
+              key={reason}
+              className="text-caption text-content-muted"
+              data-testid={`register-gap-reason-${reason}`}
+            >
               {people.map((g, i) => (
                 <span key={g.emp_id}>
                   {i > 0 ? ", " : null}
@@ -1874,8 +1984,8 @@ function RegisterMatchBody({
                   </span>
                 </span>
               ))}
-              {people.length === 1 ? " \u2014 " : " \u2014 "}
-              {why}.
+              {" \u2014 "}
+              {people[0].why}.
             </li>
           ))}
         </ul>

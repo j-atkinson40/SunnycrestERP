@@ -110,9 +110,13 @@ const MATCH = {
   week_end_date: "2026-10-31",
   check_date: "2026-11-05",
   imported: true,
+  // ⚠️ Unanswered, which READS as the workbook. The pair is the point: a
+  // screen that saw only "workbook" could not tell an answer from a default.
+  dues_source: "workbook" as const,
+  dues_source_answered: false,
+  mode: "information" as const,
   matched: 11,
   compared: 13,
-  explained: 1,
   differing: [
     {
       emp_id: "E02",
@@ -121,33 +125,57 @@ const MATCH = {
       ours: "18.84",
       payentry: "18.68",
       difference: "0.16",
-      cause: "typed from the workbook, whose overtime rate is stale",
-      workbook_ot_rate: "35.8350",
-      current_ot_rate: "36.8100",
+      cause: "Payentry deducted the figures typed from the workbook",
     },
     {
       emp_id: "E07",
       person: "Member E07",
       finding_key: "dues_difference:E07:",
       ours: "14.38",
-      payentry: "9.99",
-      difference: "4.39",
-      cause: null,
-      workbook_ot_rate: null,
-      current_ot_rate: "33.5100",
+      payentry: "14.29",
+      difference: "0.09",
+      cause: "Payentry deducted the figures typed from the workbook",
     },
   ],
   incomparable: [
+    {
+      emp_id: "E30",
+      person: "Member E30",
+      ours: "12.40",
+      payentry: null,
+      reason: "not_a_union_member" as const,
+      why: "not on the roster as a union member, so Payentry correctly deducted nothing — but Bridgeable calculated dues anyway",
+    },
     {
       emp_id: "E99",
       person: "E99",
       ours: null,
       payentry: "12.34",
-      why: "the register deducted union dues from this person and we have no dues figure for them this week",
+      reason: "deducted_without_a_week_line" as const,
+      why: "charged union dues by the register, with no dues figure of ours this week",
     },
   ],
   findings: [],
-  sentence: "11 of 13 match; 2 differ, 1 of them explained by the workbook's stale overtime rate; 1 cannot be compared.",
+  sentence:
+    "Payentry deducted the workbook's figures. 2 members differ by 9–16¢ ($0.25 total). 2 cannot be compared: 1 is not a union member, 1 paid dues and is not in the hours file.",
+  group: null,
+  answers: [],
+}
+
+/** The same week, answered the other way: every difference is real, and the
+ *  week gets ONE decision with a per-member override. */
+const MATCH_BRIDGEABLE = {
+  ...MATCH,
+  dues_source: "bridgeable_list" as const,
+  dues_source_answered: true,
+  mode: "decisions" as const,
+  differing: MATCH.differing.map((d) => ({ ...d, cause: null })),
+  sentence:
+    "2 deductions don't match what you approved. 11 of 13 do. 2 cannot be compared: 1 is not a union member, 1 paid dues and is not in the hours file.",
+  group: {
+    finding_key: "dues_differences::",
+    label: "2 deductions don't match what you approved",
+  },
   answers: [
     { id: "catch_up", label: "Catch up next week", effect: "The difference is added to next week's deduction." },
     { id: "payentry_is_right", label: "Payentry is right", effect: "Our figure is wrong; leave the deduction as it stands." },
@@ -519,7 +547,12 @@ describe("approve, then Payentry", () => {
     await screen.findByTestId("approve-section")
     expect(screen.getByText(/Findings still open/i)).toBeInTheDocument()
     await user.click(screen.getByTestId("approve-week"))
-    await waitFor(() => expect(api.approveWeek).toHaveBeenCalledWith(WEEK_ID))
+    // ⚠️ The dues source rides along since 2026-12-15 — "the workbook" is the
+    // screen's pre-selected answer. `describe("where this week's deductions
+    // came from")` below owns that behaviour; this test owns the approval.
+    await waitFor(() =>
+      expect(api.approveWeek).toHaveBeenCalledWith(WEEK_ID, "workbook"),
+    )
   })
 
   it("shows the deduction list only once the week is approved", async () => {
@@ -1477,10 +1510,10 @@ describe("the register match", () => {
     renderCore()
     await screen.findByTestId("register-match")
     expect(screen.getByTestId("register-match-sentence").textContent).toContain(
-      "11 of 13 match",
+      "Payentry deducted the workbook's figures",
     )
-    // ⚠️ The note this PR removes. Pinned by its words so a reintroduction is
-    // caught rather than merely noticed.
+    // ⚠️ The note the endpoint replaced. Pinned by its words so a
+    // reintroduction is caught rather than merely noticed.
     expect(
       screen.queryByText(/not shown on this screen yet/i),
     ).not.toBeInTheDocument()
@@ -1489,69 +1522,138 @@ describe("the register match", () => {
   it("counts matching members and lists none of them", async () => {
     renderCore()
     await screen.findByTestId("register-match")
-    const rows = screen.getAllByTestId(/^register-difference-/)
-    expect(rows).toHaveLength(2)
+    expect(screen.getAllByTestId(/^register-difference-/)).toHaveLength(2)
     expect(screen.queryByTestId("register-difference-E04")).toBeNull()
   })
 
-  it("names both rates when there is a cause", async () => {
+  // ── a workbook week ────────────────────────────────────────────────────────
+
+  it("offers no answers at all on a workbook week", async () => {
+    renderCore()
+    await screen.findByTestId("register-match")
+    // ⚠️ **THE RULING.** Payentry deducted figures typed from the workbook, so
+    // the differences are expected. Three buttons per member would be asking
+    // Susan to rule on arithmetic nobody disputes.
+    expect(screen.queryByTestId("register-match-group")).toBeNull()
+    expect(screen.queryAllByTestId(/^register-group-answer-/)).toHaveLength(0)
+    expect(screen.queryAllByTestId(/^register-answer-/)).toHaveLength(0)
+  })
+
+  it("renders no answers on a workbook week even if the server sends some", async () => {
+    // ⚠️ **FOUND BY BREAK TEST, 2026-12-15.** Forcing the page's `decisions`
+    // flag to true changed nothing, because the fixture's `answers` is `[]`
+    // and `group` is null — the SERVER was carrying the whole protection and
+    // the client flag was decoration. That is CLAUDE.md §11's "guard whose
+    // protection is supplied by a layer beneath it", and the fix is to make
+    // the client's refusal real rather than to delete the flag: a payload
+    // like this one is exactly what a future server change could produce.
+    api.getRegisterMatch.mockResolvedValue({
+      ...MATCH,                       // mode: "information"
+      group: MATCH_BRIDGEABLE.group,
+      answers: MATCH_BRIDGEABLE.answers,
+    })
+    renderCore()
+    await screen.findByTestId("register-match")
+    expect(screen.queryByTestId("register-match-group")).toBeNull()
+    expect(screen.queryAllByTestId(/^register-group-answer-/)).toHaveLength(0)
+    expect(screen.queryAllByTestId(/^register-answer-/)).toHaveLength(0)
+  })
+
+  it("states the declared cause flatly on a workbook week", async () => {
     renderCore()
     const row = await screen.findByTestId("register-difference-E02")
     expect(row.textContent).toContain("18.84")
     expect(row.textContent).toContain("18.68")
-    expect(row.textContent).toContain("stale")
-    expect(row.textContent).toContain("35.8350")
-    expect(row.textContent).toContain("36.8100")
+    expect(row.textContent).toContain(
+      "Payentry deducted the figures typed from the workbook",
+    )
+    // ⚠️ Not hedged. The cause comes from the week's own answer, not a guess.
+    expect(row.textContent).not.toContain("Most likely")
   })
 
-  it("says only that it doesn't match when there is no cause", async () => {
+  // ── a Bridgeable week ──────────────────────────────────────────────────────
+
+  it("makes the week one decision once Bridgeable's list is the source", async () => {
+    api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
-    const row = await screen.findByTestId("register-difference-E07")
-    expect(row.textContent).toContain("4.39")
-    expect(row.textContent).toMatch(/doesn.t match/i)
-    // ⚠️ **NO RATE IS NAMED ON AN UNEXPLAINED ROW.** Rendering
-    // `current_ot_rate` here would read as an accusation against a rate the
-    // recompute did not implicate.
-    expect(row.textContent).not.toContain("33.5100")
+    const group = await screen.findByTestId("register-match-group")
+    expect(group.textContent).toContain(
+      "2 deductions don't match what you approved",
+    )
+    expect(screen.getByTestId("register-group-answer-catch_up")).toBeTruthy()
+    expect(screen.getByTestId("register-group-answer-payentry_is_right")).toBeTruthy()
+    expect(screen.getByTestId("register-group-answer-ask_hr_one")).toBeTruthy()
   })
 
-  it("says the member it cannot compare, with the reason said once", async () => {
-    renderCore()
-    // The name carries the testid; the reason is on the grouping line, said
-    // once for everybody it covers rather than repeated per person.
-    const gap = await screen.findByTestId("register-gap-E99")
-    expect(gap.textContent).toBe("E99")
-    expect(gap.closest("li")?.textContent).toContain("no dues figure for them")
-  })
-
-  it("offers the 5a brief's three answers and records one", async () => {
+  it("records the group answer against the week's own key", async () => {
     const user = userEvent.setup()
+    api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
-    await screen.findByTestId("register-difference-E02")
-    expect(
-      screen.getByTestId("register-answer-E02-catch_up").textContent,
-    ).toContain("Catch up next week")
-    expect(screen.getByTestId("register-answer-E02-payentry_is_right")).toBeTruthy()
-    expect(screen.getByTestId("register-answer-E02-ask_hr_one")).toBeTruthy()
-
-    await user.click(screen.getByTestId("register-answer-E02-catch_up"))
+    await screen.findByTestId("register-match-group")
+    await user.click(screen.getByTestId("register-group-answer-catch_up"))
     await waitFor(() =>
-      // ⚠️ The key is the SERVED one, not a key the page assembled. A page that
-      // built its own would drift from `finding_key` the first time either moved.
+      // ⚠️ The SERVED key, and the group's kind — not a member's. Keying them
+      // alike would let one answer silently supersede the other.
       expect(api.postWeekDecision).toHaveBeenCalledWith(
         WEEK_ID,
-        "dues_difference:E02:",
+        "dues_differences::",
         "catch_up",
         "Catch up next week",
       ),
     )
   })
 
+  it("still offers a per-member override", async () => {
+    const user = userEvent.setup()
+    api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
+    renderCore()
+    await screen.findByTestId("register-difference-E02")
+    await user.click(screen.getByTestId("register-answer-E02-payentry_is_right"))
+    await waitFor(() =>
+      expect(api.postWeekDecision).toHaveBeenCalledWith(
+        WEEK_ID,
+        "dues_difference:E02:",
+        "payentry_is_right",
+        "Payentry is right (Member E02)",
+      ),
+    )
+  })
+
+  it("says a difference is real when there is no cause", async () => {
+    api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
+    renderCore()
+    const row = await screen.findByTestId("register-difference-E02")
+    expect(row.textContent).toContain(
+      "Payentry deducted what you approved, so this is a real difference",
+    )
+  })
+
   it("offers no answers to a reader who cannot approve", async () => {
+    api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore({ readOnly: true })
     await screen.findByTestId("register-difference-E02")
+    expect(screen.queryByTestId("register-group-answer-catch_up")).toBeNull()
     expect(screen.queryByTestId("register-answer-E02-catch_up")).toBeNull()
   })
+
+  // ── the gaps ───────────────────────────────────────────────────────────────
+
+  it("groups the members it cannot compare by reason, said once each", async () => {
+    renderCore()
+    // ⚠️ Six identical sentences was the shape the walk's screenshot showed.
+    // Grouping on the REASON CODE rather than the text is what lets the
+    // server word it once.
+    const gap = await screen.findByTestId("register-gap-E30")
+    expect(gap.textContent).toBe("Member E30")
+    expect(
+      screen.getByTestId("register-gap-reason-not_a_union_member").textContent,
+    ).toContain("Bridgeable calculated dues anyway")
+    expect(
+      screen.getByTestId("register-gap-reason-deducted_without_a_week_line"),
+    ).toBeTruthy()
+  })
+
+  // ── the honest failure states ──────────────────────────────────────────────
 
   it("says the comparison could not be read rather than showing nothing", async () => {
     api.getRegisterMatch.mockRejectedValue(new Error("down"))
@@ -1567,7 +1669,6 @@ describe("the register match", () => {
       imported: false,
       matched: 0,
       compared: 0,
-      explained: 0,
       differing: [],
       incomparable: [],
       sentence:
@@ -1577,5 +1678,59 @@ describe("the register match", () => {
     const sentence = await screen.findByTestId("register-match-sentence")
     expect(sentence.textContent).toContain("has been imported")
     expect(screen.queryByTestId("register-match-differences")).toBeNull()
+  })
+})
+
+describe("where this week's deductions came from", () => {
+  it("asks on the approve step, with the workbook pre-selected", async () => {
+    renderCore()
+    await screen.findByTestId("dues-source")
+    expect(
+      screen.getByTestId("dues-source-workbook").getAttribute("aria-pressed"),
+    ).toBe("true")
+    expect(
+      screen.getByTestId("dues-source-bridgeable_list").getAttribute("aria-pressed"),
+    ).toBe("false")
+  })
+
+  it("says what each answer means for Thursday", async () => {
+    const user = userEvent.setup()
+    renderCore()
+    const card = await screen.findByTestId("dues-source")
+    expect(card.textContent).toContain("differences are expected")
+    await user.click(screen.getByTestId("dues-source-bridgeable_list"))
+    expect(card.textContent).toContain("should match to the cent")
+  })
+
+  it("sends the answer with the approval", async () => {
+    const user = userEvent.setup()
+    renderCore()
+    await screen.findByTestId("dues-source")
+    await user.click(screen.getByTestId("dues-source-bridgeable_list"))
+    await user.click(screen.getByTestId("approve-week"))
+    await waitFor(() =>
+      expect(api.approveWeek).toHaveBeenCalledWith(WEEK_ID, "bridgeable_list"),
+    )
+  })
+
+  it("sends the pre-selected answer when she does not change it", async () => {
+    const user = userEvent.setup()
+    renderCore()
+    await screen.findByTestId("dues-source")
+    await user.click(screen.getByTestId("approve-week"))
+    await waitFor(() =>
+      // ⚠️ The screen sends its default; the DATABASE does not have one. A
+      // week approved through this page says "the workbook" because Susan saw
+      // the question, and a week approved before it existed stays NULL.
+      expect(api.approveWeek).toHaveBeenCalledWith(WEEK_ID, "workbook"),
+    )
+  })
+
+  it("does not offer the question to a reader who cannot approve", async () => {
+    renderCore({ readOnly: true })
+    await screen.findByTestId("dues-source")
+    expect(
+      screen.getByTestId("dues-source-workbook").hasAttribute("disabled"),
+    ).toBe(true)
   })
 })

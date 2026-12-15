@@ -437,7 +437,24 @@ def _resolve_initiation_fees(db: Session, week: PayrollWeek, lines) -> dict:
 # ----------------------------------------------------------------- approve
 
 
-def approve_week(db: Session, week: PayrollWeek, *, user_id: str) -> PayrollWeek:
+#: The two answers to "where did this week's deductions come from".
+#: ⚠️ Mirrors `ck_payroll_week_dues_source`. Validated HERE as well as in the
+#: database because an unrecognised value would fall through the reader's
+#: branch to the workbook side in silence, which is the wrong half to fail to.
+DUES_SOURCES = ("workbook", "bridgeable_list")
+
+
+def approve_week(db: Session, week: PayrollWeek, *, user_id: str,
+                 dues_source: str | None = None) -> PayrollWeek:
+    """Approve the week, and record where its deductions came from.
+
+    ⚠️ **`dues_source=None` LEAVES THE COLUMN NULL — it does not default to the
+    workbook.** NULL means nobody was asked, which is a different fact from
+    "Susan said the workbook", and only the reader may treat the two alike.
+    Callers that ASK the question pass the answer; callers that do not (an API
+    client predating the question, a seed, a test about something else) leave
+    an honest NULL behind.
+    """
     if week.status == "approved":
         raise WeekLocked(f"week ending {week.week_end_date} is already approved")
     if week.status != "calculated":
@@ -446,9 +463,19 @@ def approve_week(db: Session, week: PayrollWeek, *, user_id: str) -> PayrollWeek
             f"calculated before it can be approved. Approving an uncalculated "
             f"week would lock a week that has no numbers in it."
         )
+    if dues_source is not None and dues_source not in DUES_SOURCES:
+        raise PayrollError(
+            f"unknown dues source {dues_source!r}; one of {list(DUES_SOURCES)}. "
+            f"It decides whether a register difference is information or a "
+            f"decision, so an unrecognised value is refused rather than read "
+            f"as the default."
+        )
     week.status = "approved"
     week.approved_by = user_id
     week.approved_at = _now()
+    if dues_source is not None:
+        week.dues_source = dues_source
+        week.dues_source_set_at = _now()
     db.flush()
     return week
 

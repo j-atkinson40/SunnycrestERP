@@ -395,6 +395,24 @@ class PayrollWeek(Base):
         DateTime(timezone=True), nullable=True
     )
 
+    #: Where this week's Payentry deductions came from — `"workbook"` or
+    #: `"bridgeable_list"`. Answered once, when the week is approved.
+    #:
+    #: ⚠️ **NULL MEANS NOBODY WAS ASKED, NOT "THE WORKBOOK".** Every week
+    #: approved before 2026-12-15 is NULL, and so is every week not yet
+    #: approved. It READS as the workbook — which is what was happening — and
+    #: the reading is done where it can be seen (`register_match`), not written
+    #: into the row by a migration that measured nothing. See r248.
+    #:
+    #: ⚠️ **IT DECIDES WHETHER A DIFFERENCE IS A DECISION.** On a workbook week
+    #: Payentry deducted figures typed from Sue's workbook, so a difference
+    #: against ours is expected and carries no decision. On a Bridgeable week
+    #: Payentry deducted what Susan approved, so every difference is real.
+    dues_source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    dues_source_set_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     lines = relationship(
         "PayrollWeekLine", back_populates="week", cascade="all, delete-orphan"
     )

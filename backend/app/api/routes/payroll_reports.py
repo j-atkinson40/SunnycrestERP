@@ -170,6 +170,12 @@ def _week_payload(week: PayrollWeek) -> dict:
         "calculated_at": week.calculated_at.isoformat() if week.calculated_at else None,
         "approved_by": week.approved_by,
         "approved_at": week.approved_at.isoformat() if week.approved_at else None,
+        # ⚠️ Both served. `dues_source` is NULL when nobody was asked, and
+        # `dues_source_answered` says which of "NULL" and "workbook" this is —
+        # a screen that only saw `"workbook"` could not tell an answer from a
+        # default and would show Susan a question she had already settled.
+        "dues_source": week.dues_source,
+        "dues_source_answered": week.dues_source is not None,
     }
 
 
@@ -866,6 +872,7 @@ def admit_new_person(
 @router.post("/weeks/{week_id}/approve")
 def approve(
     week_id: str,
+    dues_source: str | None = Form(None),
     # ⚠️ `payroll.approve`, NOT `payroll.view`. Approval is the irreversible
     # step — it freezes the figures and refuses further recalculation — so it is
     # the one action in this module that a look-only reviewer must not be able
@@ -874,15 +881,29 @@ def approve(
     db: Session = Depends(get_db),
 ):
     """Approve the week, locking it against recalculation. Requires
-    `payroll.approve`."""
+    `payroll.approve`.
+
+    ⚠️ **`dues_source` IS OPTIONAL AND NOT DEFAULTED HERE.** It records where
+    the week's Payentry deductions came from — the workbook Sue types from, or
+    Bridgeable's own approved list — and it decides whether a register
+    difference is information or a decision. Omitting it leaves the column
+    NULL, which means nobody was asked; the screen pre-selects "the workbook"
+    and sends it, so an answered week says so and an unanswered one does not
+    pretend to.
+    """
     week = _get_week(db, week_id, current_user.company_id)
 
     try:
-        payroll_service.approve_week(db, week, user_id=current_user.id)
+        payroll_service.approve_week(db, week, user_id=current_user.id,
+                                     dues_source=dues_source)
     except payroll_service.WeekLocked as exc:
         raise HTTPException(409, str(exc)) from exc
     except payroll_service.WeekNotCalculated as exc:
         raise HTTPException(409, str(exc)) from exc
+    except payroll_service.PayrollError as exc:
+        # An unrecognised dues source. 422 rather than 409: the week is fine,
+        # the field is not.
+        raise HTTPException(422, str(exc)) from exc
 
     db.commit()
     return {"week": _week_payload(week), "locked": True}

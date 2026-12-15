@@ -87,31 +87,43 @@ def dues_without_earnings_findings(checks, *, week_check_date, hours_emp_ids,
     return out
 
 
+#: What a difference line says when no cause is established. ⚠️ A DEFAULT, not
+#: a claim: the caller that knows better passes its own.
+NO_CAUSE_TAIL = "No cause has been established for this one."
+
+
 def dues_difference_findings(rows, *, names=None,
-                             ruled_out=("pre-raise rate",
-                                        "the register's own wage and hours")
+                             no_cause_tail: str = NO_CAUSE_TAIL
                              ) -> list[WeekFinding]:
     """Per-member dues differences against the week's register check.
 
-    `rows` is an iterable of `(emp_id, ours, payentry, cause_or_None)`.
+    `rows` is an iterable of `(emp_id, ours, payentry, cause_or_None)`, and a
+    `cause` is a COMPLETE CLAUSE rendered verbatim — not a noun phrase this
+    function dresses up.
 
-    ⚠️ Every line carries BOTH figures and either a tested cause or the word
-    `unexplained`. A line that said only "differs" would send Susan to find
-    the numbers herself, and a line that guessed a cause would send her to
-    check the wrong thing.
+    ⚠️ **THE "MOST LIKELY" / "UNEXPLAINED" TEMPLATE IS GONE, AND IT HAD GONE
+    STALE WITHOUT ANYTHING SAYING SO.** It read *"Unexplained — the pre-raise
+    rate and the register's own wage and hours were both tested and ruled
+    out"*, naming two hypotheses from an investigation that closed on
+    2026-11-10; the third, the workbook's stale overtime rate, was removed on
+    2026-12-15 when its input turned out not to exist in Bridgeable. A line
+    reciting which hypotheses were ruled out is a line that must be edited
+    every time the set moves, and nothing in the tree would have failed if it
+    never was. The caller that knows what this week is now supplies the words.
+
+    ⚠️ Every line still carries BOTH figures. A line that said only "differs"
+    would send Susan to find the numbers herself.
     """
     names = names or {}
     out = []
     for emp_id, ours, payentry, cause in rows:
         who = names.get(emp_id, "employee")
         diff = Decimal(str(ours)) - Decimal(str(payentry))
-        tail = (f"Most likely {cause}." if cause
-                else f"Unexplained — the pre-raise rate and "
-                     f"{ruled_out[1]} were both tested and ruled out.")
         out.append(WeekFinding(
             kind="dues_difference",
             line=(f"{who} ({emp_id}): we calculate ${ours} of dues, Payentry "
-                  f"deducted ${payentry}, a difference of ${diff}. {tail}"),
+                  f"deducted ${payentry}, a difference of ${diff}. "
+                  f"{cause + '.' if cause else no_cause_tail}"),
             emp_ids=(emp_id,), cause=cause))
     return out
 
@@ -124,7 +136,31 @@ def summarise(findings: list[WeekFinding]) -> dict[str, int]:
 
 
 # ─────────────────────────────────────────────────────────────────────────────
-# Why a dues figure differs — Payroll 3 follow-up, settled 2026-11-10.
+# Why a dues figure differs — Payroll 3 follow-up, settled 2026-11-10, and the
+# machinery removed 2026-12-15.
+#
+# ⚠️ **THE MECHANISM BELOW IS TRUE AND ITS INPUT DOES NOT EXIST IN BRIDGEABLE,
+# SO THE CODE THAT APPLIED IT IS GONE.** `explain_dues_difference`,
+# `DuesCause`, `TYPED_FROM_WORKBOOK` and `dues_cause_findings` were deleted on
+# James's ruling: *"Remove the stale-OT attribution path — its input will never
+# exist in Bridgeable (removing beats guarding). Keep the cause text only if
+# something real can produce it."*
+#
+# What made it unreachable was measured against the real year register on
+# 2026-12-15, serving it for the first time: of 1,274 checks, **773 print both
+# a Reg and an OT rate and 0 print an OT rate that is not exactly 1.5x the Reg
+# rate.** The workbook's typed rate is in Sue's workbook; the register prints
+# 1.5x, which is what Bridgeable already derives. There is no surface in this
+# system that carries the number the attribution needs, so every call declined
+# and always would have.
+#
+# ⚠️ **THE REMOVAL IS NOT A RETRACTION — the account below is what we know, and
+# it is now carried by the WEEK rather than recomputed per member.**
+# `payroll_weeks.dues_source` (r248) records whether Payentry deducted the
+# workbook's figures or Bridgeable's. On a workbook week the cause is
+# DECLARED, not inferred, and `register_match.FROM_THE_WORKBOOK` is its text.
+# CLAUDE.md's removal criterion: a cause that cannot be expressed wrongly beats
+# a cause guarded against being expressed wrongly.
 #
 # ⚠️ **PAYENTRY DOES NOT CALCULATE DUES. IT DEDUCTS WHAT THE ACCOUNTANT TYPES
 # IN FROM HER WORKBOOK.** James, 2026-11-10. That single fact explains every
@@ -156,84 +192,3 @@ def summarise(findings: list[WeekFinding]) -> dict[str, int]:
 # supplies the dues figures they disappear, which is the point.
 # ─────────────────────────────────────────────────────────────────────────────
 
-#: The cause string, stated once so a finding and a report cannot word it
-#: differently.
-TYPED_FROM_WORKBOOK = "typed from the workbook, whose overtime rate is stale"
-
-
-@dataclass(frozen=True)
-class DuesCause:
-    emp_id: str
-    ours: Decimal
-    payentry: Decimal
-    #: What the workbook's OT rate would have to be to explain it.
-    workbook_ot_rate: Decimal | None
-    current_ot_rate: Decimal | None
-    cause: str | None
-
-    @property
-    def explained(self) -> bool:
-        return self.cause is not None
-
-
-def explain_dues_difference(*, emp_id: str, ours: Decimal, payentry: Decimal,
-                            recompute, current_ot_rate: Decimal,
-                            stale_ot_rate: Decimal | None) -> DuesCause:
-    """Does the workbook's stale OT rate account for this difference?
-
-    `recompute(ot_rate)` must return the dues our formula gives with that
-    overtime rate and everything else unchanged — passed in rather than
-    imported so this stays a pure comparison with no engine dependency.
-
-    ⚠️ **THE CAUSE IS ONLY CLAIMED WHEN THE RECOMPUTATION LANDS ON PAYENTRY'S
-    FIGURE EXACTLY.** "Close enough" would let a wrong explanation stand and
-    send Susan to update a rate that was not the problem.
-    """
-    if ours == payentry:
-        return DuesCause(emp_id, ours, payentry, None, current_ot_rate, None)
-    # ⚠️ **THE SECOND CLAUSE IS A SHORT-CIRCUIT, NOT A GUARD**, established by
-    # break test on 2026-12-15: remove `stale_ot_rate == current_ot_rate` and
-    # nothing changes, because with an equal rate `recompute` returns `ours`,
-    # and `ours != payentry` is the precondition for being here at all. It
-    # saves a recompute and reads as the reason; the reason is one line down.
-    # CLAUDE.md §11, "a guard whose protection is supplied by a layer beneath
-    # it" — kept, and now documented as which.
-    #
-    # ⚠️ It is also the branch EVERY REAL CHECK TAKES: 0 of 773 checks in the
-    # real year register print an OT rate that is not exactly 1.5x the Reg
-    # rate, and our stored rates derive 1.5x. See `register_match`'s docstring
-    # for what that means for this attribution.
-    if stale_ot_rate is None or stale_ot_rate == current_ot_rate:
-        return DuesCause(emp_id, ours, payentry, None, current_ot_rate, None)
-    if recompute(stale_ot_rate) == payentry:
-        return DuesCause(emp_id, ours, payentry, stale_ot_rate,
-                         current_ot_rate, TYPED_FROM_WORKBOOK)
-    return DuesCause(emp_id, ours, payentry, None, current_ot_rate, None)
-
-
-def dues_cause_findings(causes, *, names=None) -> list[WeekFinding]:
-    """One line per member whose dues differ, with the cause where there is one."""
-    names = names or {}
-    out = []
-    for c in causes:
-        if c.ours == c.payentry:
-            continue
-        who = names.get(c.emp_id, "employee")
-        diff = c.ours - c.payentry
-        if c.explained:
-            tail = (f"Payentry deducts what the workbook says, and the "
-                    f"workbook still has their overtime at "
-                    f"${c.workbook_ot_rate} — 1.5x their rate before the "
-                    f"October raise — instead of ${c.current_ot_rate}. "
-                    f"Updating that rate would close it.")
-        else:
-            tail = ("Unexplained: the pre-raise rate on all hours, the "
-                    "register's own wage and hours, and the workbook's typed "
-                    "overtime rate were all tested and none reproduces it.")
-        out.append(WeekFinding(
-            kind="dues_difference",
-            line=(f"{who} ({c.emp_id}): we calculate ${c.ours} of dues, "
-                  f"Payentry deducted ${c.payentry}, a difference of ${diff}. "
-                  f"{tail}"),
-            emp_ids=(c.emp_id,), cause=c.cause))
-    return out
