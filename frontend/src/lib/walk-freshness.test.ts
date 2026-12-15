@@ -223,6 +223,8 @@ const WALK_SERVICES: Record<string, string[]> = {
     "../backend/app/services/payroll/week_focus.py",
   ],
   "register-match-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/dues_eligibility.py",
+    "../backend/app/services/payroll/union_membership.py",
     "../backend/app/services/payroll/register_match.py",
     "../backend/app/services/payroll/week_findings.py",
     "../backend/app/services/payroll/register_import.py",

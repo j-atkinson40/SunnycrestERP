@@ -137,6 +137,10 @@ export interface WeekFocus {
      *  week would be noise. */
     no_dues: {
       emp_id: string
+      /** ⚠️ The UUID, because the name is an ENTRANCE. These people have no
+       *  dues row, so they are absent from the week table — this is the only
+       *  place their union member pane can be opened from. */
+      employee_id: string
       person: string
       reason: string
       why: string
@@ -1211,6 +1215,59 @@ export interface RegisterMatch {
 export async function getRegisterMatch(weekId: string) {
   const r = await apiClient.get<RegisterMatch>(
     `${BASE}/weeks/${weekId}/register-match`,
+  )
+  return r.data
+}
+
+/* ── union membership, probation and the dues card ──────────────────────── */
+
+/** What the roster records about one person's union membership.
+ *
+ * ⚠️ **NULLS ARRIVE AS NULL.** A date that came back pre-worded ("not
+ * recorded") could not be told from a recorded one, and the difference is
+ * what decides whether somebody is charged dues. */
+export interface UnionMembership {
+  employee_id: string
+  file_number: string
+  display_name: string
+  is_union_member: boolean
+  union_join_date: string | null
+  probation_end_date: string | null
+  dues_card_signed_date: string | null
+  initiation_fee_due: boolean
+  initiation_fee_paid_date: string | null
+}
+
+export async function getUnionMembership(employeeId: string) {
+  const r = await apiClient.get<UnionMembership>(
+    `${BASE}/employees/${encodeURIComponent(employeeId)}/union`,
+  )
+  return r.data
+}
+
+/** Record membership, probation or the dues card.
+ *
+ * ⚠️ **AN OMITTED FIELD IS LEFT ALONE; `""` CLEARS A DATE.** "I did not touch
+ * the dues card" and "there is no dues card" are different requests, and a
+ * client that collapsed them would make one of them unsayable. */
+export async function setUnionMembership(
+  employeeId: string,
+  fields: {
+    is_union_member?: boolean
+    union_join_date?: string | null
+    probation_end_date?: string | null
+    dues_card_signed_date?: string | null
+    initiation_fee_due?: boolean
+  },
+) {
+  const body = new URLSearchParams()
+  for (const [k, v] of Object.entries(fields)) {
+    if (v === undefined) continue
+    body.set(k, v === null ? "" : String(v))
+  }
+  const r = await apiClient.put<UnionMembership & { changed: string[] }>(
+    `${BASE}/employees/${encodeURIComponent(employeeId)}/union`,
+    body,
   )
   return r.data
 }

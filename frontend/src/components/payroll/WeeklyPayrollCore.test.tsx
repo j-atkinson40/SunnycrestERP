@@ -34,12 +34,14 @@ const FOCUS = {
     no_dues: [
       {
         emp_id: "9100",
+        employee_id: "emp-9100",
         person: "Nobody, Office",
         reason: "not_a_union_member",
         why: "not on the roster as a union member",
       },
       {
         emp_id: "9101",
+        employee_id: "emp-9101",
         person: "New, Hire",
         reason: "still_on_probation",
         why: "still on probation this week — dues start the week after it ends",
@@ -248,6 +250,10 @@ const api = vi.hoisted(() => ({
   // renders the "could not be read" branch in every test rather than throwing
   // — the same swallowed shape as the question exports above.
   getRegisterMatch: vi.fn(),
+  // ⚠️ The union row's own calls. Silent if absent — reached inside a
+  // try/catch, so the row renders "could not be read" and says nothing.
+  getUnionMembership: vi.fn(),
+  setUnionMembership: vi.fn(),
 }))
 
 const setupApi = vi.hoisted(() => ({
@@ -315,6 +321,12 @@ beforeEach(() => {
   })
   api.postHourCorrection.mockResolvedValue({})
   api.getRegisterMatch.mockResolvedValue(MATCH)
+  api.getUnionMembership.mockResolvedValue({
+    employee_id: "emp-9101", file_number: "9101", display_name: "New, Hire",
+    is_union_member: false, union_join_date: null, probation_end_date: null,
+    dues_card_signed_date: null, initiation_fee_due: false,
+    initiation_fee_paid_date: null,
+  })
   // No status recorded — which is what every employee on production carries,
   // so it is the right default for a pane test rather than the convenient one.
   api.getEmployeeStatus.mockResolvedValue({
@@ -1724,6 +1736,7 @@ describe("the population the dues total is over", () => {
         on_the_week: 17,
         no_dues: [1, 2, 3, 4].map((i) => ({
           emp_id: `91${i}`,
+          employee_id: `emp-91${i}`,
           person: `Nobody ${i}`,
           reason: "not_a_union_member",
           why: "not on the roster as a union member",
@@ -1736,6 +1749,23 @@ describe("the population the dues total is over", () => {
     expect(
       row.textContent!.match(/not on the roster as a union member/g),
     ).toHaveLength(1)
+  })
+
+  it("opens a pane from a name, which is their only entrance", async () => {
+    // ⚠️ **FOUND BY WALKING IT.** The walk clicked `week-row-14` to reach a
+    // non-member's pane and timed out: a person who owes no dues has no dues
+    // row, so they are absent from the week table — which is where every
+    // other route to a member pane starts. Recording a union hire as a member
+    // and setting his probation end is exactly what somebody needs to do to
+    // one of them, and until this line he could not be reached at all.
+    const user = userEvent.setup()
+    renderCore()
+    await screen.findByTestId("owes-no-dues")
+    await user.click(screen.getByTestId("no-dues-9101"))
+    const pane = await screen.findByTestId("union-pane-why")
+    expect(pane.textContent).toContain("still on probation")
+    // And the row that records the date is in it.
+    expect(await screen.findByTestId("union-row")).toBeTruthy()
   })
 
   it("says 'none' rather than going blank when everybody owes dues", async () => {

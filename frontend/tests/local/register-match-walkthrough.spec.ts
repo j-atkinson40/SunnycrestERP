@@ -522,6 +522,114 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     await shotFull(page, "match-06-the-pennies-and-nothing-else")
   })
 
+  test("the union member pane records a probation end, and dues then start on their own", async ({
+    page,
+  }) => {
+    // ⚠️ **THE ENTRANCE `r249` SHIPPED WITHOUT, WALKED.** James, about Patrick
+    // Davis: *"open his union member pane and set his probation end date. Then
+    // dues and the $10 initiation start on their own the week after it ends,
+    // instead of someone having to remember."* There was no such pane and no
+    // route behind one — the columns were added for a rule that charges dues
+    // and nothing could fill them, and card 3 could not either, because it
+    // marks a union member from a dues deduction and his dues have not
+    // started.
+    //
+    // This walks the whole claim on the real week: open a non-member's pane,
+    // record membership and a probation end, and read back that the week
+    // still owes nothing and the week after owes dues.
+    const target = sql(py(
+      "from app.models.payroll_report import PayrollReportEmployee as E\n"
+      + "e = db.query(E).filter(E.tenant_id==C, E.is_union_member==False)\\\n"
+      + "    .order_by(E.payentry_file_number).first()\n"
+      + "print(f'{e.id}|{e.payentry_file_number}')"))
+    const [employeeId, fileNumber] = target.split("|")
+    console.log(`[walk] a non-member to record: #${fileNumber}`)
+
+    await signIn(page, SUSAN)
+    const token = `Bearer ${await tokenOf(page)}`
+    const headers = { Authorization: token, "X-Company-Slug": SLUG }
+
+    // ⚠️ Read first, so the walk knows the starting state rather than
+    // assuming it — the roster is built from a real register.
+    const before = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/employees/${employeeId}/union`,
+      { headers })).json()
+    expect(before.is_union_member).toBe(false)
+    expect(before.probation_end_date).toBeNull()
+
+    // The pane's own write, form-encoded on a PUT.
+    const put = await page.request.put(
+      `${API}/api/v1/payroll-reports/employees/${employeeId}/union`,
+      { headers, form: { is_union_member: "true",
+                         probation_end_date: "2026-12-18",
+                         initiation_fee_due: "true" } })
+    expect(put.status()).toBe(201)
+    const recorded = await put.json()
+    expect(recorded.changed.sort()).toEqual(
+      ["initiation_fee_due", "is_union_member", "probation_end_date"])
+
+    try {
+      // ⚠️ **AND THE RULE THEN DOES IT ON ITS OWN.** Probation ends Friday
+      // 2026-12-18, inside the week ending Saturday 2026-12-19 — so that week
+      // owes nothing, and the week after owes dues.
+      const verdicts = JSON.parse(sql(py(
+        "import json\n"
+        + "from datetime import date\n"
+        + "from app.models.payroll_report import PayrollReportEmployee\n"
+        + "from app.services.payroll.dues_eligibility import dues_eligibility\n"
+        + `e = db.get(PayrollReportEmployee, ${JSON.stringify(employeeId)})\n`
+        + "db.refresh(e)\n"
+        + "print(json.dumps({\n"
+        + "  'during': dues_eligibility(e, date(2026,12,19)).reason,\n"
+        + "  'after': dues_eligibility(e, date(2026,12,26)).eligible,\n"
+        + "}))")))
+      console.log(`[walk] week ending 12-19: ${verdicts.during}; `
+        + `week ending 12-26 owes dues: ${verdicts.after}`)
+      expect(verdicts.during).toBe("still_on_probation")
+      expect(verdicts.after).toBe(true)
+
+      // ⚠️ **AND THE PANE SHOWS IT, WHERE JAMES SAID TO LOOK.** Reached the
+      // way Susan reaches it: the week table, then the person's name. The
+      // first version of this step clicked the dues chip and screenshotted
+      // the Focus — the pane was never on screen, and only reading the image
+      // said so.
+      // ⚠️ **FROM THE "owes no dues" LINE, NOT THE WEEK TABLE, AND WALKING IT
+      // IS WHAT FOUND THAT.** The first version clicked `week-row-14` and
+      // timed out after fifteen seconds: a non-member has no dues row, so he
+      // is absent from the week table — which is where every other route to a
+      // member pane starts. His name on the approve step is the only entrance
+      // he has, and it did not exist until this walk asked for it.
+      await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+      await expect(page.getByTestId("owes-no-dues")).toBeVisible({
+        timeout: 60_000,
+      })
+      await page.getByTestId(`no-dues-${fileNumber}`).click()
+      const row = page.getByTestId("union-row")
+      await expect(row).toBeVisible({ timeout: 20_000 })
+      // ⚠️ **THE DATE IS AN INPUT VALUE, NOT TEXT.** A `toContainText` on the
+      // row cannot see it — `textContent` skips form values — and the failure
+      // read as "the pane did not load" when the pane had loaded and was
+      // showing the date. Assert the control, not the prose around it.
+      await expect(row.getByTestId("union-probation_end_date"))
+        .toHaveValue("2026-12-18")
+      await expect(row).toContainText("Yes — change to no")
+      await row.scrollIntoViewIfNeeded()
+      await shotFull(page, "match-07-the-union-member-pane")
+    } finally {
+      // ⚠️ Put the roster back: this walk's tenant is re-seeded between runs,
+      // but a walk that leaves a person a union member changes what the
+      // comparison above reports on a re-run inside one seeding.
+      sql(py(
+        "from app.models.payroll_report import PayrollReportEmployee\n"
+        + `e = db.get(PayrollReportEmployee, ${JSON.stringify(employeeId)})\n`
+        + "e.is_union_member = False\n"
+        + "e.probation_end_date = None\n"
+        + "e.initiation_fee_due = False\n"
+        + "db.commit()\n"
+        + "print('restored')"))
+    }
+  })
+
   test("answering Bridgeable's list turns every difference into one decision", async ({
     page,
   }) => {

@@ -158,6 +158,12 @@ def _flag_payload(flags) -> dict:
     }
 
 
+#: ⚠️ A sentinel for "the caller did not mention this field", distinct from
+#: `None`, which means "clear it". `None` cannot carry both meanings and a
+#: form that tried would make one of them unsayable.
+_ABSENT = object()
+
+
 def _week_payload(week: PayrollWeek) -> dict:
     return {
         "id": week.id,
@@ -1819,6 +1825,101 @@ def set_employee_status(
     return status_service.shape_change(
         change,
         by_name=f"{current_user.first_name} {current_user.last_name}".strip())
+
+
+@router.get("/employees/{employee_id}/union")
+def get_union_membership(
+    employee_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """What the roster records about this person's union membership."""
+    from app.services.payroll import union_membership
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    emp = _employee_or_404(db, current_user.company_id, employee_id)
+    return union_membership.shape(emp)
+
+
+@router.put("/employees/{employee_id}/union", status_code=201)
+def set_union_membership(
+    employee_id: str,
+    is_union_member: bool | None = Form(None),
+    union_join_date: str | None = Form(None),
+    probation_end_date: str | None = Form(None),
+    dues_card_signed_date: str | None = Form(None),
+    initiation_fee_due: bool | None = Form(None),
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Record union membership, probation and the dues card for one person.
+
+    ⚠️ **THIS ROUTE EXISTS BECAUSE `r249` SHIPPED TWO COLUMNS NOBODY COULD
+    FILL.** The only roster writes were `new-people` (which needs held hours in
+    a specific week), the payroll-status route, and card 3's fill-from-register
+    — and card 3 can only mark somebody a union member once the register shows
+    a dues deduction for them, which cannot happen while they are on probation.
+    Patrick Davis is exactly that: a union hire whose dues have not started, so
+    the fact that would start them is the one fact nothing could record.
+
+    ⚠️ **`payroll.approve`, NOT ADMIN**, for the same reason as the status
+    route: Susan is the person who knows, and a fact known by one person and
+    recordable only by another stays unrecorded.
+
+    ⚠️ **AN OMITTED FIELD IS LEFT ALONE; AN EMPTY ONE CLEARS THE DATE.** A form
+    that could not tell "I did not touch the dues card" from "there is no dues
+    card" would make one of those unsayable, and both are things somebody
+    means. `""` is the clear; absence is the no-op.
+    """
+    from app.services.payroll import union_membership
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    emp = _employee_or_404(db, current_user.company_id, employee_id)
+
+    def _date_or_clear(value: str | None, field: str):
+        if value is None:
+            return _ABSENT
+        if value.strip() == "":
+            return None
+        try:
+            return date.fromisoformat(value.strip())
+        except ValueError as exc:
+            raise HTTPException(422, {
+                "code": "bad_date",
+                "message": f"{value!r} is not a date in YYYY-MM-DD form "
+                           f"({field}).",
+            }) from exc
+
+    updates: dict = {}
+    for field, raw in (("union_join_date", union_join_date),
+                       ("probation_end_date", probation_end_date),
+                       ("dues_card_signed_date", dues_card_signed_date)):
+        parsed = _date_or_clear(raw, field)
+        if parsed is not _ABSENT:
+            updates[field] = parsed
+    if is_union_member is not None:
+        updates["is_union_member"] = is_union_member
+    if initiation_fee_due is not None:
+        updates["initiation_fee_due"] = initiation_fee_due
+
+    try:
+        change = union_membership.set_membership(db, employee=emp,
+                                                 updates=updates)
+    except union_membership.UnionMembershipError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    # ⚠️ **AUDITED WITH BOTH HALVES, because this record decides whether a
+    # person is charged union dues.** A no-op writes nothing, so the trail
+    # stays readable.
+    if change.changes:
+        audit_service.log_action(
+            db, current_user.company_id, "payroll_union_membership_changed",
+            "payroll_report_employee", emp.id, user_id=current_user.id,
+            changes=change.changes)
+    db.commit()
+    return {**union_membership.shape(emp), "changed": list(change.moved)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
