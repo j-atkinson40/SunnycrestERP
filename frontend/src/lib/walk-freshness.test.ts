@@ -222,6 +222,13 @@ const WALK_SERVICES: Record<string, string[]> = {
     "../backend/app/services/payroll/hours_answer.py",
     "../backend/app/services/payroll/week_focus.py",
   ],
+  "register-match-walkthrough.spec.ts": [
+    "../backend/app/services/payroll/register_match.py",
+    "../backend/app/services/payroll/week_findings.py",
+    "../backend/app/services/payroll/register_import.py",
+    "../backend/app/services/payroll/rate_writer.py",
+    "../backend/app/services/payroll/service.py",
+  ],
   "hours-answer-round-trip-walkthrough.spec.ts": [
     "../backend/app/services/payroll/hours_questions.py",
     "../backend/app/services/payroll/hours_answer.py",

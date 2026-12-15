@@ -59,6 +59,20 @@ DECISION_OUTCOMES: dict[str, str] = {
     "corrected": "Hours were corrected; see the correction.",
     "asked": "Asked someone and waiting on an answer.",
     "not_an_issue": "Looked at and not a problem.",
+    # ⚠️ **THE 5a BRIEF'S THREE ANSWERS TO A DUES DIFFERENCE**, added
+    # 2026-12-15 when `register_match` gave them something to attach to. They
+    # are HERE, not in `register_match`, because this is the set the edge
+    # validates against and an outcome that does not appear here is refused.
+    # `register_match.ANSWERS` carries the labels and a test asserts its ids
+    # are a subset of this map — two places know these names and neither may
+    # drift from the other silently.
+    #
+    # ⚠️ They add no buttons to any other finding: the per-finding answers are
+    # chosen by the frontend's own code-keyed map, and this set is read only to
+    # validate a posted outcome and to label a recorded one.
+    "catch_up": "The difference is added to next week's deduction.",
+    "payentry_is_right": "Our figure is wrong; the deduction stands.",
+    "ask_hr_one": "Asked HR One before the month is filed.",
 }
 
 

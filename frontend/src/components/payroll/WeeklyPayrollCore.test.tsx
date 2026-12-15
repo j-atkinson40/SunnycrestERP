@@ -97,6 +97,64 @@ const PENDING_WEEK = {
   cutoff_provenance: { status: "assumed", source: "James, 2026-11-17" },
 }
 
+/**
+ * The register match, as the endpoint serves it.
+ *
+ * ⚠️ **TWO DIFFERENCES, ONE WITH A CAUSE AND ONE WITHOUT**, because the
+ * without-a-cause row is the one the screen must not embellish. And a `matched`
+ * count with no array behind it, which is the serving shape: matching members
+ * are counted, not listed.
+ */
+const MATCH = {
+  week_number: 44,
+  week_end_date: "2026-10-31",
+  check_date: "2026-11-05",
+  imported: true,
+  matched: 11,
+  compared: 13,
+  explained: 1,
+  differing: [
+    {
+      emp_id: "E02",
+      person: "Member E02",
+      finding_key: "dues_difference:E02:",
+      ours: "18.84",
+      payentry: "18.68",
+      difference: "0.16",
+      cause: "typed from the workbook, whose overtime rate is stale",
+      workbook_ot_rate: "35.8350",
+      current_ot_rate: "36.8100",
+    },
+    {
+      emp_id: "E07",
+      person: "Member E07",
+      finding_key: "dues_difference:E07:",
+      ours: "14.38",
+      payentry: "9.99",
+      difference: "4.39",
+      cause: null,
+      workbook_ot_rate: null,
+      current_ot_rate: "33.5100",
+    },
+  ],
+  incomparable: [
+    {
+      emp_id: "E99",
+      person: "E99",
+      ours: null,
+      payentry: "12.34",
+      why: "the register deducted union dues from this person and we have no dues figure for them this week",
+    },
+  ],
+  findings: [],
+  sentence: "11 of 13 match; 2 differ, 1 of them explained by the workbook's stale overtime rate; 1 cannot be compared.",
+  answers: [
+    { id: "catch_up", label: "Catch up next week", effect: "The difference is added to next week's deduction." },
+    { id: "payentry_is_right", label: "Payentry is right", effect: "Our figure is wrong; leave the deduction as it stands." },
+    { id: "ask_hr_one", label: "Ask HR One", effect: "Neither figure is trusted yet; ask before the month is filed." },
+  ],
+}
+
 const api = vi.hoisted(() => ({
   getWeekFocus: vi.fn(),
   getUnionDuesPane: vi.fn(),
@@ -135,6 +193,11 @@ const api = vi.hoisted(() => ({
   getAnswererTimecard: vi.fn(),
   postPayentryTick: vi.fn(),
   postPunchChanges: vi.fn(),
+  // ⚠️ **ADDED 2026-12-15 WITH THE REGISTER MATCH, AND IT IS A SILENT ONE.**
+  // `RegisterMatchBody` calls it inside a try/catch, so an absent export
+  // renders the "could not be read" branch in every test rather than throwing
+  // — the same swallowed shape as the question exports above.
+  getRegisterMatch: vi.fn(),
 }))
 
 const setupApi = vi.hoisted(() => ({
@@ -201,6 +264,7 @@ beforeEach(() => {
     permission_key: "payroll.hours_answer",
   })
   api.postHourCorrection.mockResolvedValue({})
+  api.getRegisterMatch.mockResolvedValue(MATCH)
   // No status recorded — which is what every employee on production carries,
   // so it is the right default for a pane test rather than the convenient one.
   api.getEmployeeStatus.mockResolvedValue({
@@ -1397,5 +1461,121 @@ describe("Tom's answer in Susan's Focus", () => {
     } finally {
       field.remove()
     }
+  })
+})
+
+/**
+ * The register match — the section that used to say it had no endpoint.
+ *
+ * ⚠️ Each of these goes red if the thing it names is removed. The
+ * fetch-failed test in particular: a section that rendered nothing on a failed
+ * read would look identical to one reporting that everything matched, which is
+ * exactly the claim the old note existed to avoid making.
+ */
+describe("the register match", () => {
+  it("shows the comparison and drops the old no-endpoint note", async () => {
+    renderCore()
+    await screen.findByTestId("register-match")
+    expect(screen.getByTestId("register-match-sentence").textContent).toContain(
+      "11 of 13 match",
+    )
+    // ⚠️ The note this PR removes. Pinned by its words so a reintroduction is
+    // caught rather than merely noticed.
+    expect(
+      screen.queryByText(/not shown on this screen yet/i),
+    ).not.toBeInTheDocument()
+  })
+
+  it("counts matching members and lists none of them", async () => {
+    renderCore()
+    await screen.findByTestId("register-match")
+    const rows = screen.getAllByTestId(/^register-difference-/)
+    expect(rows).toHaveLength(2)
+    expect(screen.queryByTestId("register-difference-E04")).toBeNull()
+  })
+
+  it("names both rates when there is a cause", async () => {
+    renderCore()
+    const row = await screen.findByTestId("register-difference-E02")
+    expect(row.textContent).toContain("18.84")
+    expect(row.textContent).toContain("18.68")
+    expect(row.textContent).toContain("stale")
+    expect(row.textContent).toContain("35.8350")
+    expect(row.textContent).toContain("36.8100")
+  })
+
+  it("says only that it doesn't match when there is no cause", async () => {
+    renderCore()
+    const row = await screen.findByTestId("register-difference-E07")
+    expect(row.textContent).toContain("4.39")
+    expect(row.textContent).toMatch(/doesn.t match/i)
+    // ⚠️ **NO RATE IS NAMED ON AN UNEXPLAINED ROW.** Rendering
+    // `current_ot_rate` here would read as an accusation against a rate the
+    // recompute did not implicate.
+    expect(row.textContent).not.toContain("33.5100")
+  })
+
+  it("says the member it cannot compare, with the reason said once", async () => {
+    renderCore()
+    // The name carries the testid; the reason is on the grouping line, said
+    // once for everybody it covers rather than repeated per person.
+    const gap = await screen.findByTestId("register-gap-E99")
+    expect(gap.textContent).toBe("E99")
+    expect(gap.closest("li")?.textContent).toContain("no dues figure for them")
+  })
+
+  it("offers the 5a brief's three answers and records one", async () => {
+    const user = userEvent.setup()
+    renderCore()
+    await screen.findByTestId("register-difference-E02")
+    expect(
+      screen.getByTestId("register-answer-E02-catch_up").textContent,
+    ).toContain("Catch up next week")
+    expect(screen.getByTestId("register-answer-E02-payentry_is_right")).toBeTruthy()
+    expect(screen.getByTestId("register-answer-E02-ask_hr_one")).toBeTruthy()
+
+    await user.click(screen.getByTestId("register-answer-E02-catch_up"))
+    await waitFor(() =>
+      // ⚠️ The key is the SERVED one, not a key the page assembled. A page that
+      // built its own would drift from `finding_key` the first time either moved.
+      expect(api.postWeekDecision).toHaveBeenCalledWith(
+        WEEK_ID,
+        "dues_difference:E02:",
+        "catch_up",
+        "Catch up next week",
+      ),
+    )
+  })
+
+  it("offers no answers to a reader who cannot approve", async () => {
+    renderCore({ readOnly: true })
+    await screen.findByTestId("register-difference-E02")
+    expect(screen.queryByTestId("register-answer-E02-catch_up")).toBeNull()
+  })
+
+  it("says the comparison could not be read rather than showing nothing", async () => {
+    api.getRegisterMatch.mockRejectedValue(new Error("down"))
+    renderCore()
+    const said = await screen.findByTestId("register-match-unread")
+    expect(said.textContent).toMatch(/not the same as/i)
+    expect(screen.queryByTestId("register-match")).toBeNull()
+  })
+
+  it("reports an un-imported week as itself, not as agreement", async () => {
+    api.getRegisterMatch.mockResolvedValue({
+      ...MATCH,
+      imported: false,
+      matched: 0,
+      compared: 0,
+      explained: 0,
+      differing: [],
+      incomparable: [],
+      sentence:
+        "No register check dated 2026-11-05 has been imported, so there is nothing to check our figures against yet.",
+    })
+    renderCore()
+    const sentence = await screen.findByTestId("register-match-sentence")
+    expect(sentence.textContent).toContain("has been imported")
+    expect(screen.queryByTestId("register-match-differences")).toBeNull()
   })
 })

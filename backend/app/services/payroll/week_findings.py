@@ -191,6 +191,18 @@ def explain_dues_difference(*, emp_id: str, ours: Decimal, payentry: Decimal,
     """
     if ours == payentry:
         return DuesCause(emp_id, ours, payentry, None, current_ot_rate, None)
+    # ⚠️ **THE SECOND CLAUSE IS A SHORT-CIRCUIT, NOT A GUARD**, established by
+    # break test on 2026-12-15: remove `stale_ot_rate == current_ot_rate` and
+    # nothing changes, because with an equal rate `recompute` returns `ours`,
+    # and `ours != payentry` is the precondition for being here at all. It
+    # saves a recompute and reads as the reason; the reason is one line down.
+    # CLAUDE.md §11, "a guard whose protection is supplied by a layer beneath
+    # it" — kept, and now documented as which.
+    #
+    # ⚠️ It is also the branch EVERY REAL CHECK TAKES: 0 of 773 checks in the
+    # real year register print an OT rate that is not exactly 1.5x the Reg
+    # rate, and our stored rates derive 1.5x. See `register_match`'s docstring
+    # for what that means for this attribution.
     if stale_ot_rate is None or stale_ot_rate == current_ot_rate:
         return DuesCause(emp_id, ours, payentry, None, current_ot_rate, None)
     if recompute(stale_ot_rate) == payentry:
