@@ -61,7 +61,13 @@ const SHEET = {
     bereavement_hrs: "0", winter_hrs: "0", misc_amt: "0.00",
     vac_amt: "0.00", vac_hrs: "0", union_dues: "0.00",
   },
-  without_department: 1,
+  unplaced: [
+    {
+      file_number: "9",
+      display_name: "Member 9",
+      reason: "not yet on any register",
+    },
+  ],
   unbucketed_pay_types: [],
 }
 
@@ -101,8 +107,37 @@ describe("the input sheet", () => {
     expect(screen.getByTestId("input-dept-not recorded").textContent).toBe(
       "Department not recorded",
     )
-    expect(screen.getByTestId("input-no-dept").textContent).toContain(
-      "1 of 3 have no department recorded",
+    // ⚠️ **THE PERSON AND THE REASON, NOT A COUNT.** This asserted
+    // "1 of 3 have no department recorded" while the page went on to print a
+    // hardcoded second sentence — *"the roster does not carry a department
+    // for anybody yet"* — that no test touched and that stopped being true
+    // the day departments came off the register.
+    const note = screen.getByTestId("input-no-dept").textContent ?? ""
+    expect(note).toContain("1 of 3 could not be placed")
+    expect(note).toContain("Member 9: not yet on any register")
+    expect(note).not.toContain("for anybody yet")
+  })
+
+  it("says nothing about departments when everybody is placed", async () => {
+    // ⚠️ The normal week, and the one the old sentence got wrong: with
+    // `unplaced` empty there is no paragraph at all, rather than "0 of 3".
+    get.mockResolvedValue({ data: { ...SHEET, unplaced: [] } })
+    render(<InputSheet weekId="w-1" canEnterMisc={false} />)
+    await screen.findByTestId("input-sheet")
+    expect(screen.queryByTestId("input-no-dept")).toBeNull()
+  })
+
+  it("heads the screen with the sheet's own name, and the paper with the workbook's", async () => {
+    // ⚠️ **THE PANE'S TITLE NAMED THE OTHER SHEET.** On screen this sat under
+    // "Week 44 dues · 12 of 12 paying", which is not what it is. On paper it
+    // stands alone beside the workbook and carries the workbook's header.
+    render(<InputSheet weekId="w-1" canEnterMisc={false} />)
+    await screen.findByTestId("input-sheet")
+    expect(screen.getByTestId("input-sheet-heading").textContent).toBe(
+      "Week 44 payroll input",
+    )
+    expect(screen.getByTestId("input-sheet-paper-heading").textContent).toBe(
+      "SUNNYCREST INC. · week 44",
     )
   })
 
@@ -196,10 +231,16 @@ describe("printing one sheet when several are mounted", () => {
     // catch it.
     const user = userEvent.setup()
     let classesDuringDialog = ""
+    let pageRuleDuringDialog = ""
+    let ancestorsDuringDialog = 0
     Object.defineProperty(window, "print", {
       value: () => {
         classesDuringDialog =
           document.querySelector('[data-testid="input-sheet"]')?.className ?? ""
+        pageRuleDuringDialog =
+          document.getElementById("payroll-print-page")?.textContent ?? ""
+        ancestorsDuringDialog =
+          document.querySelectorAll(".printing-ancestor").length
       },
       writable: true,
     })
@@ -207,7 +248,30 @@ describe("printing one sheet when several are mounted", () => {
     await screen.findByTestId("input-sheet")
     await user.click(screen.getByTestId("input-sheet-print"))
     await waitFor(() => expect(classesDuringDialog).toContain("printing"))
-    // And it is gone again, so the next print does not carry two sheets.
+
+    // ⚠️ **THIRTEEN COLUMNS GO ON THE PAPER SIDEWAYS, AND THE RULE HAS TO
+    // EXIST.** The stylesheet carried a comment saying this sheet "lands on
+    // paper sideways" and no `size` anywhere — so it printed portrait and six
+    // columns, UNION DUES $ among them, fell off the right edge. `@page`
+    // takes no class selector, so the rule is injected for the dialog and
+    // this is the only place that can see it.
+    expect(pageRuleDuringDialog).toContain("size: landscape")
+    expect(pageRuleDuringDialog).toContain("margin: 12mm")
+
+    // ⚠️ **EVERY ANCESTOR IS MARKED, AND THIS IS THE HALF THAT CANNOT BE
+    // SEEN ANYWHERE ELSE.** The print stylesheet stops ancestors constraining
+    // the sheet by targeting this class; the sheet was clipped to its pane's
+    // 378px because nothing did. `*:has(.dues-sheet.printing)` would say the
+    // same thing and would match NOTHING, silently, in a browser without
+    // `:has()` — the same shape of defect as the comment that claimed a
+    // landscape no rule implemented. Walking the chain can be asserted.
+    expect(ancestorsDuringDialog).toBeGreaterThan(0)
+    // And unmarked again, so the next render is not laid out for paper.
+    expect(document.querySelectorAll(".printing-ancestor")).toHaveLength(0)
+
+    // And both are gone again: the next print carries neither two sheets nor
+    // the last sheet's orientation.
     expect(screen.getByTestId("input-sheet").className).not.toContain("printing")
+    expect(document.getElementById("payroll-print-page")).toBeNull()
   })
 })

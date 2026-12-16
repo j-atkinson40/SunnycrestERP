@@ -417,20 +417,27 @@ export function WeeklyPayrollCore({
             onClick={() =>
               openPane({
                 key: "union-dues",
-                title: `Week ${focus.week_number} dues`,
-                // ⚠️ Both numbers. "11 of 12 paying" says nothing about the
-                // seven people on the week who owe none — and a dues figure
-                // whose population is invisible is exactly how six
-                // non-members stayed in it.
-                subtitle:
-                  `${focus.dues.members_paying} of ${focus.dues.members_total} paying` +
-                  (focus.dues.no_dues.length > 0
-                    ? ` · ${focus.dues.no_dues.length} of ${focus.dues.on_the_week} owe none`
-                    : ""),
+                // ⚠️ **THE PANE HOLDS TWO SHEETS, SO ITS TITLE NAMES
+                // NEITHER.** It used to read "Week 44 dues · 12 of 12 paying
+                // · 7 of 19 owe none", and the input sheet — which is not a
+                // dues report — sat underneath it with that as the only
+                // heading above it. Each sheet now carries its own; the
+                // population moves to the dues sheet, whose fact it is.
+                title: `Week ${focus.week_number} payroll`,
+                subtitle: "dues and the input sheet, for paper",
                 body: (
                   <UnionDuesPaneBody
                     weekId={weekId}
                     canMarkSent={!readOnly}
+                    // ⚠️ Both numbers. "11 of 12 paying" says nothing about
+                    // the seven people on the week who owe none — and a dues
+                    // figure whose population is invisible is exactly how six
+                    // non-members stayed in it.
+                    population={
+                      focus.dues.no_dues.length > 0
+                        ? `${focus.dues.no_dues.length} of ${focus.dues.on_the_week} owe none`
+                        : undefined
+                    }
                   />
                 ),
               })

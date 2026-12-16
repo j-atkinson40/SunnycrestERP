@@ -88,7 +88,15 @@ def build(db: Session, week: PayrollWeek) -> dict[str, Any]:
         "members_paying": pane["members_paying"],
         "total_dues": report.totals.get("dues"),
         "total_dues_hours": report.totals.get("dues_hours"),
-        "total_dues_wage": report.totals.get("dues_wage"),
+        # ⚠️ **THE ROUNDED TOTAL, BECAUSE THE COLUMN ABOVE IT IS ROUNDED.**
+        # `totals["dues_wage"]` is the EXACT sum and printed as 13277.29605
+        # on week 44 — five decimals under a column of two, and 0.00395 away
+        # from the sum of the twelve figures printed above it. Tom adds that
+        # column up; a total that disagrees with its own column is the same
+        # defect as a column that falls off the page, and it was invisible
+        # until the columns stopped colliding. `dues_wage_rounded` has been
+        # produced alongside it the whole time.
+        "total_dues_wage": report.totals.get("dues_wage_rounded"),
         # ⚠️ What Susan hands to Payentry: name and amount, members paying
         # only. Built from the same rows as the sheet above it, so a figure
         # cannot appear in one and not the other.

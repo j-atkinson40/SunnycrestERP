@@ -127,8 +127,23 @@ export function InputSheet({
 
   return (
     <div ref={sheetRef} data-testid="input-sheet" className="dues-sheet">
+      {/* ⚠️ **TWO TITLES, BECAUSE THE PAGE AND THE PANE ANSWER DIFFERENT
+          QUESTIONS.** On paper the sheet stands alone on a desk beside the
+          workbook, so it carries the workbook's own header line. On screen it
+          sits under the dues sheet in one pane, and the pane's title used to
+          be the only heading above it — "Week 44 dues · 12 of 12 paying",
+          over a sheet that is not a dues report. */}
       <header className="flex flex-wrap items-baseline justify-between gap-2">
-        <h3 className="text-body font-medium text-content-strong">
+        <h3
+          className="text-body font-medium text-content-strong no-print"
+          data-testid="input-sheet-heading"
+        >
+          Week {sheet.week_number} payroll input
+        </h3>
+        <h3
+          className="hidden text-body font-medium text-content-strong print-only"
+          data-testid="input-sheet-paper-heading"
+        >
           SUNNYCREST INC. &middot; week {sheet.week_number}
         </h3>
         <span className="text-caption text-content-muted">
@@ -142,10 +157,11 @@ export function InputSheet({
             {sheet.columns.map((c) => (
               <th
                 key={c.key}
+                data-col={c.key}
                 className={
                   c.key === "display_name" || c.key === "dept"
-                    ? "py-1 text-left font-medium"
-                    : "py-1 text-right font-medium"
+                    ? "px-2 py-1 text-left font-medium first:pl-0 last:pr-0"
+                    : "px-2 py-1 text-right font-medium tabular-nums first:pl-0 last:pr-0"
                 }
               >
                 {c.label}
@@ -177,10 +193,11 @@ export function InputSheet({
                   {sheet.columns.map((c) => (
                     <td
                       key={c.key}
+                      data-col={c.key}
                       className={
                         c.key === "display_name" || c.key === "dept"
-                          ? "py-1 text-left"
-                          : "py-1 text-right font-mono"
+                          ? "px-2 py-1 text-left first:pl-0 last:pr-0"
+                          : "px-2 py-1 text-right font-mono tabular-nums first:pl-0 last:pr-0"
                       }
                     >
                       {CELL[c.key]?.(row) ?? ""}
@@ -214,11 +231,15 @@ export function InputSheet({
             </>
           ))}
           <tr className="font-medium" data-testid="input-sheet-totals">
-            <td className="py-1" />
-            <td className="py-1" />
-            <td className="py-1 text-left text-content-strong">TOTALS</td>
+            <td className="px-2 py-1 first:pl-0" />
+            <td className="px-2 py-1" />
+            <td className="px-2 py-1 text-left text-content-strong">TOTALS</td>
             {sheet.columns.slice(3).map((c) => (
-              <td key={c.key} className="py-1 text-right font-mono">
+              <td
+                key={c.key}
+                data-col={c.key}
+                className="px-2 py-1 text-right font-mono tabular-nums last:pr-0"
+              >
                 {c.key.endsWith("_amt") || c.key === "union_dues"
                   ? money(sheet.totals[c.key])
                   : hrs(sheet.totals[c.key])}
@@ -232,11 +253,20 @@ export function InputSheet({
       {/* ⚠️ **WHAT THE SHEET COULD NOT ESTABLISH, ON THE SHEET.** A department
           it could not place and a pay type no column covers are both things a
           reader must know before trusting a zero. */}
-      {sheet.without_department > 0 ? (
+      {/* ⚠️ **NAMED, AND THE REASON IS THE SERVER'S.** This paragraph used to
+          end with a hardcoded sentence — *"The roster does not carry a
+          department for anybody yet"* — which was true before r251 and false
+          from the moment departments came off the register, printing under a
+          sheet that showed seven of them. It now names the people and says
+          what each is waiting for, and it disappears when there are none. */}
+      {sheet.unplaced.length > 0 ? (
         <p className="mt-2 text-caption text-content-muted" data-testid="input-no-dept">
-          {sheet.without_department} of {sheet.row_count} have no department
-          recorded, so they are grouped at the end rather than placed. The
-          roster does not carry a department for anybody yet.
+          {sheet.unplaced.length} of {sheet.row_count} could not be placed in a
+          department, so they are grouped at the end:{" "}
+          {sheet.unplaced
+            .map((u) => `${u.display_name}: ${u.reason}`)
+            .join("; ")}
+          .
         </p>
       ) : null}
       {sheet.unbucketed_pay_types.length > 0 ? (
@@ -314,7 +344,9 @@ export function InputSheet({
               // ⚠️ **RECORD THEN PRINT**, as the dues sheet does: a copy that
               // was taken after the dialog could be taken after an edit.
               await postInputSheetCopy(weekId, "printed")
-              printOnly(sheetRef.current)
+              // ⚠️ Thirteen columns. Landscape is measured, not assumed:
+              // see the walk, which asserts every column lands on the paper.
+              printOnly(sheetRef.current, "landscape")
             })
           }
         >

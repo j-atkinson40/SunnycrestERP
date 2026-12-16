@@ -95,7 +95,11 @@ describe("the weekly dues sheet", () => {
     render(<WeeklyDuesSheet weekId="w-1" canMarkSent />)
 
     const sheet = await screen.findByTestId("weekly-dues-sheet")
-    expect(sheet).toHaveTextContent("Week 49 union dues")
+    // ⚠️ Its own heading. The pane above it now holds two sheets and names
+    // neither, so this is the only thing that says which sheet this is.
+    expect(screen.getByTestId("weekly-dues-heading").textContent).toBe(
+      "Week 49 dues",
+    )
     expect(sheet).toHaveTextContent("2 of 2 paying")
 
     const headers = screen

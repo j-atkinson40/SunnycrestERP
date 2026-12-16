@@ -28,12 +28,19 @@ import { printOnly } from "@/lib/payroll/print"
 export function WeeklyDuesSheet({
   weekId,
   canMarkSent,
+  population,
 }: {
   weekId: string
   /** ⚠️ From the server's permission answer, not re-derived here. Printing is
    *  reading; saying the sheet went to Tom is an assertion about the outside
    *  world and needs `payroll.approve`. */
   canMarkSent: boolean
+  /** How many on the week owe nothing — the other half of the denominator.
+   *  ⚠️ **IT USED TO LIVE ON THE PANE'S SUBTITLE**, where it sat above the
+   *  input sheet as well and read as a fact about both. It belongs to this
+   *  sheet: *"a dues figure whose population is invisible is exactly how six
+   *  non-members stayed in it."* */
+  population?: string
 }) {
   const [sheet, setSheet] = useState<Sheet | null | false>(null)
   const [busy, setBusy] = useState(false)
@@ -88,12 +95,15 @@ export function WeeklyDuesSheet({
 
   return (
     <div ref={sheetRef} data-testid="weekly-dues-sheet" className="dues-sheet">
-      <h3 className="text-h4 text-content-strong">
-        Week {sheet.week_number} union dues
+      {/* ⚠️ Its own heading, because the pane holds two sheets and its title
+          can only name one of them. */}
+      <h3 className="text-h4 text-content-strong" data-testid="weekly-dues-heading">
+        Week {sheet.week_number} dues
       </h3>
       <p className="mt-1 text-body-sm text-content-muted">
         Week ending {sheet.week_end_date} · checks dated {sheet.check_date} ·{" "}
         {sheet.members_paying} of {sheet.members_total} paying
+        {population ? ` · ${population}` : ""}
       </p>
 
       <table className="mt-3 w-full text-body-sm" data-testid="weekly-dues-table">
@@ -102,10 +112,11 @@ export function WeeklyDuesSheet({
             {sheet.columns.map((c) => (
               <th
                 key={c.key}
+                data-col={c.key}
                 className={
                   c.key === "display_name" || c.key === "file_number" || c.key === "dept"
-                    ? "py-1 text-left font-normal"
-                    : "py-1 text-right font-normal"
+                    ? "px-2 py-1 text-left font-normal first:pl-0 last:pr-0"
+                    : "px-2 py-1 text-right font-normal tabular-nums first:pl-0 last:pr-0"
                 }
               >
                 {c.label}
@@ -123,10 +134,11 @@ export function WeeklyDuesSheet({
               {sheet.columns.map((c) => (
                 <td
                   key={c.key}
+                  data-col={c.key}
                   className={
                     c.key === "display_name" || c.key === "file_number" || c.key === "dept"
-                      ? "py-1 text-content-strong"
-                      : "py-1 text-right tabular-nums"
+                      ? "px-2 py-1 text-content-strong first:pl-0 last:pr-0"
+                      : "px-2 py-1 text-right tabular-nums first:pl-0 last:pr-0"
                   }
                 >
                   {m[c.key] ?? "—"}
@@ -134,11 +146,19 @@ export function WeeklyDuesSheet({
               ))}
             </tr>
           ))}
-          <tr className="border-t border-border-subtle font-medium">
+          <tr
+            className="border-t border-border-subtle font-medium"
+            data-testid="weekly-dues-totals"
+          >
             {sheet.columns.map((c, i) => (
               <td
                 key={c.key}
-                className={i === 0 ? "py-1.5 text-content-strong" : "py-1.5 text-right tabular-nums"}
+                data-col={c.key}
+                className={
+                  i === 0
+                    ? "px-2 py-1.5 text-content-strong first:pl-0"
+                    : "px-2 py-1.5 text-right tabular-nums last:pr-0"
+                }
               >
                 {i === 0
                   ? "Total"

@@ -1321,9 +1321,11 @@ export interface InputSheet {
   rows: InputSheetRow[]
   row_count: number
   totals: Record<string, string>
-  /** ⚠️ The department is not recorded on the roster for anybody — measured on
-   *  production, 0 of 30. This counts the people the sheet could not place. */
-  without_department: number
+  /** Who the sheet could not place, and what each is waiting for. ⚠️ A COUNT
+   *  stood here, and the page paired it with a hardcoded reason that expired
+   *  the day departments started coming off the register. Empty is the normal
+   *  answer and renders nothing. */
+  unplaced: { file_number: string; display_name: string; reason: string }[]
   /** Pay types the week carried that no column covers. A bereavement column
    *  printing 0 for ever would otherwise look like a quiet week. */
   unbucketed_pay_types: string[]

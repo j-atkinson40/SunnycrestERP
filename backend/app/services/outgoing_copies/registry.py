@@ -64,7 +64,13 @@ KINDS: dict[str, DocumentKind] = {
         area="payroll",
         label="Weekly payroll input sheet",
         renderer="input_sheet_print",
-        renderer_version="1",
+        # ⚠️ **2 BECAUSE THE FROZEN CONTENT CHANGED SHAPE on 2026-12-17.** A
+        # copy made before then carries `without_department`, a count whose
+        # explanation lived in the page as a literal; one made after carries
+        # `unplaced`, naming each person and what they are waiting for. This
+        # field exists so a reader of an old copy can tell which they have —
+        # see `outgoing_copies.service.differs_from`.
+        renderer_version="2",
     ),
     #: The month's dues per member — what the R-115's Total Remittance is made
     #: of, person by person.
