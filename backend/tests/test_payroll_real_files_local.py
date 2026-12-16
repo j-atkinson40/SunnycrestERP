@@ -212,11 +212,21 @@ def test_week_44_hours_against_the_november_5_checks():
 
 
 def test_the_hours_file_has_one_employee_the_register_has_never_paid():
-    """⚠️ A real blocking finding, and correct behaviour.
+    """Employee 38 is listed in the hours file with no hours and appears
+    nowhere in a YEAR of registers.
 
-    Employee 38 is listed in the hours file with no hours and appears nowhere
-    in a YEAR of registers, so the identity check refuses the import until
-    somebody puts her on the roster. That is what the check is for.
+    ⚠️ **THIS TEST ASSERTED A BLOCKING REFUSAL AND HAD BEEN RED FOR SOME
+    TIME.** It read: *"the identity check refuses the import until somebody
+    puts her on the roster."* `validate_identity` now reports
+    `in_payentry_no_hours` as NON-blocking — somebody listed with no hours is
+    held, not refused, and the new-person flow is how she joins the roster.
+    The behaviour moved and this file did not.
+
+    ⚠️ **VERIFIED PRE-EXISTING BEFORE BEING TOUCHED**, at `origin/main`
+    (`2e58d44b`), rather than assumed from "it looks unrelated" — CLAUDE.md
+    §11, proximity is not necessity. It survived because this file needs the
+    three real exports and CI has none of them: a test in an environment the
+    gate cannot host, going stale with nothing able to say so.
     """
     import pdfplumber
 
@@ -232,8 +242,14 @@ def test_the_hours_file_has_one_employee_the_register_has_never_paid():
     known = {c.emp_id for c in reg.checks}
     assert hours.emp_ids - known == {"38"}
     report = validate_identity(hours, known_emp_ids=known)
-    assert not report.ok
-    assert any("38" in f.detail for f in report.blocking)
+    # ⚠️ NAMED, and not blocking. Both halves matter: a finding nobody raises
+    # loses her, and a refusal would stop the whole week's import over one
+    # person who simply has no hours.
+    assert report.ok
+    said = [f for f in report.findings if "38" in f.detail]
+    assert said, report.findings
+    assert said[0].kind == "in_payentry_no_hours"
+    assert not said[0].blocking
 
 
 def test_payentrys_deductions_are_the_workbooks_figures():
@@ -294,3 +310,66 @@ def test_the_detector_names_each_real_report():
     assert h.kind != r.kind
     # Every one of the three is a report the inbound email door will accept.
     assert {h.kind, r.kind, p.kind} == export_sniff.RECOGNISED_REPORTS
+
+
+# ── the department, which is a RUNNING section header ────────────────────────
+
+def test_every_check_in_the_real_register_carries_a_department():
+    """⚠️ **THE HEADER APPEARS ONCE AND DOES NOT REPEAT PER PAGE.**
+
+    Measured on the real year register 2026-12-16: 262 pages, `Department:
+    (NNN) Name` on **9** of them, seven departments, 1,275 checks. Carrying
+    the header forward gives every check a department; resetting it per page
+    gives 190 of the first 198 checks none — which is what the parser did
+    before, except that it set `department=None` unconditionally and nobody
+    saw the difference, because `payroll_report_employees.dept` was empty for
+    all 30 people on production and nothing read it.
+
+    ⚠️ This lives in the LOCAL file because it is an assertion about the real
+    export. The repository holds no register, and a synthetic one would prove
+    that the parser reads headers I wrote.
+    """
+    import pdfplumber
+
+    from app.services.payroll.register_parser import parse_register
+
+    with pdfplumber.open(_require(REGISTER_ENV)) as pdf:
+        result = parse_register(pdf)
+
+    missing = [c for c in result.checks if not c.department]
+    assert not missing, (
+        f"{len(missing)} of {len(result.checks)} checks have no department. "
+        "The header is a RUNNING one — carried across pages until the next.")
+
+    found = {c.department for c in result.checks}
+    # ⚠️ The seven the workbook groups by, and no eighth. An unexpected code
+    # is a department somebody added, which is a thing to know rather than to
+    # absorb silently into "not recorded".
+    assert found == {"101", "103", "106", "107", "108", "111", "201"}, found
+
+
+def test_the_registers_department_order_is_not_the_workbooks():
+    """⚠️ **WORTH PINNING, BECAUSE IT IS THE REASON `DEPT_ORDER` IS A
+    LITERAL.** The register prints its sections in numeric order — 101, 103,
+    106, 107, 108, 111, 201 — and the workbook's Input tab reads 101, **201**,
+    103, 106, 107, 108, 111. Sue's order is her own, and sorting the sheet by
+    anything the register does would reorder the page she reads.
+    """
+    import pdfplumber
+
+    from app.services.payroll.input_sheet import DEPT_ORDER
+    from app.services.payroll.register_parser import parse_register
+
+    with pdfplumber.open(_require(REGISTER_ENV)) as pdf:
+        result = parse_register(pdf)
+
+    seen: list[str] = []
+    for chk in result.checks:
+        if chk.department and chk.department not in seen:
+            seen.append(chk.department)
+
+    assert seen == sorted(seen), "the register's own order is numeric"
+    assert DEPT_ORDER != tuple(seen), (
+        "the workbook's order is NOT the register's — if these ever match, "
+        "check which one moved before deleting this assertion")
+    assert DEPT_ORDER[1] == "201", "201 sits second in the workbook"

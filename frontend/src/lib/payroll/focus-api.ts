@@ -219,11 +219,28 @@ export interface PayentryChecklistItem {
   work_date: string | null
   /** Worst of the people behind the line: a difference is the only state
    *  anybody has to act on today. */
-  state: "outstanding" | "matches" | "differs" | "cannot_tell"
+  state: "outstanding" | "matches" | "differs" | "cannot_tell" | "proposed"
   /** Said only where something has to be looked at. Empty while outstanding or
    *  matching — the card's closing line promises the check instead. */
   sentence: string
-  people: PayentryChangePerson[]
+  /** ⚠️ Punch-change lines carry PEOPLE; a weekly-overtime line carries file
+   *  numbers, because the move is not a punch and has nobody's clock-out
+   *  behind it. The two are told apart by `kind`, never by guessing from the
+   *  shape of this array. */
+  people: PayentryChangePerson[] | string[]
+  /** Absent on a punch-change line. `weekly_overtime_short` is a REG→OT move
+   *  the weekly-40 rule implies and Payentry's export does not carry. */
+  kind?: string
+  /** Present only on a proposed line: the arithmetic, and what to post. */
+  proposal?: {
+    move_hours: string
+    from_pay_type: string
+    to_pay_type: string
+    working: string
+    after: { reg_hrs: string; ot_hrs: string }
+    on_date: string | null
+    reason: string
+  }
 }
 
 export interface WeekRow {
@@ -1310,7 +1327,6 @@ export interface InputSheet {
   /** Pay types the week carried that no column covers. A bereavement column
    *  printing 0 for ever would otherwise look like a quiet week. */
   unbucketed_pay_types: string[]
-  open_questions: { column: string; why: string }[]
 }
 
 export async function getInputSheet(weekId: string) {

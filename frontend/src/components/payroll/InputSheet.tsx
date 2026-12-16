@@ -245,11 +245,6 @@ export function InputSheet({
           no column above covers. Those hours are in none of these totals.
         </p>
       ) : null}
-      {sheet.open_questions.length > 0 ? (
-        <p className="mt-1 text-caption text-content-muted no-print" data-testid="input-open-questions">
-          Not yet produced: {sheet.open_questions.map((q) => q.column).join(", ")}.
-        </p>
-      ) : null}
 
       {adding ? (
         <div

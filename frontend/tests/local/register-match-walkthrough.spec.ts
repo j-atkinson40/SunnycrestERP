@@ -706,6 +706,11 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     console.log(`[walk] workbook rows ${verdict.book_rows}, sheet rows `
       + `${verdict.sheet_rows}; ${verdict.no_dept} without a department`)
     console.log(`[walk] departments in order: ${verdict.dept_order.join(", ")}`)
+    // ⚠️ **EVERYONE IS PLACED NOW** — the department comes off the register's
+    // own running section header since r251, so somebody with no hours this
+    // week still has one. Before the ruling, seven of twenty-five had none;
+    // the one that can remain is the new hire the register has never paid.
+    expect(verdict.no_dept).toBeLessThanOrEqual(1)
     console.log(`[walk] misc total ${verdict.misc_total} `
       + `(workbook ${verdict.book_misc})`)
 
@@ -745,6 +750,96 @@ test.describe("week 44's real register, compared with what Susan approved", () =
 
     sql(py("db.execute(text(\"DELETE FROM payroll_week_misc WHERE "
            + "tenant_id=:c\"), {'c': C})\ndb.commit()\nprint('cleared')"))
+  })
+
+  test("the weekly 40 with paid time catches Sanchez, with the fix worked out", async ({
+    page,
+  }) => {
+    // ⚠️ **THE RULING OF 2026-12-16, ON THE REAL WEEK.** James: *"He worked 34
+    // hours and took 8 sick, 42 paid in all… paid time counted toward the 40,
+    // which is what the registers showed across the year. Payentry's time
+    // system doesn't apply that, so Sue fixes it by hand. Bridgeable should
+    // catch it as a question in the week, with the fix worked out."*
+    //
+    // ⚠️ `overtime_rules.check_overtime_split` had NO production caller: the
+    // rule was written on 2026-11-10, is correct, and had never once been run
+    // against a real week, so this disagreement went to the accountant's hand
+    // instead of to the Focus.
+    await signIn(page, SUSAN)
+    await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await expect(page.getByTestId("payentry-checklist")).toBeVisible({
+      timeout: 60_000,
+    })
+
+    const weekId = sql(py(
+      "r = db.execute(text(\"SELECT id FROM payroll_weeks WHERE tenant_id=:c \"\n"
+      + "    \"AND week_end_date='2026-10-31'\"), {'c': C}).first()\n"
+      + "print(r[0] if r else '')"))
+    const served = await (await page.request.get(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/focus`,
+      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
+                   "X-Company-Slug": SLUG } })).json()
+
+    const ot = served.findings.filter(
+      (f: { code: string }) => f.code === "weekly_overtime_short")
+    console.log(`[walk] ${ot.length} weekly-overtime finding(s) on week 44`)
+    // ⚠️ EXACTLY ONE on the real week — the rule change adds a question, not
+    // noise. Twenty-five people on the export and one disagreement.
+    expect(ot).toHaveLength(1)
+    expect(ot[0].message).toContain("34 worked + 8 sick = 42 paid in all")
+    expect(ot[0].message).toContain("2 hours should be overtime")
+    expect(ot[0].message).not.toContain("4E+1")
+
+    const proposed = served.payentry_checklist.filter(
+      (i: { kind?: string }) => i.kind === "weekly_overtime_short")
+    expect(proposed).toHaveLength(1)
+    // The workbook's own figures: 32 REG + 2 OT + 8 sick.
+    expect(proposed[0].proposal.after).toEqual({ reg_hrs: "32", ot_hrs: "2" })
+    console.log(`[walk] proposed: ${proposed[0].title}`)
+
+    const item = page.getByTestId("payentry-checklist-item").filter({
+      hasText: "Move 2 hours from REG to OT",
+    })
+    await expect(item).toBeVisible()
+    await item.scrollIntoViewIfNeeded()
+    await shotFull(page, "match-09-the-weekly-overtime-question")
+  })
+
+  test("the two 0.50s are the missing Friday lunch", async () => {
+    // ⚠️ **CONFIRMED, WHICH IS WHAT JAMES ASKED FOR.** Levine and McAuliffe
+    // are each exactly 0.50 of overtime above the workbook, both in dept 108,
+    // and both have a 9.50-hour Friday with no `-0.50` line. Asserted against
+    // the REAL export rather than a fixture, because the claim is about what
+    // that file contains.
+    const verdict = JSON.parse(sql(py(
+      "import json, os, pathlib, pdfplumber\n"
+      + "from decimal import Decimal as D\n"
+      + "from app.services.payroll.hours_parser import parse_employee_hours\n"
+      + "from app.services.payroll.overtime_rules import (\n"
+      + "    AUTO_LUNCH_HOURS, WEEKLY_OT_THRESHOLD, check_auto_lunch)\n"
+      + `with pdfplumber.open(pathlib.Path(os.path.expanduser(${JSON.stringify(HOURS_PDF)}))) as f:\n`
+      + "    r = parse_employee_hours(f)\n"
+      + "lunches = check_auto_lunch(r)\n"
+      + "out = {'lunches': [[x.emp_id, str(x.on_date)] for x in lunches],\n"
+      + "       'after': {}}\n"
+      + "for emp in ('21', '31'):\n"
+      + "    ls = [l for l in r.lines if l.emp_id == emp]\n"
+      + "    worked = sum((l.hours for l in ls if l.pay_type in ('REG','OT1')), D(0))\n"
+      + "    n = len([x for x in lunches if x.emp_id == emp])\n"
+      + "    after = worked + AUTO_LUNCH_HOURS * n\n"
+      + "    out['after'][emp] = [str(sum((l.hours for l in ls if l.pay_type=='OT1'), D(0))),\n"
+      + "                         str(max(D(0), after - WEEKLY_OT_THRESHOLD))]\n"
+      + "print(json.dumps(out))")))
+
+    console.log(`[walk] ${verdict.lunches.length} missing-lunch finding(s)`)
+    expect(verdict.lunches).toHaveLength(2)
+    expect(verdict.lunches.every((l: string[]) => l[1] === "2026-10-30")).toBe(true)
+
+    // ⚠️ The workbook's figures, to the cent.
+    expect(verdict.after["21"]).toEqual(["5.50", "5.00"])
+    expect(verdict.after["31"]).toEqual(["2.47", "1.97"])
+    console.log("[walk] with Friday's lunch taken: #21 5.50 -> 5.00, "
+      + "#31 2.47 -> 1.97 — the workbook's figures")
   })
 
   test("answering Bridgeable's list turns every difference into one decision", async ({

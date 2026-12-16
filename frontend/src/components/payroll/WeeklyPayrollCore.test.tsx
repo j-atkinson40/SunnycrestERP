@@ -1715,6 +1715,87 @@ describe("the register match", () => {
   })
 })
 
+describe("the weekly-overtime move on the Payentry list", () => {
+  const PROPOSED = {
+    ids: [],
+    kind: "weekly_overtime_short",
+    title: "Move 2 hours from REG to OT for 14",
+    where: "Payentry · hours",
+    ticked: false,
+    ticked_at: null,
+    work_date: "2026-10-30",
+    state: "proposed" as const,
+    sentence:
+      "34 worked + 8 sick = 42; 42 − 40 = 2 overtime, less the 0 Payentry already gave = 2 to move",
+    people: ["14"],
+    proposal: {
+      move_hours: "2.00",
+      from_pay_type: "REG",
+      to_pay_type: "OT1",
+      working: "34 worked + 8 sick = 42",
+      after: { reg_hrs: "32", ot_hrs: "2" },
+      on_date: "2026-10-30",
+      reason: "Weekly 40 with paid time counting toward it",
+    },
+  }
+
+  beforeEach(() => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      payentry_checklist: [PROPOSED],
+    })
+  })
+
+  it("shows the arithmetic and what the hours become", async () => {
+    renderCore()
+    const item = await screen.findByTestId("payentry-checklist-item")
+    expect(item.textContent).toContain("Move 2 hours from REG to OT")
+    expect(item.textContent).toContain("42 − 40 = 2 overtime")
+    expect(item.textContent).toContain("After: 32 REG + 2 OT")
+  })
+
+  it("will not let it be ticked before it is recorded", async () => {
+    // ⚠️ A tick means "I entered this in Payentry". Nothing has been proposed
+    // INTO Payentry until somebody presses it, so there is nothing to have
+    // entered.
+    renderCore()
+    await screen.findByTestId("payentry-checklist-item")
+    expect(
+      screen.getByTestId("payentry-checklist-tick").hasAttribute("disabled"),
+    ).toBe(true)
+  })
+
+  it("records the move as TWO corrections, REG down and OT up", async () => {
+    // ⚠️ **TWO POSTS, NOT ONE.** `payroll_hour_corrections` is per pay type
+    // and a move is a pair of deltas; posting only the OT would ADD hours to
+    // the week rather than move them.
+    const user = userEvent.setup()
+    renderCore()
+    await screen.findByTestId("payentry-checklist-item")
+    await user.click(screen.getByTestId("payentry-apply-14"))
+    await waitFor(() =>
+      expect(api.postHourCorrection).toHaveBeenCalledTimes(2),
+    )
+    const [first, second] = api.postHourCorrection.mock.calls
+    expect(first[1]).toMatchObject({
+      empId: "14", workDate: "2026-10-30", payType: "REG", hours: "-2.00",
+    })
+    expect(second[1]).toMatchObject({
+      empId: "14", workDate: "2026-10-30", payType: "OT1", hours: "2.00",
+    })
+    // Both carry the rule's own reason — a correction without one is
+    // unreviewable six weeks later.
+    expect(first[1].reason).toContain("Weekly 40")
+  })
+
+  it("offers no button to a reader who cannot approve", async () => {
+    renderCore({ readOnly: true })
+    const item = await screen.findByTestId("payentry-checklist-item")
+    expect(screen.queryByTestId("payentry-apply-14")).toBeNull()
+    expect(item.textContent).toContain("payroll.approve")
+  })
+})
+
 describe("the population the dues total is over", () => {
   it("says how many on the week owe no dues, and why, before she approves", async () => {
     renderCore()

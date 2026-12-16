@@ -267,14 +267,20 @@ def test_every_column_the_workbook_has_is_present_even_when_empty(sheet):
         assert D(sheet["totals"][empty]) == 0
 
 
-def test_the_columns_it_cannot_source_are_named_rather_than_dropped(sheet):
-    """⚠️ **A COLUMN ABSENT WITH NOTHING SAYING SO IS ONE SOMEBODY ASSUMES WAS
-    CONSIDERED.** `NY COVID` and `WKS PAY` are not droppable by inference —
-    the week line has a column for each and nothing fills either — so they are
-    carried as open questions on the page until James rules."""
-    asked = {q["column"] for q in sheet["open_questions"]}
-    assert asked == {"NY COVID", "WKS PAY"}
-    assert all(q["why"] for q in sheet["open_questions"])
+def test_ny_covid_and_wks_pay_are_gone_entirely(sheet):
+    """⚠️ **REMOVED, NOT MARKED UNANSWERED.** They were carried as open
+    questions on the page until James ruled on 2026-12-16: *"ignore both.
+    Remove them from the sheet and the page entirely; no 'unanswered' note."*
+
+    The week line still HAS an `ny_covid_hrs` and a `weeks_pay` column.
+    Nothing fills either and nothing now reads either — which is the point:
+    a "not produced" line for a column nobody wants reads as unfinished work.
+    """
+    keys = [c["key"] for c in sheet["columns"]]
+    assert "ny_covid_hrs" not in keys
+    assert "weeks_pay" not in keys
+    assert "open_questions" not in sheet
+    assert "stonebucks_amt" not in keys     # retired, ruled earlier
 
 
 def test_everyone_on_the_roster_gets_a_row(sheet):
