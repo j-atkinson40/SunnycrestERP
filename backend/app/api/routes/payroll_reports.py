@@ -1397,6 +1397,7 @@ async def upload_register(
         # none: every check is a duplicate, nothing is inserted, and "0
         # inserted" with no other number reads as "nothing happened".
         "rates_written": result.rates_written,
+        "departments_written": result.departments_written,
         # ⚠️ **THE FILE, NOT THE CHECKS — r240.** `checks_duplicate` says how
         # many checks were already here, which is 1,275 on a deliberate
         # re-upload and says nothing about whether this FILE has been read

@@ -510,7 +510,43 @@ def _payentry_checklist(db: Session, week: PayrollWeek) -> list[dict]:
     from app.services.payroll import computed_correction
 
     try:
-        return computed_correction.checklist(db, week)
+        items = computed_correction.checklist(db, week)
+        # ⚠️ **THE WEEKLY-OVERTIME MOVES GO ON THE SAME LIST**, because it is
+        # the list of things Susan changes BY HAND IN PAYENTRY and this is one
+        # of them — James: *"the fix worked out… as a one-press correction on
+        # the Payentry checklist."* Appended after the clock-out changes and
+        # marked with its own `kind`, so a reader can tell a punch change from
+        # a REG→OT move without reading the sentence.
+        from app.services.payroll import weekly_overtime
+
+        # ⚠️ The NAME, not the file number. The line reads "Move 2 hours from
+        # REG to OT for Sanchez"; "for 14" is a number Susan would have to
+        # look up to know whose hours she is about to move.
+        names = {
+            e.payentry_file_number: e.display_name
+            for e in db.execute(
+                select(PayrollReportEmployee)
+                .where(PayrollReportEmployee.tenant_id == week.tenant_id)
+            ).scalars().all() if e.payentry_file_number
+        }
+        for f in weekly_overtime.short_overtime(db, week):
+            p = weekly_overtime.proposal(f)
+            items.append({
+                "ids": [],
+                "kind": weekly_overtime.FINDING_KIND,
+                "title": (f"Move {p['move_hours'].rstrip('0').rstrip('.')} "
+                          f"hours from REG to OT for "
+                          f"{names.get(f.emp_id, f.emp_id)}"),
+                "where": "Payentry · hours",
+                "ticked": False,
+                "ticked_at": None,
+                "work_date": p["on_date"],
+                "state": "proposed",
+                "sentence": p["working"],
+                "people": [f.emp_id],
+                "proposal": p,
+            })
+        return items
     except Exception:
         logger.exception("payentry checklist failed for week %s", week.id)
         return [{
@@ -674,6 +710,36 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         from app.services.payroll import computed_correction
 
         findings.extend(computed_correction.split_findings(db, week))
+
+        # ⚠️ **THE WEEKLY FORTY, WITH PAID TIME COUNTING TOWARD IT** — James,
+        # 2026-12-16. `overtime_rules.check_overtime_split` had NO production
+        # caller: the rule was written on 2026-11-10, is correct, and had
+        # never been run against a real week, so the one disagreement on week
+        # 44 went to the accountant's hand instead of to this list.
+        from app.services.payroll import weekly_overtime
+
+        names = {
+            e.payentry_file_number: e.display_name
+            for e in db.execute(
+                select(PayrollReportEmployee)
+                .where(PayrollReportEmployee.tenant_id == week.tenant_id)
+            ).scalars().all() if e.payentry_file_number
+        }
+        for f in weekly_overtime.short_overtime(db, week):
+            findings.append({
+                "key": finding_key(weekly_overtime.FINDING_KIND,
+                                   emp_id=f.emp_id),
+                "code": weekly_overtime.FINDING_KIND,
+                "severity": "warning",
+                "message": weekly_overtime.sentence(
+                    f, who=names.get(f.emp_id, f"employee {f.emp_id}")),
+                "file_number": f.emp_id,
+                "employee_id": None,
+                # ⚠️ The arithmetic travels with the finding, so the proposed
+                # correction on the checklist and the sentence here cannot
+                # disagree about the figure.
+                "detail": weekly_overtime.proposal(f),
+            })
 
         # ⚠️ A correction survives a re-import by construction; whether it
         # still SAYS what Susan meant is the question this answers.

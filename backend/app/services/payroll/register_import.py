@@ -62,6 +62,8 @@ class ImportResult:
     #: inserts zero checks and writes many rates, and "0 inserted" with no
     #: other number reads as "nothing happened".
     rates_written: int = 0
+    #: Roster departments set or changed by this import.
+    departments_written: int = 0
     #: The id of the EARLIER import of the same bytes, or None — r240.
     #:
     #: ⚠️ **A REPORT, NOT A REFUSAL, AND THE DISTINCTION IS DELIBERATE.** The
@@ -212,6 +214,10 @@ def import_register(
             check_date=chk.check_date,
             check_type=chk.check_type,
             batch=chk.batch,
+            # ⚠️ The running section header the check printed under. NULL on
+            # rows imported before r251, whose department is unknown rather
+            # than absent — they fill in on the next import of the same file.
+            department=chk.department,
             net=chk.net,
             base_rate=chk.base_rate,
             printed_total_earnings=chk.printed_total_earnings,
@@ -249,7 +255,17 @@ def import_register(
     from app.services.payroll.rate_writer import write_rates
 
     rates = write_rates(db, tenant_id=tenant_id)
-    record.report = {**record.report, "rates": rates.as_dict()}
+
+    # ⚠️ **DEPARTMENTS, ON EVERY IMPORT AND FROM EVERY CHECK** — the same
+    # reasoning as the rates immediately above, and the same reason it belongs
+    # here rather than only on a first load: a re-upload where every check is a
+    # duplicate is exactly the upload that backfills a tenant whose roster has
+    # no departments, which on 2026-12-16 was all 30 of them.
+    from app.services.payroll.department import fill_from_register
+
+    depts = fill_from_register(db, tenant_id=tenant_id)
+    record.report = {**record.report, "rates": rates.as_dict(),
+                     "departments": depts.summary()}
     db.flush()
 
     return ImportResult(
@@ -262,5 +278,10 @@ def import_register(
         summary_blocks_skipped=result.summary_blocks,
         report=record.report,
         rates_written=rates.written,
+        #: ⚠️ **REPORTED, because James asked to be told what an import did.**
+        #: A backfill upload inserts zero checks and may still write thirty
+        #: departments, and "0 inserted" with no other number reads as
+        #: "nothing happened" — the same argument `rates_written` records.
+        departments_written=depts.written,
         duplicate_of=earlier.id if earlier is not None else None,
     )

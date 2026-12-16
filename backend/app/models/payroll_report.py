@@ -98,6 +98,16 @@ class PayrollReportEmployee(Base):
     #:
     #: ⚠️ Probation is tested against the week's START, not its end: "no dues
     #: until the week AFTER probation ends". See `dues_eligibility`.
+    #: ⚠️ **WHERE `dept` CAME FROM, AND IT WAS EMPTY FOR EVERYBODY UNTIL
+    #: r251.** `dept` existed from the first version of this model and nothing
+    #: ever wrote it — 0 of 30 on production. It is now set from the register's
+    #: own section header, which is the only place the fact is recorded.
+    #: `manual` is reserved for somebody correcting it by hand.
+    dept_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    dept_set_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
     probation_end_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     dues_card_signed_date: Mapped[date | None] = mapped_column(Date, nullable=True)
 
@@ -671,6 +681,13 @@ class PayrollCheck(Base):
     #: "Reg", or an off-cycle label. Off-cycle checks count for dues.
     check_type: Mapped[str | None] = mapped_column(String(32), nullable=True)
     batch: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
+    #: The department section this check printed under — `Department: (101)
+    #: Delivery`. ⚠️ A RUNNING HEADER in the register: it appears once and
+    #: every check after it belongs to that department until the next one.
+    #: NULL on checks parsed before r251, whose department is genuinely
+    #: unknown rather than absent.
+    department: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
     net: Mapped[Decimal | None] = mapped_column(MONEY, nullable=True)
     base_rate: Mapped[Decimal | None] = mapped_column(RATE, nullable=True)

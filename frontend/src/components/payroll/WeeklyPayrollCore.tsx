@@ -633,6 +633,7 @@ export function WeeklyPayrollCore({
           items={focus.payentry_checklist ?? []}
           readOnly={readOnly}
           onError={setError}
+          onApplied={reload}
         />
 
         {/* ── 6. after Thursday ──────────────────────────────────────── */}
@@ -1595,11 +1596,15 @@ function PayentryChecklist({
   items,
   readOnly,
   onError,
+  onApplied,
 }: {
   weekId: string
   items: PayentryChecklistItem[]
   readOnly: boolean
   onError: (m: string | null) => void
+  /** Reloads the Focus after a proposal is recorded, so the finding and the
+   *  line both reflect the correction rather than only the line. */
+  onApplied: () => Promise<void> | void
 }) {
   const [list, setList] = useState<PayentryChecklistItem[]>(items)
   const [busyTick, setBusyTick] = useState<string | null>(null)
@@ -1608,8 +1613,45 @@ function PayentryChecklist({
   // only so a tick lands without a full reload; it is never the source.
   useEffect(() => setList(items), [items])
 
+  const [busyApply, setBusyApply] = useState<string | null>(null)
+
   const done = list.filter((i) => i.ticked).length
   const differs = list.filter((i) => i.state === "differs")
+
+  /** ⚠️ A proposed REG→OT move has NO change ids — it is not a punch change —
+   *  so `ids.join(",")` is `""` for every one of them and two would collide. */
+  function itemKey(i: PayentryChecklistItem): string {
+    return i.ids.length ? i.ids.join(",") : `${i.kind}:${(i.people as string[])[0]}`
+  }
+
+  /** Apply a proposed weekly-overtime move: two corrections, REG down and OT
+   *  up, each carrying the rule's own reason.
+   *
+   * ⚠️ **TWO POSTS, NOT ONE.** `payroll_hour_corrections` is per pay type and
+   *  a move is a pair of deltas. Posting only the OT would add hours to the
+   *  week rather than moving them. */
+  async function applyMove(item: PayentryChecklistItem) {
+    const p = item.proposal
+    if (!p || !p.on_date) return
+    const empId = (item.people as string[])[0]
+    setBusyApply(itemKey(item))
+    try {
+      await postHourCorrection(weekId, {
+        empId, workDate: p.on_date, payType: p.from_pay_type,
+        hours: `-${p.move_hours}`, reason: p.reason,
+      })
+      await postHourCorrection(weekId, {
+        empId, workDate: p.on_date, payType: p.to_pay_type,
+        hours: p.move_hours, reason: p.reason,
+      })
+      onError(null)
+      await onApplied()
+    } catch (e) {
+      onError(failureText(e))
+    } finally {
+      setBusyApply(null)
+    }
+  }
 
   async function toggle(item: PayentryChecklistItem) {
     setBusyTick(item.ids.join(","))
@@ -1657,7 +1699,7 @@ function PayentryChecklist({
           <ul className="mt-3">
             {list.map((item) => (
               <li
-                key={item.ids.join(",")}
+                key={itemKey(item)}
                 className="flex items-start gap-3 border-t border-border-subtle py-2 first:border-t-0"
                 data-testid="payentry-checklist-item"
                 data-state={item.state}
@@ -1667,7 +1709,10 @@ function PayentryChecklist({
                   type="checkbox"
                   className="mt-1 h-4 w-4 accent-[color:var(--status-success)] disabled:opacity-50"
                   checked={item.ticked}
-                  disabled={readOnly || busyTick === item.ids.join(",")}
+                  disabled={
+                    readOnly || busyTick === itemKey(item) ||
+                    item.state === "proposed"
+                  }
                   aria-label={item.title}
                   data-testid="payentry-checklist-tick"
                   onChange={() => void toggle(item)}
@@ -1685,6 +1730,37 @@ function PayentryChecklist({
                     >
                       {item.sentence}
                     </small>
+                  ) : null}
+                  {/* ⚠️ **A PROPOSAL IS NOT A CHANGE UNTIL SOMEBODY PRESSES
+                      IT.** `overtime_rules` opens by ruling that Bridgeable
+                      does not recalculate overtime — Payentry's split is what
+                      people were paid. This offers the move with its
+                      arithmetic; the hours shift only on the press, and the
+                      tick is disabled until then because there is nothing yet
+                      to have entered. */}
+                  {item.state === "proposed" && item.proposal ? (
+                    <span className="mt-2 block">
+                      <small className="block text-caption text-content-muted">
+                        After: {item.proposal.after.reg_hrs} REG +{" "}
+                        {item.proposal.after.ot_hrs} OT
+                      </small>
+                      {readOnly ? (
+                        <small className="mt-1 block text-caption text-content-muted">
+                          Recording it needs{" "}
+                          <span className="font-mono">payroll.approve</span>.
+                        </small>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={busyApply !== null}
+                          data-testid={`payentry-apply-${(item.people as string[])[0]}`}
+                          className="mt-1 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 py-1 text-caption text-content-strong hover:border-border-strong disabled:opacity-50"
+                          onClick={() => void applyMove(item)}
+                        >
+                          Record the move
+                        </button>
+                      )}
+                    </span>
                   ) : null}
                 </span>
               </li>

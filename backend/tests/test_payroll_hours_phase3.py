@@ -207,11 +207,43 @@ def test_an_office_week_over_forty_agrees_with_payentry():
     assert check_overtime_split(_Hours(lines)) == []
 
 
-def test_pto_and_sick_do_not_earn_overtime():
-    """Paid, but not worked. 40 REG + 8 Sick is not 8 hours of overtime."""
+def test_paid_time_counts_toward_the_weekly_forty():
+    """⚠️ **THIS TEST ASSERTED THE OPPOSITE UNTIL 2026-12-16**, and the module
+    said so in terms: *"PTO and Sick are paid but not worked, so they do not
+    earn overtime under either rule."*
+
+    James overturned it on Sanchez's real week 44: *"He worked 34 hours and
+    took 8 sick, 42 paid in all. Sue entered 32 regular, 2 overtime and 8
+    sick: paid time counted toward the 40, which is what the registers showed
+    across the year. Payentry's time system doesn't apply that, so Sue fixes
+    it by hand."*
+
+    40 REG + 8 Sick is 48 counted, so 8 hours are overtime and Payentry's zero
+    is a disagreement — which is the finding Susan now gets.
+    """
     lines = [_HLine("14", date(2026, 10, 26 + i), "REG", "8.00", home="106")
              for i in range(5)]
     lines.append(_HLine("14", date(2026, 10, 27), "Sick", "8.00", home="106"))
+    found = check_overtime_split(_Hours(lines))
+    assert len(found) == 1, found
+    d = found[0]
+    assert d.scope == "week"
+    assert d.worked == D("40.00")
+    assert d.paid_not_worked == D("8.00")
+    assert d.counted == D("48.00")
+    assert d.rule_ot == D("8.00")
+    assert d.payentry_ot == D("0")
+    assert d.move_to_overtime == D("8.00")
+
+
+def test_paid_time_does_NOT_count_toward_the_daily_eight():
+    """⚠️ **THE WEEKLY RULE ONLY.** An eight-hour sick day in 101 or 103 is
+    not eight hours of work earning daily overtime, and the ruling is about
+    the forty-hour week. Eight REG and eight Sick on one day in a daily-OT
+    department is no overtime at all.
+    """
+    lines = [_HLine("9", date(2026, 10, 27), "REG", "8.00", home="103"),
+             _HLine("9", date(2026, 10, 27), "Sick", "8.00", home="103")]
     assert check_overtime_split(_Hours(lines)) == []
 
 

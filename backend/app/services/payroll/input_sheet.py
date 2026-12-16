@@ -100,20 +100,12 @@ COLUMNS: tuple[tuple[str, str], ...] = (
     ("union_dues", "UNION DUES $"),
 )
 
-#: Columns the workbook has that this sheet does not yet produce, and why.
-#: ⚠️ **SERVED, NOT SILENTLY OMITTED.** James: *"Columns that are empty for the
-#: whole week are still shown, as in the workbook. Ask me before dropping any."*
-#: A column absent from the page with nothing saying so is a column somebody
-#: assumes was considered.
-OPEN_QUESTIONS: tuple[dict[str, str], ...] = (
-    {"column": "NY COVID",
-     "why": "the week line has an `ny_covid_hrs` column and nothing fills it; "
-            "no Payentry pay type maps to it. Still used, or retired like "
-            "Stonebucks?"},
-    {"column": "WKS PAY",
-     "why": "the week line has a `weeks_pay` column and nothing fills it. "
-            "What goes in it?"},
-)
+#: ⚠️ **`NY COVID` AND `WKS PAY` ARE GONE, RULED 2026-12-16.** They were
+#: carried as open questions on the page; James: *"ignore both. Remove them
+#: from the sheet and the page entirely; no 'unanswered' note."* `STN-BUCKS`
+#: went the same way earlier, as retired. The week line still HAS an
+#: `ny_covid_hrs` and a `weeks_pay` column — nothing fills either, and nothing
+#: now reads either.
 
 #: Hour fields the sheet reads off the week line.
 _HOUR_FIELDS = ("reg_hrs", "ot_hrs", "personal_hrs", "sick_hrs",
@@ -289,7 +281,6 @@ def build(db: Session, week: PayrollWeek) -> dict[str, Any]:
         # that must state how many people it could not place.
         "without_department": sum(1 for r in rows if r["dept"] == NO_DEPT),
         "unbucketed_pay_types": unbucketed,
-        "open_questions": [dict(q) for q in OPEN_QUESTIONS],
     }
 
 
@@ -353,4 +344,4 @@ def copy_content(sheet: dict[str, Any]) -> dict[str, Any]:
 
 
 __all__ = ["COLUMNS", "DEPT_ORDER", "DOCUMENT_KIND", "NO_DEPT",
-           "OPEN_QUESTIONS", "build", "copy_content"]
+           "build", "copy_content"]

@@ -63,7 +63,6 @@ const SHEET = {
   },
   without_department: 1,
   unbucketed_pay_types: [],
-  open_questions: [{ column: "NY COVID", why: "…" }, { column: "WKS PAY", why: "…" }],
 }
 
 beforeEach(() => {
@@ -107,6 +106,18 @@ describe("the input sheet", () => {
     )
   })
 
+  it("no longer carries NY COVID or WKS PAY at all", async () => {
+    // ⚠️ **REMOVED, NOT MARKED UNANSWERED.** They were served as open
+    // questions and shown on the page; James ruled both out on 2026-12-16,
+    // so there is no column, no note and no trace. A "not produced" line for
+    // a column nobody wants is noise that reads as unfinished work.
+    render(<InputSheet weekId="w-1" canEnterMisc={false} />)
+    const sheet = await screen.findByTestId("input-sheet")
+    expect(sheet.textContent).not.toContain("NY COVID")
+    expect(sheet.textContent).not.toContain("WKS PAY")
+    expect(screen.queryByTestId("input-open-questions")).toBeNull()
+  })
+
   it("warns when the week has hours no column covers", async () => {
     // ⚠️ **THE GUARD ON A COLUMN THAT IS STRUCTURALLY ZERO.** Nothing maps a
     // bereavement pay type into a bucket, so the column would print 0 for
@@ -118,13 +129,6 @@ describe("the input sheet", () => {
     const said = await screen.findByTestId("input-unbucketed")
     expect(said.textContent).toContain("Berv, Winter")
     expect(said.textContent).toContain("in none of these totals")
-  })
-
-  it("names the columns it cannot yet produce", async () => {
-    render(<InputSheet weekId="w-1" canEnterMisc={false} />)
-    const said = await screen.findByTestId("input-open-questions")
-    expect(said.textContent).toContain("NY COVID")
-    expect(said.textContent).toContain("WKS PAY")
   })
 
   it("records a copy before opening the print dialog", async () => {

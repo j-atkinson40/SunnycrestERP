@@ -559,6 +559,25 @@ def union_salary_anomalies(checks: list["RegisterCheck"]) -> list["RegisterCheck
     ]
 
 
+#: `Department: (101) Delivery` — the register's own section header.
+#: ⚠️ The CODE only. The name after it is a label that has changed spelling
+#: between exports ("Delivery" / "DELIVERY"); the code is what the workbook
+#: groups by and what everything downstream joins on.
+_DEPARTMENT = re.compile(r"^Department:\s*\((\w+)\)")
+
+
+def _department_from_row(row) -> str | None:
+    """The department code on a section-header row, or None.
+
+    ⚠️ Reads the row's joined text rather than its first word, because the
+    header is split across words by the extractor exactly as every other row
+    is.
+    """
+    text = " ".join(w.get("text", "") for w in row).strip()
+    m = _DEPARTMENT.match(text)
+    return m.group(1) if m else None
+
+
 def parse_register(pdf, *, max_pages: int | None = None) -> RegisterParseResult:
     """Parse an open `pdfplumber` PDF into checks.
 
@@ -573,10 +592,28 @@ def parse_register(pdf, *, max_pages: int | None = None) -> RegisterParseResult:
     unsplit = 0
     pages = pdf.pages if max_pages is None else pdf.pages[:max_pages]
 
+    # ⚠️ **THE DEPARTMENT IS A RUNNING SECTION HEADER AND DOES NOT REPEAT.**
+    # The register prints `Department: (101) Delivery` once, and every check
+    # after it belongs to that department until the next header — measured on
+    # the real year register 2026-12-16: 262 pages, department headers on 9 of
+    # them, seven departments. So this is carried ACROSS pages; resetting it
+    # per page would leave every check on pages 2..n with none.
+    #
+    # ⚠️ **`RegisterCheck.department` WAS DECLARED AND ALWAYS SET TO `None`.**
+    # The field existed from the first version of this parser and nothing ever
+    # filled it, which is why `payroll_report_employees.dept` was empty for all
+    # 30 people on production. James, 2026-12-16: *"the register prints every
+    # check under its department. Take each person's department from that."*
+    current_dept: str | None = None
+
     for pno, page in enumerate(pages, start=1):
         words, page_unsplit = split_glued_tokens(page.extract_words(), page.chars)
         unsplit += page_unsplit
         rows = cluster_rows(words)
+        for row in rows:
+            got = _department_from_row(row)
+            if got is not None:
+                current_dept = got
         # Block boundaries: each check opens with the `Code … Hours … Amount`
         # header row. Everything up to the next header belongs to that check.
         starts = [i for i, r in enumerate(rows) if _is_header_row(r)]
@@ -592,7 +629,7 @@ def parse_register(pdf, *, max_pages: int | None = None) -> RegisterParseResult:
             chk = RegisterCheck(
                 person=person,
                 emp_id=emp_id,
-                department=None,
+                department=current_dept,
                 check_type=meta.get("Type"),
                 check_date=_as_date(meta.get("Chk Date", "")),
                 batch=meta.get("Batch"),

@@ -783,6 +783,7 @@ tests/test_two_step_recovery_script.py
 # from yourself. No database, no network, ~4s.
 tests/test_frontend_url_guard.py
 tests/test_payroll_union_membership.py
+tests/test_payroll_workbook_rulings.py
 tests/test_payroll_input_sheet.py
 tests/test_payroll_dues_eligibility.py
 tests/test_payroll_register_match.py

@@ -50,9 +50,25 @@ AUTO_LUNCH_TRIGGER_DAY = Decimal("9.5")
 
 SATURDAY = 5                    # Python weekday(): Monday=0
 
-#: Pay types that count as time worked. PTO and Sick are paid but not worked,
-#: so they do not earn overtime under either rule.
+#: Pay types that count as time WORKED.
 WORKED_PAY_TYPES = ("REG", "OT1")
+
+#: ⚠️ **PAID TIME COUNTS TOWARD THE WEEKLY 40, AND THIS REVERSES WHAT THIS
+#: MODULE USED TO SAY.** The line here read: *"PTO and Sick are paid but not
+#: worked, so they do not earn overtime under either rule."* James, 2026-12-16,
+#: on Sanchez's week 44: *"He worked 34 hours and took 8 sick, 42 paid in all.
+#: Sue entered 32 regular, 2 overtime and 8 sick: paid time counted toward the
+#: 40, which is what the registers showed across the year. Payentry's time
+#: system doesn't apply that, so Sue fixes it by hand."*
+#:
+#: ⚠️ **THE WEEKLY RULE ONLY, NOT THE DAILY ONE.** An eight-hour sick day in
+#: 101 or 103 is not eight hours of work earning daily overtime, and nothing
+#: says it is. The ruling is about the forty-hour week.
+#:
+#: PROVENANCE: `from_registers` — it is what the registers showed across the
+#: year and what the accountant does by hand, not a rule anybody has quoted
+#: from a contract.
+PAID_NOT_WORKED_PAY_TYPES = ("PTO", "Sick", "Ber", "Hol", "Vac")
 
 #: Provenance for every figure this module produces, per the brief.
 RULE_STATUS = "from_registers"
@@ -69,12 +85,27 @@ class OvertimeDisagreement:
     payentry_ot: Decimal
     rule_ot: Decimal
     rule: str
+    #: Hours paid but not worked, which count toward the WEEKLY 40 only.
+    #: Zero on every daily finding, and the sentence reads the same either way.
+    paid_not_worked: Decimal = ZERO
     status: str = RULE_STATUS
     source: str = RULE_SOURCE
 
     @property
     def difference(self) -> Decimal:
         return self.payentry_ot - self.rule_ot
+
+    @property
+    def counted(self) -> Decimal:
+        """What the rule measured against the threshold."""
+        return self.worked + self.paid_not_worked
+
+    @property
+    def move_to_overtime(self) -> Decimal:
+        """Hours that should be OT and are not. ⚠️ Negative means Payentry
+        gave MORE overtime than the rule implies, which is a different
+        question and not one this proposes a fix for."""
+        return self.rule_ot - self.payentry_ot
 
 
 def _worked(lines) -> Decimal:
@@ -83,6 +114,12 @@ def _worked(lines) -> Decimal:
 
 def _ot(lines) -> Decimal:
     return sum((l.hours for l in lines if l.pay_type == "OT1"), ZERO)
+
+
+def _paid_not_worked(lines) -> Decimal:
+    """Hours paid but not worked — which count toward the weekly 40."""
+    return sum((l.hours for l in lines
+                if l.pay_type in PAID_NOT_WORKED_PAY_TYPES), ZERO)
 
 
 def check_overtime_split(result, *, dept_of=None) -> list[OvertimeDisagreement]:
@@ -121,13 +158,22 @@ def check_overtime_split(result, *, dept_of=None) -> list[OvertimeDisagreement]:
 
         elif dept in WEEKLY_OT_DEPTS:
             worked = _worked(lines)
+            paid = _paid_not_worked(lines)
             payentry = _ot(lines)
-            rule_ot = max(ZERO, worked - WEEKLY_OT_THRESHOLD)
+            # ⚠️ **WORKED PLUS PAID, NOT WORKED ALONE.** See
+            # `PAID_NOT_WORKED_PAY_TYPES`. Sanchez's week 44 is the measured
+            # case: 34 worked + 8 sick = 42, so 2 hours are overtime and
+            # Payentry's export shows none, because its time system does not
+            # apply the rule.
+            counted = worked + paid
+            rule_ot = max(ZERO, counted - WEEKLY_OT_THRESHOLD)
             if rule_ot != payentry:
                 out.append(OvertimeDisagreement(
                     emp_id=emp_id, dept=dept, scope="week", on_date=None,
-                    worked=worked, payentry_ot=payentry, rule_ot=rule_ot,
-                    rule=f"overtime after {WEEKLY_OT_THRESHOLD} hours in the week"))
+                    worked=worked, paid_not_worked=paid,
+                    payentry_ot=payentry, rule_ot=rule_ot,
+                    rule=(f"overtime after {WEEKLY_OT_THRESHOLD} hours in the "
+                          f"week, with paid time counting toward it")))
     return out
 
 
