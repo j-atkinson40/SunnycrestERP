@@ -35,6 +35,56 @@
     visibility: visible;
   }
 
+  /* ⚠️ **HIDDEN IS NOT GONE, AND THE PAPER COUNTS WHAT IS MERELY HIDDEN.**
+     `visibility: hidden` leaves every element its full box, so the rest of
+     the Focus went on occupying the document's height. Measured in a real
+     PDF on 2026-12-17: the input sheet printed SEVEN pages, two of them the
+     sheet and five of them blank. Susan presses Print and takes five sheets
+     of nothing off the tray — which is the sort of thing that teaches someone
+     the software is not to be trusted with paper.
+
+     So everything that is neither the sheet, nor inside it, nor an ancestor
+     of it, is removed from flow rather than merely made invisible. The
+     `visibility` rules above are kept: they are the proven half, they cost
+     nothing, and they still cover anything `display` cannot reach. */
+  body *:not(.printing-ancestor):not(.dues-sheet.printing):not(.dues-sheet.printing *) {
+    display: none !important;
+  }
+
+  /* ⚠️ **THE SHEET GOES ON THE PAGE, NOT IN THE PANE — AND THIS IS THE RULE
+     THAT WAS MISSING.** `width: 100%` below resolves against the nearest
+     POSITIONED ancestor, which is the pane. Measured 2026-12-16 in print
+     media: the pane gave 378px to a table needing 596px, so six of the input
+     sheet's thirteen columns — including UNION DUES $ — and four of the dues
+     sheet's eleven — including DUES — were painted past the page edge and
+     clipped. Susan would have been handed a dues report with no dues column.
+
+     Neutralising every ancestor makes the initial containing block (the page
+     area) the one the sheet resolves against, so `inset: 0` is the top-left
+     of the paper and `width: 100%` is its full printable width.
+
+     ⚠️ The ancestors are marked by `printOnly` walking the parent chain, NOT
+     selected with `*:has(.dues-sheet.printing)`. `:has()` says the same thing
+     in one line and, in a browser that lacks it, matches nothing — silently —
+     and the sheet is clipped to its pane again. A rule that reads correctly
+     and does not apply is the defect this change exists to remove, so it is
+     not the mechanism the fix rests on. Nothing here is hidden BY NAME, which
+     is the discipline the rest of this file keeps. */
+  .printing-ancestor {
+    position: static !important;
+    width: auto !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    transform: none !important;
+    contain: none !important;
+  }
+
   .dues-sheet.printing {
     position: absolute;
     inset: 0 auto auto 0;
@@ -42,6 +92,12 @@
     padding: 0;
     color: #000;
     background: #fff;
+  }
+
+  /* Hidden on screen, printed on paper. The input sheet's paper title is the
+     workbook's own header line; its screen heading names the sheet instead. */
+  .dues-sheet.printing .print-only {
+    display: block !important;
   }
 
   /* Acts belong to the screen. A sheet of paper carrying a "Print" button is a
@@ -60,10 +116,77 @@
     font-variant-numeric: tabular-nums;
   }
 
+  /* ⚠️ **GUTTERS, BECAUSE ADJACENT FIGURES ARE NOT A FIGURE.** Squeezed into
+     the pane, the cells measured 0px apart and the dues row rendered
+     `41.3713.6214.670.83` — four columns a reader has to cut apart by eye,
+     and a total reading `13277.29605520.48`. 8px, not the 4px that was here:
+     a gutter has to survive the widest figure in the column. */
   .dues-sheet.printing th,
   .dues-sheet.printing td {
     border-bottom: 1px solid #ddd;
-    padding: 2px 4px;
+    padding: 2px 8px;
+  }
+
+  /* ⚠️ **FIGURES DO NOT WRAP; HEADINGS DO.** A wrapped figure reads as two
+     figures, which is the fault this whole change is about. A heading over
+     two lines is what the workbook itself prints ("REG" over "HRS") and is
+     what keeps the column as narrow as its data — `nowrap` on `th` made
+     "DUES WAGE" set the width of a column holding "1200.00", and cost the
+     dues sheet portrait by three pixels. */
+  .dues-sheet.printing td {
+    white-space: nowrap;
+  }
+
+  .dues-sheet.printing th {
+    white-space: normal;
+    vertical-align: bottom;
+  }
+
+  .dues-sheet.printing th:first-child,
+  .dues-sheet.printing td:first-child {
+    padding-left: 0;
+  }
+
+  .dues-sheet.printing th:last-child,
+  .dues-sheet.printing td:last-child {
+    padding-right: 0;
+  }
+
+  /* ⚠️ **THE FIGURES TAKE WHAT THEY NEED AND THE NAME TAKES THE REST.**
+     Without this the table divides its width evenly and the name column came
+     out four characters wide — "Walk 12" wrapped onto two lines, doubling the
+     height of every row on the dues sheet. `width: 1%` on a table cell means
+     "as narrow as your content allows", which with `nowrap` above is exactly
+     the width of the figure. */
+  .dues-sheet.printing th,
+  .dues-sheet.printing td {
+    width: 1%;
+  }
+
+  /* The name is the one DATA column that may wrap — it is prose, not a
+     figure, and forcing it onto one line widens the table for no gain. */
+  .dues-sheet.printing th[data-col="display_name"],
+  .dues-sheet.printing td[data-col="display_name"] {
+    width: auto;
+    white-space: normal;
+  }
+
+  /* ⚠️ **THE HEADER REPEATS AND THE TOTALS DO NOT.** `thead` repeating is the
+     browser's own behaviour for a table that breaks; stating it here means a
+     later `display` change cannot quietly remove it. The totals row is pinned
+     to the rows it totals — a TOTALS line alone at the top of page 2 is a
+     figure with nothing visible behind it. */
+  .dues-sheet.printing thead {
+    display: table-header-group;
+  }
+
+  .dues-sheet.printing tr {
+    break-inside: avoid;
+  }
+
+  .dues-sheet.printing [data-testid="input-sheet-totals"],
+  .dues-sheet.printing [data-testid="weekly-dues-totals"] {
+    break-before: avoid;
   }
 
   /* ⚠️ The deduction list starts a page. It is what Susan hands to Payentry,
@@ -72,10 +195,17 @@
     break-before: page;
   }
 
-  /* ⚠️ The input sheet is thirteen columns wide and lands on paper sideways.
-     Portrait would wrap the dues column onto its own line, which is the one
-     column somebody reconciles against the register. */
-  .dues-sheet.printing[data-testid="input-sheet"] {
+  /* ⚠️ **THIS COMMENT ONCE CLAIMED A LANDSCAPE THAT NOTHING IMPLEMENTED.** It
+     read "lands on paper sideways"; there was no `size` rule anywhere, so the
+     sheet printed portrait and clipped. Orientation is now set at print time
+     by `printOnly`, which injects an `@page { size: … }` for the duration of
+     the dialog — a plain stylesheet cannot vary `@page` per sheet, and a
+     claim in a comment is not a mechanism. */
+  /* ⚠️ **ON THE TABLE, NOT ON THE CONTAINER, AND THAT COST A MEASUREMENT.**
+     Set on `.dues-sheet.printing` this loses to the table's own utility class
+     — the dues table measured 14px with a 9pt rule sitting one level up, and
+     the orientation decision is taken from that width. */
+  .dues-sheet.printing table {
     font-size: 9pt;
   }
 

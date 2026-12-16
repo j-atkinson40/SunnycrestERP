@@ -111,8 +111,11 @@ const BINDS: Record<string, string> = {
 export function UnionDuesPaneBody({
   weekId,
   canMarkSent = false,
+  population,
 }: {
   weekId: string
+  /** Passed through to the dues sheet, whose fact it is. See its prop. */
+  population?: string
   /** ⚠️ Threaded from the Focus's `readOnly`, not re-derived here. Printing is
    *  reading; marking the sheet sent needs `payroll.approve`. */
   canMarkSent?: boolean
@@ -168,7 +171,11 @@ export function UnionDuesPaneBody({
           results. The table above is the week at a glance; this is what goes to
           Tom, with the working and the deduction list. */}
       <div className="mt-6 border-t border-border-subtle pt-4">
-        <WeeklyDuesSheet weekId={weekId} canMarkSent={canMarkSent} />
+        <WeeklyDuesSheet
+          weekId={weekId}
+          canMarkSent={canMarkSent}
+          population={population}
+        />
       </div>
 
       {/* ⚠️ **THE SHEET SUSAN WORKS FROM**, and the one she would miss most —

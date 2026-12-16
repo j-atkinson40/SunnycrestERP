@@ -305,9 +305,26 @@ def test_the_working_matches_the_spec(db, seeded):
 
     assert sheet["total_dues"] == "27.30"
     assert sheet["total_dues_hours"] == "60"
-    assert sheet["total_dues_wage"] == "1800"
+    assert sheet["total_dues_wage"] == "1800.00"
     assert sum(D(d["dues"]) for d in sheet["deductions"]) == D("27.30"), (
         "the deduction list and the sheet's total must be the same money")
+
+    # ⚠️ **EVERY MONEY TOTAL EQUALS THE SUM OF ITS OWN PRINTED COLUMN**, which
+    # is the arithmetic the person holding the sheet can do. Hand-proven on
+    # this fixture: 1200.00 + 600.00 = 1800.00 and 18.20 + 9.10 = 27.30.
+    #
+    # ⚠️ **THIS WAS FALSE ON REAL DATA UNTIL 2026-12-17 AND NOTHING COULD SEE
+    # IT.** The sheet printed `totals["dues_wage"]`, the EXACT sum, which on
+    # week 44 is 13277.29605 — five decimals under a column of two, and
+    # 0.00395 away from the 13277.30 those twelve rows add up to. This fixture
+    # could not catch it: two wages of 1200 and 600 sum exactly either way, so
+    # the rounded and exact totals are the same string. The real week was the
+    # only thing that disagreed, and the columns had to stop colliding on
+    # paper before anybody could read the total at all.
+    assert D(sheet["total_dues_wage"]) == sum(
+        D(m["dues_wage"]) for m in sheet["members"]) == D("1800.00")
+    assert D(sheet["total_dues"]) == sum(
+        D(m["dues"]) for m in sheet["members"]) == D("27.30")
 
 
 # ── (d) and (e) the copy, and who may make which kind ─────────────────────

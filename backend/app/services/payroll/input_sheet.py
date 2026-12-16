@@ -81,9 +81,10 @@ NO_DEPT = "not recorded"
 
 #: The columns, in the workbook's order. ⚠️ `STN-BUCKS` is deliberately absent:
 #: the bonus is retired (James, twice), and its column is 0 for every row of
-#: every week. `NY COVID` and `WKS PAY` are absent pending James's answer on
-#: what they mean — they are not droppable by inference, so they are not
-#: dropped, they are UNASKED, and `open_questions` below says so on the page.
+#: every week. `NY COVID` and `WKS PAY` are absent because James ruled them
+#: ignored on 2026-12-16 — removed from the sheet and the page entirely, with
+#: no "unanswered" note. ⚠️ This comment described an `open_questions` field
+#: for one revision after that field was deleted.
 COLUMNS: tuple[tuple[str, str], ...] = (
     ("dept", "DEPT"),
     ("file_number", "FILE #"),
@@ -267,6 +268,8 @@ def build(db: Session, week: PayrollWeek) -> dict[str, Any]:
             groups.append({"dept": row["dept"], "rows": []})
         groups[-1]["rows"].append(row)
 
+    unplaced = _unplaced(db, week, rows)
+
     return {
         "week_number": week.week_number,
         "week_end_date": week.week_end_date.isoformat(),
@@ -277,9 +280,12 @@ def build(db: Session, week: PayrollWeek) -> dict[str, Any]:
         "rows": rows,
         "row_count": len(rows),
         "totals": _totals(rows),
-        # ⚠️ Counted and said. A sheet whose spine is the department is a sheet
-        # that must state how many people it could not place.
-        "without_department": sum(1 for r in rows if r["dept"] == NO_DEPT),
+        # ⚠️ **NAMED AND REASONED, NOT COUNTED.** A sheet whose spine is the
+        # department must say who it could not place and why. The count alone
+        # carried a hardcoded explanation — *"the roster does not carry a
+        # department for anybody yet"* — which was true before r251 and went
+        # on printing under a sheet showing seven departments.
+        "unplaced": unplaced,
         "unbucketed_pay_types": unbucketed,
     }
 
@@ -310,6 +316,47 @@ def _salaried_ids(db: Session, week: PayrollWeek) -> set[str]:
     }
 
 
+#: Why somebody has no department, in the words the sheet prints.
+#: ⚠️ **TWO DIFFERENT FACTS, AND THE SHEET SAYS WHICH.** A new hire the
+#: register has never paid cannot have a department; somebody the register HAS
+#: paid, whose checks all predate the parser carrying the section header,
+#: could have one and does not. The first resolves itself on the next payroll;
+#: the second needs a register re-upload. A single sentence covering both told
+#: Susan to wait for neither.
+NEVER_PAID = "not yet on any register"
+NO_DEPARTMENT_ON_CHECKS = "on the register, but no check carries a department"
+
+
+def _unplaced(db: Session, week: PayrollWeek,
+              rows: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Who the sheet could not place, and why — in the sheet's own order."""
+    from app.models.payroll_report import PayrollCheck
+
+    missing = [r for r in rows if r["dept"] == NO_DEPT]
+    if not missing:
+        # ⚠️ The common case, and it costs no query. The sentence disappears
+        # entirely rather than rendering "0 of 29".
+        return []
+
+    paid_ever = {
+        emp_id for (emp_id,) in db.execute(
+            select(PayrollCheck.emp_id)
+            .where(PayrollCheck.tenant_id == week.tenant_id)
+            .where(PayrollCheck.emp_id.in_([r["file_number"] for r in missing]))
+            .distinct()
+        ).all()
+    }
+    return [
+        {
+            "file_number": r["file_number"],
+            "display_name": r["display_name"],
+            "reason": (NO_DEPARTMENT_ON_CHECKS
+                       if r["file_number"] in paid_ever else NEVER_PAID),
+        }
+        for r in missing
+    ]
+
+
 def _totals(rows: list[dict[str, Any]]) -> dict[str, str]:
     """The workbook's totals row.
 
@@ -338,10 +385,10 @@ def copy_content(sheet: dict[str, Any]) -> dict[str, Any]:
         "rows": sheet["rows"],
         "row_count": sheet["row_count"],
         "totals": sheet["totals"],
-        "without_department": sheet["without_department"],
+        "unplaced": sheet["unplaced"],
         "unbucketed_pay_types": sheet["unbucketed_pay_types"],
     }
 
 
-__all__ = ["COLUMNS", "DEPT_ORDER", "DOCUMENT_KIND", "NO_DEPT",
-           "build", "copy_content"]
+__all__ = ["COLUMNS", "DEPT_ORDER", "DOCUMENT_KIND", "NEVER_PAID",
+           "NO_DEPARTMENT_ON_CHECKS", "NO_DEPT", "build", "copy_content"]

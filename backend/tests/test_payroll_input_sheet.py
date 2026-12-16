@@ -42,7 +42,13 @@ from app.models.payroll_report import (
 from app.models.user import User
 from app.services.payroll import monthly_dues_report
 from app.services.payroll.data_gate import PAYROLL_DATA_ENABLED
-from app.services.payroll.input_sheet import COLUMNS, DEPT_ORDER, NO_DEPT
+from app.services.payroll.input_sheet import (
+    COLUMNS,
+    DEPT_ORDER,
+    NEVER_PAID,
+    NO_DEPARTMENT_ON_CHECKS,
+    NO_DEPT,
+)
 from tests._payroll_switch import read_switch, write_switch
 from tests._tenant import TESTCO_ID, make_canonical_tenant_fixture
 
@@ -223,15 +229,83 @@ def test_the_departments_are_in_the_workbooks_order_not_numeric_order(sheet):
                                                     NO_DEPT]
 
 
-def test_somebody_with_no_department_is_grouped_last_and_counted(sheet):
+def test_somebody_with_no_department_is_grouped_last_and_named(sheet):
     """⚠️ **NOT GUESSED INTO ONE AND NOT DROPPED.** Putting them in 103
     because most people are would invent the one fact the sheet is organised
     by; leaving them out would hand Susan a sheet missing somebody she has to
-    enter."""
+    enter.
+
+    ⚠️ **AND THE REASON IS SERVED, NOT ASSUMED BY THE PAGE.** This asserted a
+    COUNT until 2026-12-17, and the page paired that count with a hardcoded
+    sentence — *"the roster does not carry a department for anybody yet"* —
+    which was true before r251 and went on printing underneath a sheet showing
+    seven departments. A count cannot carry a reason, so the reason was in the
+    one place nothing could check it.
+    """
     last = sheet["groups"][-1]
     assert last["dept"] == NO_DEPT
     assert [r["file_number"] for r in last["rows"]] == [NO_DEPT_PERSON]
-    assert sheet["without_department"] == 1
+    assert [u["file_number"] for u in sheet["unplaced"]] == [NO_DEPT_PERSON]
+    assert sheet["unplaced"][0]["reason"] in (NEVER_PAID,
+                                              NO_DEPARTMENT_ON_CHECKS)
+
+
+def test_the_reason_separates_never_paid_from_no_department_on_the_checks(
+    client, week_id,
+):
+    """⚠️ **TWO FACTS THAT ONE SENTENCE CONFLATED, AND THEY NEED DIFFERENT
+    THINGS DONE.** Somebody the register HAS paid, whose checks carry no
+    department, needs a register re-upload. A new hire it has never paid
+    resolves on the next payroll and nobody should do anything. Telling Susan
+    to wait for the wrong one is the whole cost of the sentence this replaced,
+    and a reason that cannot change is not a reason.
+
+    ⚠️ **THE FIXTURE'S BASELINE IS THE SECOND REASON, NOT THE FIRST**, and
+    writing this the other way round failed immediately: `I05` HAS checks —
+    the register import gives everyone one — they just carry no department.
+    The never-paid state has to be MADE, by taking their checks out of reach
+    of the lookup and putting them back.
+    """
+    from sqlalchemy import text as sa_text
+
+    from app.database import SessionLocal
+    from app.services.payroll.input_sheet import (
+        NEVER_PAID, NO_DEPARTMENT_ON_CHECKS,
+    )
+
+    def reason() -> str:
+        r = client.get(f"{BASE}/weeks/{week_id}/input-sheet")
+        assert r.status_code == 200, r.text
+        unplaced = r.json()["unplaced"]
+        assert [u["file_number"] for u in unplaced] == [NO_DEPT_PERSON]
+        # ⚠️ The name travels with the reason. A file number alone sends
+        # somebody to look it up before they can act on the sentence.
+        assert unplaced[0]["display_name"]
+        return unplaced[0]["reason"]
+
+    assert reason() == NO_DEPARTMENT_ON_CHECKS
+
+    db = SessionLocal()
+    try:
+        moved = db.execute(sa_text(
+            "UPDATE payroll_checks SET emp_id = :hidden WHERE emp_id = :emp"
+        ), {"hidden": f"{NO_DEPT_PERSON}-HIDDEN", "emp": NO_DEPT_PERSON})
+        db.commit()
+        # ⚠️ A positive control on the mutation itself. Zero rows moved would
+        # leave the state unchanged and the assertion below would then be
+        # reporting the baseline a second time.
+        assert moved.rowcount > 0
+        try:
+            assert reason() == NEVER_PAID
+        finally:
+            db.execute(sa_text(
+                "UPDATE payroll_checks SET emp_id = :emp WHERE emp_id = :hidden"
+            ), {"hidden": f"{NO_DEPT_PERSON}-HIDDEN", "emp": NO_DEPT_PERSON})
+            db.commit()
+    finally:
+        db.close()
+
+    assert reason() == NO_DEPARTMENT_ON_CHECKS
 
 
 def test_a_salaried_person_shows_s_rather_than_hours(sheet):

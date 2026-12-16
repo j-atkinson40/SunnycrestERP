@@ -93,6 +93,10 @@ import { execFileSync } from "node:child_process"
 
 import { expect, test, type Page } from "@playwright/test"
 
+// ⚠️ Imported, not retyped. A walk that spelled this class itself would
+// go on passing after the product renamed it.
+import { ANCESTOR_CLASS } from "../../src/lib/payroll/print"
+
 const SLUG = process.env.PW_SLUG ?? "walk-week44"
 const SUSAN = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const ADMIN = process.env.PW_ADMIN_EMAIL ?? "admin@week44.example.com"
@@ -695,7 +699,9 @@ test.describe("week 44's real register, compared with what Susan approved", () =
       // the order below is a claim about the product.
       + "       'dept_order': [g['dept'] for g in s['groups']\n"
       + "                      if g['dept'] != 'PRECAST'],\n"
-      + "       'no_dept': s['without_department'],\n"
+      + "       'no_dept': len(s['unplaced']),\n"
+      + "       'unplaced': s['unplaced'],\n"
+      + "       'week_number': s['week_number'],\n"
       + "       'misc_total': s['totals']['misc_amt'],\n"
       + "       'book_misc': ws.cell(31,13).value,\n"
       + "       'book_reg': str(ws.cell(31,4).value),\n"
@@ -711,6 +717,14 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     // week still has one. Before the ruling, seven of twenty-five had none;
     // the one that can remain is the new hire the register has never paid.
     expect(verdict.no_dept).toBeLessThanOrEqual(1)
+    // ⚠️ **AND EACH ONE CARRIES A REASON THE SERVER WORKED OUT.** The page
+    // used to pair this count with a hardcoded sentence — "the roster does
+    // not carry a department for anybody yet" — which was true before r251
+    // and went on printing underneath a sheet showing seven departments.
+    for (const u of verdict.unplaced) {
+      expect(u.reason).toMatch(/register|check/)
+      expect(u.display_name).toBeTruthy()
+    }
     console.log(`[walk] misc total ${verdict.misc_total} `
       + `(workbook ${verdict.book_misc})`)
 
@@ -746,10 +760,148 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     const sheet = page.getByTestId("input-sheet")
     await expect(sheet).toBeVisible({ timeout: 20_000 })
     await sheet.scrollIntoViewIfNeeded()
+
+    // ⚠️ **READ ON THE PAGE, NOT ONLY IN THE PAYLOAD.** The sentence that
+    // expired was a literal in the component; a server field nothing renders
+    // would have been the same defect wearing a different hat.
+    if (verdict.unplaced.length > 0) {
+      const note = page.getByTestId("input-no-dept")
+      await expect(note).toContainText(verdict.unplaced[0].display_name)
+      await expect(note).toContainText(verdict.unplaced[0].reason)
+      await expect(note).not.toContainText("for anybody yet")
+    } else {
+      await expect(page.getByTestId("input-no-dept")).toHaveCount(0)
+    }
+
+    // ⚠️ Each sheet names itself. The pane above them names neither.
+    await expect(page.getByTestId("input-sheet-heading")).toHaveText(
+      `Week ${verdict.week_number} payroll input`)
+    await expect(page.getByTestId("weekly-dues-heading")).toHaveText(
+      `Week ${verdict.week_number} dues`)
     await shotFull(page, "match-08-the-input-sheet")
 
     sql(py("db.execute(text(\"DELETE FROM payroll_week_misc WHERE "
            + "tenant_id=:c\"), {'c': C})\ndb.commit()\nprint('cleared')"))
+  })
+
+  test("both sheets print whole — every column on the paper, no blank pages", async ({
+    page,
+  }) => {
+    // ⚠️ **THE DEFECT THIS ASSERTS WAS FOUND BY MEASURING A PRINTOUT, NOT BY
+    // ANY TEST.** `.dues-sheet.printing` was `position: absolute; width:
+    // 100%`, which resolves against the nearest POSITIONED ancestor — the
+    // pane. The pane gave 378px to a table needing 596px, so six of the input
+    // sheet's thirteen columns and four of the dues sheet's eleven were
+    // painted past the page edge and clipped. **UNION DUES $ and DUES were
+    // among them**: a dues report with no dues column.
+    //
+    // ⚠️ **AND NOTHING ON SCREEN OR IN A WALK COULD HAVE SHOWN IT.** jsdom has
+    // no print dialog, Playwright renders none, and every component test
+    // asserts the DOM, which was correct the whole time. The only instrument
+    // that sees this is a real PDF, so this test makes one and reads it.
+    //
+    // ⚠️ **IT READS FIGURES, NOT HEADERS, AND TWO FALSE ALARMS FORCED THAT.**
+    // Headers wrap on paper and pdfplumber reads a wrapped header row across
+    // its lines, so "FILE #" arrives as "FILE" then "#" and never appears
+    // contiguously. Both earlier checks reported columns missing that were
+    // plainly on the page. The right-most column's FIGURES are what Susan and
+    // Tom read, and they are unambiguous.
+    await signIn(page, SUSAN)
+    await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await page.getByTestId("open-dues-pane").click()
+    await expect(page.getByTestId("input-sheet")).toBeVisible({
+      timeout: 20_000,
+    })
+
+    for (const [testid, orientation, wide] of [
+      // ⚠️ Thirteen columns do not fit portrait and this is measured, not
+      // assumed: printed portrait, the real week loses VAC $, VAC HRS and
+      // UNION DUES $ off the right edge.
+      ["input-sheet", "landscape", true],
+      // ⚠️ Eleven columns DO fit portrait at 9pt — James's rule, and the
+      // answer came from reading the PDF rather than from a width sum.
+      ["weekly-dues-sheet", "portrait", false],
+    ] as const) {
+      // ⚠️ **PUTS THE PAGE IN THE STATE `printOnly` PUTS IT IN, BECAUSE THE
+      // REAL BUTTON OPENS A DIALOG THAT BLOCKS.** The division is deliberate
+      // and each half is asserted where it can be: that `printOnly` marks the
+      // sheet, marks every ancestor and injects the `@page` rule is asserted
+      // in `input-sheet.test.tsx`, which can observe them mid-dialog. What
+      // only a real PDF can show — that the CSS keyed on those marks puts
+      // every column on the paper — is asserted here.
+      await page.evaluate(([id, o, ancestorClass]) => {
+        document
+          .querySelectorAll(`.dues-sheet, .${ancestorClass}`)
+          .forEach((e) => e.classList.remove("printing", ancestorClass))
+        document.getElementById("payroll-print-page")?.remove()
+        const el = document.querySelector(`[data-testid="${id}"]`)
+        const sheet = (el?.closest(".dues-sheet") ?? el) as HTMLElement | null
+        sheet?.classList.add("printing")
+        for (let a = sheet?.parentElement; a && a !== document.documentElement;
+             a = a.parentElement) {
+          a.classList.add(ancestorClass)
+        }
+        const style = document.createElement("style")
+        style.id = "payroll-print-page"
+        style.textContent =
+          `@media print { @page { size: ${o}; margin: 12mm; } }`
+        document.head.appendChild(style)
+      }, [testid, orientation, ANCESTOR_CLASS] as [string, string, string])
+
+      // ⚠️ ABSOLUTE. `page.pdf` writes relative to the frontend; `py()` runs
+      // with the backend as its working directory, so a relative path is two
+      // different files and the reader finds nothing.
+      const pdf = `${process.cwd()}/tests/local/output/print-${testid}.pdf`
+      await page.pdf({ path: pdf, printBackground: true,
+                       preferCSSPageSize: true })
+
+      const verdict = JSON.parse(py(
+        "import json, logging\n"
+        + "logging.disable(logging.WARNING)\n"
+        + "import pdfplumber\n"
+        + `with pdfplumber.open(${JSON.stringify(pdf)}) as f:\n`
+        + "    pages = [(p.extract_text() or '').strip() for p in f.pages]\n"
+        + "    w, h = f.pages[0].width, f.pages[0].height\n"
+        + "whole = ' '.join(pages)\n"
+        + "print(json.dumps({'pages': len(pages),\n"
+        + "    'blank': sum(1 for t in pages if not t),\n"
+        + "    'landscape': w > h,\n"
+        + "    'has_dues_total': '194.48' in whole,\n"
+        + "    'row_pages': sum(1 for t in pages if 'Walk' in t)}))"))
+
+      console.log(`[walk] ${testid} printed ${orientation}: `
+        + `${verdict.pages} page(s), ${verdict.blank} blank, `
+        + `dues total on the paper: ${verdict.has_dues_total}`)
+
+      expect(verdict.landscape).toBe(wide)
+      // ⚠️ **NO BLANK PAGES.** `visibility: hidden` leaves every hidden
+      // element its full box, so the rest of the Focus went on occupying the
+      // document's height: the first real PDF of this sheet was SEVEN pages,
+      // five of them empty. Susan takes those off the tray.
+      expect(verdict.blank).toBe(0)
+      expect(verdict.pages).toBeGreaterThan(0)
+      expect(verdict.row_pages).toBeGreaterThan(0)
+      // ⚠️ The week's dues total is the LAST column of both sheets. If it is
+      // on the paper, the right-hand edge of the table is on the paper.
+      expect(verdict.has_dues_total).toBe(true)
+    }
+
+    // ⚠️ **LANDSCAPE IS JAMES'S RULING, NOT A MEASURED NECESSITY, AND AN
+    // ASSERTION HERE WAS WRITTEN AND THEN WITHDRAWN.** It claimed portrait
+    // must still lose the right-hand columns. It does not: once the figures
+    // take only the width they need and the name column absorbs the slack,
+    // thirteen columns fit portrait too — on THIS tenant, whose names are
+    // "Walk 1". Real names are far longer and would take that slack back, so
+    // the assertion was measuring the fixture's names rather than the
+    // product. Landscape is the ruling; `verdict.landscape` above is what
+    // holds it. See `InputSheet` for where the orientation is chosen.
+
+    await page.evaluate((ancestorClass) => {
+      document
+        .querySelectorAll(`.dues-sheet, .${ancestorClass}`)
+        .forEach((e) => e.classList.remove("printing", ancestorClass))
+      document.getElementById("payroll-print-page")?.remove()
+    }, ANCESTOR_CLASS)
   })
 
   test("the weekly 40 with paid time catches Sanchez, with the fix worked out", async ({
