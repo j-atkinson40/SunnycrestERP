@@ -1,5 +1,5 @@
 /**
- * Printing the weekly dues sheet — the workbook's Dues tab on paper.
+ * Printing a payroll sheet — the workbook's tabs on paper.
  *
  * ⚠️ **THE SAME TECHNIQUE AS `union-form-print.css`, AND DELIBERATELY SO.**
  * Hide everything, then show the sheet and its ancestors. Hiding by name — the
@@ -8,9 +8,21 @@
  * matching it means a second sheet does not acquire a second set of printing
  * habits.
  *
- * ⚠️ **THE SHEET GOES TO TOM AND TO SUSAN**, so it is read on paper beside a
- * workbook, with somebody checking figures column by column. Black on white and
- * tabular numerals; the screen's warm greys wash out.
+ * ⚠️ **TARGETED BY A MARKER CLASS, NOT BY ONE SHEET'S TESTID, AND A SECOND
+ * SHEET IS WHY.** This file used to show `[data-testid="weekly-dues-sheet"]`
+ * and nothing else. The input sheet added on 2026-12-16 lives in the SAME pane
+ * — so under the old rule its Print button produced a blank page, and the dues
+ * sheet's produced a page with the input sheet missing from it. Neither would
+ * have shown up on screen or in a walk: jsdom has no print dialog and
+ * Playwright does not render one.
+ *
+ * Each sheet adds `printing` to itself for the duration of the dialog, so the
+ * page carries exactly the sheet whose button was pressed even when three are
+ * mounted together.
+ *
+ * ⚠️ **THESE SHEETS GO TO TOM AND TO SUSAN**, so they are read on paper beside
+ * a workbook, with somebody checking figures column by column. Black on white
+ * and tabular numerals; the screen's warm greys wash out.
  */
 
 @media print {
@@ -18,12 +30,12 @@
     visibility: hidden;
   }
 
-  [data-testid="weekly-dues-sheet"],
-  [data-testid="weekly-dues-sheet"] * {
+  .dues-sheet.printing,
+  .dues-sheet.printing * {
     visibility: visible;
   }
 
-  [data-testid="weekly-dues-sheet"] {
+  .dues-sheet.printing {
     position: absolute;
     inset: 0 auto auto 0;
     width: 100%;
@@ -34,21 +46,22 @@
 
   /* Acts belong to the screen. A sheet of paper carrying a "Print" button is a
      sheet that claims to be interactive. */
-  [data-testid="weekly-dues-sheet"] button,
-  [data-testid="weekly-dues-sheet"] input,
+  .dues-sheet.printing button,
+  .dues-sheet.printing input,
+  .dues-sheet.printing .no-print,
   [data-testid="weekly-dues-actions"],
   [data-testid="weekly-dues-action-failed"] {
     display: none !important;
   }
 
-  [data-testid="weekly-dues-sheet"] table {
+  .dues-sheet.printing table {
     width: 100%;
     border-collapse: collapse;
     font-variant-numeric: tabular-nums;
   }
 
-  [data-testid="weekly-dues-sheet"] th,
-  [data-testid="weekly-dues-sheet"] td {
+  .dues-sheet.printing th,
+  .dues-sheet.printing td {
     border-bottom: 1px solid #ddd;
     padding: 2px 4px;
   }
@@ -57,6 +70,13 @@
      and a list split across a fold is a list somebody keys half of. */
   [data-testid="weekly-dues-deductions"] {
     break-before: page;
+  }
+
+  /* ⚠️ The input sheet is thirteen columns wide and lands on paper sideways.
+     Portrait would wrap the dues column onto its own line, which is the one
+     column somebody reconciles against the register. */
+  .dues-sheet.printing[data-testid="input-sheet"] {
+    font-size: 9pt;
   }
 
   @page {

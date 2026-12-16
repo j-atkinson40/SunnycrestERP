@@ -30,6 +30,7 @@ import {
   type UnionDuesPane,
 } from "@/lib/payroll/focus-api"
 
+import { InputSheet } from "../InputSheet"
 import { WeeklyDuesSheet } from "../WeeklyDuesSheet"
 import { EmployeeStatusRow } from "./EmployeeStatusRow"
 import { UnionMembershipRow } from "./UnionMembershipRow"
@@ -168,6 +169,16 @@ export function UnionDuesPaneBody({
           Tom, with the working and the deduction list. */}
       <div className="mt-6 border-t border-border-subtle pt-4">
         <WeeklyDuesSheet weekId={weekId} canMarkSent={canMarkSent} />
+      </div>
+
+      {/* ⚠️ **THE SHEET SUSAN WORKS FROM**, and the one she would miss most —
+          the workbook's `Input` tab. It sits under the dues sheet because
+          both are the same week on paper and both are reached the same way;
+          its figures come from the same places and are arranged the way she
+          reads them. `canMarkSent` is the `payroll.approve` answer and is
+          what also governs typing a commission onto it. */}
+      <div className="mt-6 border-t border-border-subtle pt-4">
+        <InputSheet weekId={weekId} canEnterMisc={canMarkSent} />
       </div>
     </div>
   )

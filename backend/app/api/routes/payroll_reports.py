@@ -2814,6 +2814,157 @@ def get_week_focus(
     return week_focus.week_focus(db, week)
 
 
+@router.get("/weeks/{week_id}/input-sheet")
+def get_input_sheet(
+    week_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """The week's input sheet — the workbook's `Input` tab.
+
+    Reading only. Hours from the import plus live corrections, vacation from
+    approved vacation pay, dues from stored results, misc dollars from what
+    Susan typed.
+    """
+    from app.services.payroll import input_sheet
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+    return input_sheet.build(db, week)
+
+
+@router.post("/weeks/{week_id}/input-sheet/copies", status_code=201)
+def record_input_sheet_copy(
+    week_id: str,
+    left_as: str = Form(...),
+    sent_how: str | None = Form(None),
+    email_to: str | None = Form(None),
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Freeze a copy of the input sheet as it leaves.
+
+    ⚠️ **THE SERVER REBUILDS THE FIGURES RATHER THAN TRUSTING THE PAGE** — the
+    same position the weekly dues and R-115 copy routes take, and for the same
+    reason: a client posting its own content could freeze anything, and a copy
+    is evidence.
+    """
+    from app.services.outgoing_copies import service as copy_service
+    from app.services.payroll import input_sheet
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+    sheet = input_sheet.build(db, week)
+    copy = copy_service.record_copy(
+        db, tenant_id=current_user.company_id,
+        document_kind=input_sheet.DOCUMENT_KIND,
+        subject=week.week_end_date.isoformat(),
+        content=input_sheet.copy_content(sheet),
+        left_as=left_as, made_by_user_id=current_user.id,
+        sent_how=sent_how, email_to=email_to)
+    db.commit()
+    return {"id": copy.id, "left_as": copy.left_as,
+            "made_at": copy.made_at.isoformat() if copy.made_at else None}
+
+
+@router.post("/weeks/{week_id}/misc", status_code=201)
+def set_week_misc(
+    week_id: str,
+    emp_id: str = Form(...),
+    amount: Decimal = Form(...),
+    note: str = Form(...),
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Record a misc dollar amount for one person on one week.
+
+    ⚠️ **AN OVERLAY, NOT `payroll_week_lines.misc_amt`, WHICH ALREADY EXISTS.**
+    `import_week` and `import_hours` delete and re-create every line for a
+    week, so a figure written there would be destroyed by the next hours
+    upload and the sheet would print a smaller number with nothing saying so.
+
+    ⚠️ **A NOTE IS REQUIRED.** "$3,500" with nothing beside it is unreadable
+    six weeks later, which is when anybody asks. The same ruling as an hour
+    correction's reason.
+
+    ⚠️ **A CHANGE SUPERSEDES; IT DOES NOT UPDATE.** What the sheet said when it
+    was printed survives the correction.
+    """
+    from app.services.payroll import week_misc
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    week = _get_week(db, week_id, current_user.company_id)
+    try:
+        entry = week_misc.record(
+            db, tenant_id=current_user.company_id,
+            week_end_date=week.week_end_date, emp_id=emp_id,
+            amount=amount, note=note, user_id=current_user.id)
+    except week_misc.MiscError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_week_misc_recorded",
+        "payroll_week_misc", entry.id, user_id=current_user.id,
+        changes={"emp_id": emp_id, "amount": str(amount), "note": note,
+                 "week_end_date": week.week_end_date.isoformat()})
+    db.commit()
+    return week_misc.shape(entry)
+
+
+@router.get("/months/{year}/{month}/dues-by-member")
+def get_monthly_dues_by_member(
+    year: int,
+    month: int,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Each union member's dues deducted in one month — the workbook's
+    `Sheet1`. Read off the register's own `Union` lines, never recomputed."""
+    from app.services.payroll import monthly_dues_report
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    if not 1 <= month <= 12:
+        raise HTTPException(422, f"{month} is not a month.")
+    return monthly_dues_report.build(
+        db, tenant_id=current_user.company_id, year=year, month=month)
+
+
+@router.post("/months/{year}/{month}/dues-by-member/copies", status_code=201)
+def record_monthly_dues_copy(
+    year: int,
+    month: int,
+    left_as: str = Form(...),
+    sent_how: str | None = Form(None),
+    email_to: str | None = Form(None),
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Freeze a copy of the month's dues list as it leaves."""
+    from app.services.outgoing_copies import service as copy_service
+    from app.services.payroll import monthly_dues_report
+
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+    if not 1 <= month <= 12:
+        raise HTTPException(422, f"{month} is not a month.")
+    report = monthly_dues_report.build(
+        db, tenant_id=current_user.company_id, year=year, month=month)
+    copy = copy_service.record_copy(
+        db, tenant_id=current_user.company_id,
+        document_kind=monthly_dues_report.DOCUMENT_KIND,
+        subject=f"{year:04d}-{month:02d}",
+        content=monthly_dues_report.copy_content(report),
+        left_as=left_as, made_by_user_id=current_user.id,
+        sent_how=sent_how, email_to=email_to)
+    db.commit()
+    return {"id": copy.id, "left_as": copy.left_as,
+            "made_at": copy.made_at.isoformat() if copy.made_at else None}
+
+
 @router.get("/weeks/{week_id}/register-match")
 def get_register_match(
     week_id: str,
