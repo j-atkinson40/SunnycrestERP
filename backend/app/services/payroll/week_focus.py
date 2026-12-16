@@ -569,8 +569,13 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         recomputed = payroll_service.calculate_week(db, week, persist=False)
         flags = list(recomputed.flags or ())
         no_dues = [
-            {"emp_id": e.file_number, "person": e.display_name,
-             "reason": e.reason, "why": e.why}
+            # ⚠️ `employee_id` TOO, because the name is an ENTRANCE: these
+            # people are not in the week table (they have no dues row), so
+            # this is the only place their union member pane can be reached
+            # from — and recording a union hire's probation end is exactly
+            # what somebody needs to do to one of them.
+            {"emp_id": e.file_number, "employee_id": e.employee_id,
+             "person": e.display_name, "reason": e.reason, "why": e.why}
             for e in sorted(recomputed.excluded,
                             key=lambda e: (len(e.file_number), e.file_number))
         ]

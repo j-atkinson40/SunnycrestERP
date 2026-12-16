@@ -96,17 +96,17 @@ the seed. It says so when the finding is already answered.
     "walk": "employee-status-walkthrough.spec.ts",
     "what": "Recording an employee's payroll status, and the union form's line 1 coming off its check-counting fallback.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/payroll/employee_status.py": "e0b55bfa11d25a01f835a6c22a1d90ee2a24c79e462d15c0c833736df596d795",
       "../backend/app/services/payroll/r115_form.py": "09ea1c5300081c039044490313cdf4826446d51f4fd538a7129ef29cba377625",
-      "../backend/app/services/payroll/week_focus.py": "c5d47e3dd7da6eb004663e21cc5fc1a71801f386723d11f0a5c8de554c27e014",
+      "../backend/app/services/payroll/week_focus.py": "8fc4e824a2cc84091cc235efaa3355fd4ed42f8cf2c0b6a35b7927c31921a07a",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
       "src/components/payroll/panes/EmployeeStatusRow.tsx": "b46eceb5f4abe7c4f725ec7a928711d5df5b3a8ba5dd606293bada9d1ab0f908",
       "src/components/payroll/panes/PayrollPaneStack.tsx": "d4d31133681d201c82d43f3deca9204935257669b29320d2b7294706ec368aba",
-      "src/components/payroll/panes/panes.tsx": "2a60123c9012b58e9e704d89866c7d8eaf1edbd10777f41c562af99fc500aa79",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/components/payroll/panes/panes.tsx": "abca1fcc2be6fba3283dd8d39b86b34f42875796133d0e8ba0023b584302eb17",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "tests/local/employee-status-walkthrough.spec.ts": "3820ab76dcecc1e16734cb985495c3a67da61dce2112ab7abe702b50404abde5"
     }
   },
@@ -139,16 +139,16 @@ the seed. It says so when the finding is already answered.
     "walk": "hours-answer-round-trip-walkthrough.spec.ts",
     "what": "Two users, one question: Susan asks from the weekly Focus, Tom answers in his own browser context at phone width, and his answer comes back as a one-press decision she accepts. Then the unanswered path — the Wednesday 09:00 return, driven by an injected clock taken from what the seed printed, never by waiting for Wednesday.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/payroll/computed_correction.py": "37246ed0bea838c1bc72acc1ec7517c2bb9df07371f6b8a08c2d7ad7a0d5508f",
       "../backend/app/services/payroll/hours_answer.py": "77dafb05df844f389cf353df63173c12cb8326b11b37279151a4a0c075b4f8f7",
       "../backend/app/services/payroll/hours_questions.py": "403efed23db8a6e762059d217a846013cf37154085160aecaa4ff7f1adf8e7cb",
-      "../backend/app/services/payroll/week_focus.py": "c5d47e3dd7da6eb004663e21cc5fc1a71801f386723d11f0a5c8de554c27e014",
+      "../backend/app/services/payroll/week_focus.py": "8fc4e824a2cc84091cc235efaa3355fd4ed42f8cf2c0b6a35b7927c31921a07a",
       "../backend/scripts/seed_hours_question_walkthrough.py": "e391a9672e3c79f8f330a3ab8e4d3698c22d141c65b5572846a19b5525e8f047",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
-      "src/components/payroll/WeeklyPayrollCore.tsx": "8d832ed7b45295fad1701419ce10bce266d265165b37ccd23fccd502673b7386",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/components/payroll/WeeklyPayrollCore.tsx": "ef1ae58dc7ef0e3adb84a4b5baf5fc16a253d24fe1d9bfb376173ee2fef6865e",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "src/pages/note/NotePage.tsx": "29abf70c0d4bfbc5a14c083ef2c306231f78b829884ee59acdcc6062fc6bc8a8",
       "src/pages/payroll/hours-questions.tsx": "7c6177253b846e77f4bdf919dfbb4949501b17c94172aacdfd612463310bbcd9",
       "tests/local/hours-answer-round-trip-walkthrough.spec.ts": "59b41ff6cacdd9f41cf926cbd77e5a9e75efc095105ed97f2f8a87abb74a54c0"
@@ -158,15 +158,15 @@ the seed. It says so when the finding is already answered.
     "walk": "hours-question-phone-walkthrough.spec.ts",
     "what": "Tom answers one of Susan's hours questions on a phone (390x844): the question with Opas's reasons, the numbered answers, his tap targets, the hours-only timecard, and that answering shuts the week behind him. Also that he reaches nothing else of payroll.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/payroll/hours_answer.py": "77dafb05df844f389cf353df63173c12cb8326b11b37279151a4a0c075b4f8f7",
       "../backend/app/services/payroll/hours_questions.py": "403efed23db8a6e762059d217a846013cf37154085160aecaa4ff7f1adf8e7cb",
-      "../backend/app/services/payroll/week_focus.py": "c5d47e3dd7da6eb004663e21cc5fc1a71801f386723d11f0a5c8de554c27e014",
+      "../backend/app/services/payroll/week_focus.py": "8fc4e824a2cc84091cc235efaa3355fd4ed42f8cf2c0b6a35b7927c31921a07a",
       "../backend/scripts/seed_hours_question_walkthrough.py": "e391a9672e3c79f8f330a3ab8e4d3698c22d141c65b5572846a19b5525e8f047",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/App.tsx": "5c2970a466725457198a38a2cf67cf87da13a74ed7e612c5151821e43c6677fb",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "src/pages/payroll/hours-questions.tsx": "7c6177253b846e77f4bdf919dfbb4949501b17c94172aacdfd612463310bbcd9",
       "tests/local/hours-question-phone-walkthrough.spec.ts": "3112a886cc7da8364e7c193b0daa18a5a77513ee6c9db626cf8d502b1ce36b8b"
     }
@@ -210,7 +210,7 @@ the seed. It says so when the finding is already answered.
     "walk": "payroll-week44-walkthrough.spec.ts",
     "what": "Susan's week, start to finish: sign in, the note, both entrances, the finding, a correction, approve, the deduction list, the panes. Plus a real Employee Hours export through the real input.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/fragments/platform_defaults.py": "d2d825992b7acb893cad3218370a4892695473853caafc7b1cee57feda43395d",
       "../backend/app/services/payroll/hours_import.py": "a613bfd4716eddb82f48c8ca92a5c192822de19462c5bb454720a5c4fdaf417e",
@@ -218,16 +218,16 @@ the seed. It says so when the finding is already answered.
       "../backend/app/services/payroll/punch_import.py": "39898679487b486585d62e6101dfb04f20602db0fb01c1e20d13fa1ce1f7631a",
       "../backend/app/services/payroll/service.py": "7aefa002a48ea4008db5a324f82809077f16e6f0a088fa087295a1951e60822d",
       "../backend/app/services/payroll/week_findings.py": "90611993ffc504b5d422744855f80cf3ca5d6de5615193d68565c322f59e417f",
-      "../backend/app/services/payroll/week_focus.py": "c5d47e3dd7da6eb004663e21cc5fc1a71801f386723d11f0a5c8de554c27e014",
+      "../backend/app/services/payroll/week_focus.py": "8fc4e824a2cc84091cc235efaa3355fd4ed42f8cf2c0b6a35b7927c31921a07a",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/App.tsx": "5c2970a466725457198a38a2cf67cf87da13a74ed7e612c5151821e43c6677fb",
       "src/components/layout/limited-shell.tsx": "768c5ddc6adc319d9065adc2471c3d44d816c8c2563e47689a2206840d397074",
       "src/components/layout/tenant-shell.tsx": "91b2f54ed5e5bd9f60adcfed4403f0c699c54f169cd48c02f2675fd4a258b5e5",
-      "src/components/payroll/WeeklyPayrollCore.tsx": "8d832ed7b45295fad1701419ce10bce266d265165b37ccd23fccd502673b7386",
+      "src/components/payroll/WeeklyPayrollCore.tsx": "ef1ae58dc7ef0e3adb84a4b5baf5fc16a253d24fe1d9bfb376173ee2fef6865e",
       "src/components/payroll/panes/PayrollPaneStack.tsx": "d4d31133681d201c82d43f3deca9204935257669b29320d2b7294706ec368aba",
       "src/components/payroll/panes/VacationPaneBody.tsx": "baa400a5c1b6d6ada22b2b55d7cd79327c68406c26e9b106390fe77bf44dbba5",
-      "src/components/payroll/panes/panes.tsx": "2a60123c9012b58e9e704d89866c7d8eaf1edbd10777f41c562af99fc500aa79",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/components/payroll/panes/panes.tsx": "abca1fcc2be6fba3283dd8d39b86b34f42875796133d0e8ba0023b584302eb17",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "tests/local/payroll-week44-walkthrough.spec.ts": "dc73b106d590fcc429ea34008eac0096078accb1983ad7d16ae77025480d9ff9"
     }
   },
@@ -235,14 +235,14 @@ the seed. It says so when the finding is already answered.
     "walk": "register-backfill-walkthrough.spec.ts",
     "what": "Card 2's reply on the upload that inserts NOTHING: every check a duplicate, and the rate count the only number that says the backfill worked. The page had no walk at all until #53's rates_written reached no surface.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/payroll/rate_writer.py": "37c7f06f34314ae07375b9ab360c8c951334c9de572db2133140d59f18348765",
       "../backend/app/services/payroll/register_import.py": "75c1ae960fcf13a1fbe777edc2419cabcbbc424e9489e314ae51c60b0a1adf95",
       "../backend/app/services/payroll/register_rates.py": "e3e60d6375dea9ab977145c8d48bdcf2ac2fbf768947dfb7461701656bb35c0b",
       "../backend/scripts/seed_register_backfill_walkthrough.py": "4ea75e1c88178750049fbdcafad79e41d5f7106c84409d3efb74a1f49518426a",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "src/lib/payroll/setup-api.ts": "942d714c6ac26637c26f0656d3f193839017dae873fd3dccd6cedece1f7c90b1",
       "src/pages/payroll/payroll-setup.tsx": "31318abbede02488040c12bfc120a777c5daea03eee592ccf083c8bfc51ee625",
       "tests/local/register-backfill-walkthrough.spec.ts": "99edf39e1de1995259172b20b8c3a2feddf5cb8e3742f51f05ad45e2684735a6"
@@ -252,39 +252,43 @@ the seed. It says so when the finding is already answered.
     "walk": "register-match-walkthrough.spec.ts",
     "what": "Week 44's REAL register against the dues Susan approved: card 2 loads the year register, the real hours go into week 44, and the Focus shows the comparison. The endpoint `explain_dues_difference` never had — ten callers, all of them tests, and a section that said no endpoint served it.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
+      "../backend/app/services/payroll/dues_eligibility.py": "5f861beae09b45689eacb2e38205c85655e9c39d54781341807dbe49435c324b",
       "../backend/app/services/payroll/rate_writer.py": "37c7f06f34314ae07375b9ab360c8c951334c9de572db2133140d59f18348765",
       "../backend/app/services/payroll/register_import.py": "75c1ae960fcf13a1fbe777edc2419cabcbbc424e9489e314ae51c60b0a1adf95",
       "../backend/app/services/payroll/register_match.py": "02f1c1fbad0d32abbde60cc720acc068c52d6e98a1dc15fe37ff548bf988715e",
       "../backend/app/services/payroll/service.py": "7aefa002a48ea4008db5a324f82809077f16e6f0a088fa087295a1951e60822d",
+      "../backend/app/services/payroll/union_membership.py": "2f159fe99eb6386ddeb63db7b26a0d8f7fc5844ced0b26d52279fad3edd54f75",
       "../backend/app/services/payroll/week_findings.py": "90611993ffc504b5d422744855f80cf3ca5d6de5615193d68565c322f59e417f",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
-      "src/components/payroll/WeeklyPayrollCore.tsx": "8d832ed7b45295fad1701419ce10bce266d265165b37ccd23fccd502673b7386",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/components/payroll/WeeklyPayrollCore.tsx": "ef1ae58dc7ef0e3adb84a4b5baf5fc16a253d24fe1d9bfb376173ee2fef6865e",
+      "src/components/payroll/panes/UnionMembershipRow.tsx": "d8b6cac08df6696a6da33bffc4103dc67855cd11d60ded567a2ebe9f8ca07f2c",
+      "src/components/payroll/panes/panes.tsx": "abca1fcc2be6fba3283dd8d39b86b34f42875796133d0e8ba0023b584302eb17",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "src/pages/payroll/payroll-setup.tsx": "31318abbede02488040c12bfc120a777c5daea03eee592ccf083c8bfc51ee625",
-      "tests/local/register-match-walkthrough.spec.ts": "df1486b17ffef3959f8cc4c526262c488a1d2b1885e04515bc439b886250bd82"
+      "tests/local/register-match-walkthrough.spec.ts": "d004601e6d86d66cf3286a856e4cbc5fba195c25388e8008e860b9b5dd49d2d5"
     }
   },
   {
     "walk": "union-form-walkthrough.spec.ts",
     "what": "The R-115: filling to sent, the print view, the copies record, and a copy going stale underneath a figure.",
     "verified_on": "2026-12-15",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "fingerprints": {
       "../backend/app/services/outgoing_copies/service.py": "310bbc7511dfe527b411d0e6c92a4d9b0c8ac18278f8922ecb8a2ca6b6c73dd5",
       "../backend/app/services/payroll/r115.py": "bcc59780ae342380fe0b187afc9f4ab4c9005117fb68cf316ca8daf62b373fa5",
       "../backend/app/services/payroll/r115_form.py": "09ea1c5300081c039044490313cdf4826446d51f4fd538a7129ef29cba377625",
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/UnionFormCore.tsx": "ee6b33022247d82100dc886c4dd51d052637361e200a285c477625b51ca44c35",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "tests/local/union-form-walkthrough.spec.ts": "ddbe3013de9413bbab8724275171c0e70f710b61e45c847e130515634dd46713"
     }
   },
   {
     "walk": "vacation-pay-walkthrough.spec.ts",
     "what": "Vacation pay: the note line, the working with the rate's derivation (900.46 + 75.00 at a rate truncated to 4dp), approving both lines, and the line withdrawing afterwards.",
-    "verified_at_commit": "16d02a7b655b6c26eb62f4f939fbd577be4dd84c",
+    "verified_at_commit": "0b6fbd93e7aefadc96c94f203554ff932c98b24c",
     "verified_on": "2026-12-15",
     "fingerprints": {
       "../backend/app/services/fragments/platform_defaults.py": "d2d825992b7acb893cad3218370a4892695473853caafc7b1cee57feda43395d",
@@ -293,7 +297,7 @@ the seed. It says so when the finding is already answered.
       "../backend/scripts/seed_week44_walkthrough.py": "d320ef21034329eeb1326c91114477e0c11796f017fc161c4bb03abb8d15c197",
       "src/components/payroll/VacationPayCore.tsx": "0a345ca7e9da0c2ffac328d03a37ef0757acb1b1c7dd862982ea79f993a2e528",
       "src/components/payroll/panes/VacationPaneBody.tsx": "baa400a5c1b6d6ada22b2b55d7cd79327c68406c26e9b106390fe77bf44dbba5",
-      "src/lib/payroll/focus-api.ts": "0de86695f2537c8d41305396e6a11bbf577053a86872d3c1b8550330fb009e49",
+      "src/lib/payroll/focus-api.ts": "e8784e3cca7bf06f5d83bbe0d2b30bf11b87a5b943709656a8f5d7d4018bb27a",
       "src/pages/note/NotePage.tsx": "29abf70c0d4bfbc5a14c083ef2c306231f78b829884ee59acdcc6062fc6bc8a8",
       "tests/local/vacation-pay-walkthrough.spec.ts": "785bf638960eaeefb815b134b6faa54c8a49484d93dc39a22c3081eb2ce6a2b4"
     }

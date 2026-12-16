@@ -61,6 +61,7 @@ import {
   TimecardPaneBody,
   UnionDuesPaneBody,
   UnionMemberPaneBody,
+  UnionMembershipPaneBody,
 } from "./panes/panes"
 import { VacationPaneBody } from "./panes/VacationPaneBody"
 import {
@@ -623,6 +624,7 @@ export function WeeklyPayrollCore({
           setBusy={setBusy}
           onError={setError}
           onApproved={reload}
+          openPane={openPane}
         />
 
         {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
@@ -1272,6 +1274,7 @@ function ApproveSection({
   setBusy,
   onError,
   onApproved,
+  openPane,
 }: {
   focus: WeekFocus
   dues: UnionDuesPane | null
@@ -1281,6 +1284,9 @@ function ApproveSection({
   setBusy: (b: boolean) => void
   onError: (m: string | null) => void
   onApproved: () => Promise<void> | void
+  /** ⚠️ Passed in, not re-derived: the pane stack lives at the Focus, so a
+   *  section that opened its own would stack outside it. */
+  openPane: (spec: PayrollPaneSpec) => void
 }) {
   const approved = focus.status === "approved"
   // ⚠️ **"THE WORKBOOK" IS PRE-SELECTED, AND THAT IS NOT THE SAME AS STORED.**
@@ -1368,6 +1374,44 @@ function ApproveSection({
                     ].join("; ")}
               </span>
             </li>
+            {/* ⚠️ **EACH NAME IS AN ENTRANCE, AND IT IS THE ONLY ONE THEY
+                HAVE.** These people have no dues row, so they are absent from
+                the week table — which is where every other route to a member
+                pane starts. Recording a union hire as a member and setting
+                his probation end is exactly what somebody needs to do to one
+                of them, and until this line he could not be reached at all.
+                Found by walking it: the walk clicked `week-row-14` and timed
+                out, because 14 is a non-member. */}
+            {focus.dues.no_dues.length > 0 ? (
+              <li className="text-caption" data-testid="no-dues-names">
+                {focus.dues.no_dues.map((n, i) => (
+                  <span key={n.employee_id}>
+                    {i > 0 ? ", " : null}
+                    <button
+                      type="button"
+                      data-testid={`no-dues-${n.emp_id}`}
+                      className="text-content-base underline decoration-border-base underline-offset-2 hover:text-content-strong"
+                      onClick={() =>
+                        openPane({
+                          key: `union-${n.employee_id}`,
+                          title: n.person,
+                          subtitle: `${n.emp_id} · owes no dues this week`,
+                          body: (
+                            <UnionMembershipPaneBody
+                              employeeId={n.employee_id}
+                              readOnly={readOnly}
+                              why={n.why}
+                            />
+                          ),
+                        })
+                      }
+                    >
+                      {n.person}
+                    </button>
+                  </span>
+                ))}
+              </li>
+            ) : null}
           </ul>
           {/* ⚠️ Totals against last week are NOT shown. The Focus is scoped to
               one week and no endpoint serves the previous one's total, so the

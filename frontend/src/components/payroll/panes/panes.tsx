@@ -32,6 +32,7 @@ import {
 
 import { WeeklyDuesSheet } from "../WeeklyDuesSheet"
 import { EmployeeStatusRow } from "./EmployeeStatusRow"
+import { UnionMembershipRow } from "./UnionMembershipRow"
 
 
 function Empty({ children }: { children: React.ReactNode }) {
@@ -236,8 +237,11 @@ export function UnionMemberPaneBody({
       {d.working.initiation_fee && d.working.initiation_fee !== "0.00" ? (
         <Row label="Initiation fee" value={money(d.working.initiation_fee)} />
       ) : null}
-      <Row label="Union member" value={d.union_member ? "Yes" : "No"} />
       <EmployeeStatusRow employeeId={employeeId} readOnly={readOnly} />
+      {/* ⚠️ Replaces a read-only "Union member: Yes/No" row. The fact was
+          shown and unsettable; `r249` then added two more columns for a rule
+          that charges dues and nothing could fill those either. */}
+      <UnionMembershipRow employeeId={employeeId} readOnly={readOnly} />
       <div className="mt-3 flex gap-2">
         <button
           type="button"
@@ -375,6 +379,39 @@ export function TimecardPaneBody({
           : "No punch file was loaded for this week."}{" "}
         Read-only — corrections are made in the Focus.
       </p>
+    </div>
+  )
+}
+
+
+/**
+ * A pane for somebody who owes no dues this week.
+ *
+ * ⚠️ **THE ONLY ENTRANCE THESE PEOPLE HAVE.** `UnionMemberPaneBody` is
+ * week-scoped and reads the dues row; somebody who owes no dues has none, so
+ * `member_pane` returns None for them and every other route to a member pane
+ * starts from the week table they are absent from. Recording a union hire as
+ * a member and setting his probation end is exactly what somebody needs to do
+ * to one of them.
+ *
+ * ⚠️ It opens on WHY they owe nothing, because that is the question the name
+ * was clicked to answer.
+ */
+export function UnionMembershipPaneBody({
+  employeeId,
+  readOnly,
+  why,
+}: {
+  employeeId: string
+  readOnly: boolean
+  why: string
+}) {
+  return (
+    <div data-testid={`payroll-pane-union-${employeeId}`}>
+      <p className="text-body-sm text-content-base" data-testid="union-pane-why">
+        No dues this week: {why}.
+      </p>
+      <UnionMembershipRow employeeId={employeeId} readOnly={readOnly} />
     </div>
   )
 }
