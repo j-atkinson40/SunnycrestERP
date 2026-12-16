@@ -61,6 +61,14 @@ ALLOWED_TABLE_READERS: dict[str, str] = {
         "total will not add up without them.",
     "app/services/payroll/register_import.py":
         "writes the rows. Behind the payroll data switch and admin-only.",
+    "app/services/payroll/monthly_dues_report.py":
+        "reads ONE code — the `Union` deduction — filtered in SQL by `kind` "
+        "and `code`, so no other line is ever selected. Produces the month's "
+        "dues per member, which is what the R-115's Total Remittance is made "
+        "of; inside the payroll area, behind the payroll data switch and "
+        "`payroll.view`. It names no sensitive code and emits no line-level "
+        "detail — a row carries a person and a sum, and nothing else from the "
+        "check.",
     "app/services/payroll/register_match.py":
         "reads TWO codes off a check and nothing else: the `Union` deduction "
         "and the `OT` earning's rate, both filtered in SQL by `kind` and "

@@ -1271,3 +1271,126 @@ export async function setUnionMembership(
   )
   return r.data
 }
+
+/* ── the input sheet (the workbook's "Input" tab) ───────────────────────── */
+
+export interface InputSheetRow {
+  dept: string
+  file_number: string
+  display_name: string
+  /** ⚠️ Read off the employment fact, never off "has no REG hours" — three of
+   *  week 44's rows have neither `s` nor hours. */
+  salaried: boolean
+  reg_hrs: Hours
+  ot_hrs: Hours
+  personal_hrs: Hours
+  sick_hrs: Hours
+  bereavement_hrs: Hours
+  winter_hrs: Hours
+  misc_amt: Money
+  misc_note: string | null
+  vac_amt: Money
+  vac_hrs: Hours
+  union_dues: Money
+}
+
+export interface InputSheet {
+  week_number: number
+  week_end_date: string
+  check_date: string
+  status: string
+  columns: { key: string; label: string }[]
+  groups: { dept: string; rows: InputSheetRow[] }[]
+  rows: InputSheetRow[]
+  row_count: number
+  totals: Record<string, string>
+  /** ⚠️ The department is not recorded on the roster for anybody — measured on
+   *  production, 0 of 30. This counts the people the sheet could not place. */
+  without_department: number
+  /** Pay types the week carried that no column covers. A bereavement column
+   *  printing 0 for ever would otherwise look like a quiet week. */
+  unbucketed_pay_types: string[]
+  open_questions: { column: string; why: string }[]
+}
+
+export async function getInputSheet(weekId: string) {
+  const r = await apiClient.get<InputSheet>(`${BASE}/weeks/${weekId}/input-sheet`)
+  return r.data
+}
+
+export async function postInputSheetCopy(
+  weekId: string,
+  leftAs: "printed" | "downloaded" | "emailed" | "marked_sent",
+  opts: { sentHow?: string; emailTo?: string } = {},
+) {
+  const body = new URLSearchParams()
+  body.set("left_as", leftAs)
+  if (opts.sentHow) body.set("sent_how", opts.sentHow)
+  if (opts.emailTo) body.set("email_to", opts.emailTo)
+  const r = await apiClient.post(`${BASE}/weeks/${weekId}/input-sheet/copies`, body)
+  return r.data
+}
+
+/** Record a misc dollar amount for one person on one week.
+ *
+ * ⚠️ A NOTE IS REQUIRED, and the server refuses without one: "$3,500" with
+ * nothing beside it is unreadable six weeks later. */
+export async function postWeekMisc(
+  weekId: string,
+  empId: string,
+  amount: string,
+  note: string,
+) {
+  const body = new URLSearchParams()
+  body.set("emp_id", empId)
+  body.set("amount", amount)
+  body.set("note", note)
+  const r = await apiClient.post<{
+    id: string
+    emp_id: string
+    amount: string
+    note: string
+  }>(`${BASE}/weeks/${weekId}/misc`, body)
+  return r.data
+}
+
+/* ── the month's dues per member (the workbook's "Sheet1") ──────────────── */
+
+export interface MonthlyDuesByMember {
+  year: number
+  month: number
+  month_name: string
+  first_check_date: string
+  last_check_date: string
+  members: {
+    emp_id: string
+    person: string
+    dues: Money
+    check_count: number
+  }[]
+  member_count: number
+  total_dues: Money
+  check_dates: string[]
+}
+
+export async function getMonthlyDuesByMember(year: number, month: number) {
+  const r = await apiClient.get<MonthlyDuesByMember>(
+    `${BASE}/months/${year}/${month}/dues-by-member`,
+  )
+  return r.data
+}
+
+export async function postMonthlyDuesCopy(
+  year: number,
+  month: number,
+  leftAs: "printed" | "downloaded" | "emailed" | "marked_sent",
+  opts: { sentHow?: string; emailTo?: string } = {},
+) {
+  const body = new URLSearchParams()
+  body.set("left_as", leftAs)
+  if (opts.sentHow) body.set("sent_how", opts.sentHow)
+  if (opts.emailTo) body.set("email_to", opts.emailTo)
+  const r = await apiClient.post(
+    `${BASE}/months/${year}/${month}/dues-by-member/copies`, body)
+  return r.data
+}

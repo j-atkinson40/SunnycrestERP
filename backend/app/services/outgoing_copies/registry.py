@@ -55,6 +55,26 @@ KINDS: dict[str, DocumentKind] = {
         renderer="weekly_dues_print",
         renderer_version="1",
     ),
+    #: ⚠️ **THE INPUT SHEET IS THE ONE SUSAN WORKS FROM**, and it names every
+    #: person's hours, their misc dollars and their dues — the same area as
+    #: the dues sheet, for the same reason: anybody who may not read payroll
+    #: may not read it.
+    "weekly_input_sheet": DocumentKind(
+        kind="weekly_input_sheet",
+        area="payroll",
+        label="Weekly payroll input sheet",
+        renderer="input_sheet_print",
+        renderer_version="1",
+    ),
+    #: The month's dues per member — what the R-115's Total Remittance is made
+    #: of, person by person.
+    "monthly_dues_by_member": DocumentKind(
+        kind="monthly_dues_by_member",
+        area="payroll",
+        label="Monthly union dues by member",
+        renderer="monthly_dues_print",
+        renderer_version="1",
+    ),
     "r115": DocumentKind(
         kind="r115",
         area="payroll",

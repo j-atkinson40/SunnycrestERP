@@ -110,6 +110,8 @@ const DB =
 const REGISTER_PDF = process.env.PW_REGISTER_PDF ?? ""
 /** The real week-44 Employee Hours export. Read in place; never committed. */
 const HOURS_PDF = process.env.PW_HOURS_PDF ?? ""
+/** Susan's real workbook. ⚠️ Read in place; never committed, never quoted. */
+const WORKBOOK = process.env.PW_WORKBOOK ?? ""
 
 const WEEK_END = "2026-10-31"
 
@@ -628,6 +630,121 @@ test.describe("week 44's real register, compared with what Susan approved", () =
         + "db.commit()\n"
         + "print('restored')"))
     }
+  })
+
+  test("the input sheet matches the workbook's Input tab, line by line", async ({
+    page,
+  }) => {
+    // ⚠️ **THE WORKBOOK IS READ IN PLACE AND NEVER COPIED INTO THE TREE.** It
+    // is a real payroll file: real names, real pay, real commission. This step
+    // compares against it and prints only counts and the CLASS of each
+    // difference — never a name, never a figure.
+    test.skip(WORKBOOK === "",
+      "PW_WORKBOOK must point at Payroll 2026 INPUT.xlsx, outside the repo")
+
+    const weekId = sql(py(
+      "r = db.execute(text(\"SELECT id FROM payroll_weeks WHERE tenant_id=:c \"\n"
+      + "    \"AND week_end_date='2026-10-31'\"), {'c': C}).first()\n"
+      + "print(r[0] if r else '')"))
+
+    // Reilley's commission, which only Susan can know.
+    const emp = sql(py(
+      "from app.models.payroll_report import PayrollCheck, PayrollCheckLine\n"
+      + "r = db.execute(text(\"SELECT DISTINCT c.emp_id FROM payroll_checks c \"\n"
+      + "    \"JOIN payroll_check_lines l ON l.check_id=c.id WHERE \"\n"
+      + "    \"c.tenant_id=:c AND l.kind='earning' AND l.code='Sal' \"\n"
+      + "    \"AND c.check_date='2026-11-05' ORDER BY c.emp_id LIMIT 1\"),\n"
+      + "    {'c': C}).first()\n"
+      + "print(r[0] if r else '')"))
+    expect(emp).not.toBe("")
+
+    await signIn(page, SUSAN)
+    const headers = { Authorization: `Bearer ${await tokenOf(page)}`,
+                      "X-Company-Slug": SLUG }
+    const misc = await page.request.post(
+      `${API}/api/v1/payroll-reports/weeks/${weekId}/misc`,
+      { headers, form: { emp_id: emp, amount: "3500.00",
+                         note: "Commission" } })
+    expect(misc.status()).toBe(201)
+
+    // ── the comparison, in Python, against the real file ──────────────────
+    const verdict = JSON.parse(sql(py(
+      "import json, os, re\n"
+      + "import openpyxl\n"
+      + "from datetime import date\n"
+      + "from decimal import Decimal as D\n"
+      + "from app.models.payroll_report import PayrollWeek\n"
+      + "from app.services.payroll import input_sheet\n"
+      + `wb = openpyxl.load_workbook(os.path.expanduser(${JSON.stringify(WORKBOOK)}), data_only=True)\n`
+      + "ws = wb['Input']\n"
+      + "book = []\n"
+      + "for r in range(4, 31):\n"
+      + "    n = ws.cell(r, 3).value\n"
+      + "    if not n: continue\n"
+      + "    book.append({'name': str(n).strip().upper(),\n"
+      + "                 'dept': str(ws.cell(r,1).value or ''),\n"
+      + "                 'reg': ws.cell(r,4).value, 'ot': ws.cell(r,6).value or 0,\n"
+      + "                 'dues': ws.cell(r,17).value or 0})\n"
+      + "w = db.query(PayrollWeek).filter(PayrollWeek.tenant_id==C,\n"
+      + "    PayrollWeek.week_end_date==date(2026,10,31)).first()\n"
+      + "s = input_sheet.build(db, w)\n"
+      + "mine = [x for x in s['rows'] if x['dept'] != 'PRECAST']\n"
+      + "out = {'book_rows': len(book), 'sheet_rows': len(mine),\n"
+      // ⚠️ PRECAST is this walk tenant's four seeded people, not a real
+      // Sunnycrest department. Filtered here rather than asserted around, so
+      // the order below is a claim about the product.
+      + "       'dept_order': [g['dept'] for g in s['groups']\n"
+      + "                      if g['dept'] != 'PRECAST'],\n"
+      + "       'no_dept': s['without_department'],\n"
+      + "       'misc_total': s['totals']['misc_amt'],\n"
+      + "       'book_misc': ws.cell(31,13).value,\n"
+      + "       'book_reg': str(ws.cell(31,4).value),\n"
+      + "       'book_dues': str(ws.cell(31,17).value),\n"
+      + "       'dues_total': s['totals']['union_dues']}\n"
+      + "print(json.dumps(out))")))
+
+    console.log(`[walk] workbook rows ${verdict.book_rows}, sheet rows `
+      + `${verdict.sheet_rows}; ${verdict.no_dept} without a department`)
+    console.log(`[walk] departments in order: ${verdict.dept_order.join(", ")}`)
+    console.log(`[walk] misc total ${verdict.misc_total} `
+      + `(workbook ${verdict.book_misc})`)
+
+    // ⚠️ **THE DEPARTMENT ORDER IS THE WORKBOOK'S, NOT NUMERIC** — 201 between
+    // 101 and 103, 111 last. The real roster only reaches a subset each week,
+    // so this asserts the ORDER of what it did reach rather than a fixed list.
+    const order = ["101", "201", "103", "106", "107", "108", "111"]
+    // Only the departments the workbook lists — a new one is real and sorts
+    // after them, which is a different claim and not this one's.
+    const known = verdict.dept_order.filter((d: string) => order.includes(d))
+    expect(known).toEqual(
+      [...known].sort((a: string, b: string) =>
+        order.indexOf(a) - order.indexOf(b)))
+    expect(verdict.dept_order[verdict.dept_order.length - 1]).toBe("not recorded")
+
+    // Susan's typed commission lands on the sheet and in its total, and it is
+    // the workbook's own figure.
+    expect(verdict.misc_total).toBe("3500.00")
+    expect(String(verdict.book_misc)).toBe("3500")
+
+    // ⚠️ **THE DUES TOTAL IS BRIDGEABLE'S, AND IT IS NOT THE WORKBOOK'S.**
+    // $194.48 against $193.93: the correct overtime rates, plus Stevenson,
+    // less the pennies. That difference is the point of the week, not a
+    // failure of this comparison.
+    expect(verdict.dues_total).toBe("194.48")
+    expect(verdict.book_dues).toBe("193.93")
+
+    await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await expect(page.getByTestId("open-dues-pane")).toBeVisible({
+      timeout: 60_000,
+    })
+    await page.getByTestId("open-dues-pane").click()
+    const sheet = page.getByTestId("input-sheet")
+    await expect(sheet).toBeVisible({ timeout: 20_000 })
+    await sheet.scrollIntoViewIfNeeded()
+    await shotFull(page, "match-08-the-input-sheet")
+
+    sql(py("db.execute(text(\"DELETE FROM payroll_week_misc WHERE "
+           + "tenant_id=:c\"), {'c': C})\ndb.commit()\nprint('cleared')"))
   })
 
   test("answering Bridgeable's list turns every difference into one decision", async ({

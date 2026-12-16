@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 
 import apiClient from "@/lib/api-client"
+import { MonthlyDuesSheet } from "./MonthlyDuesSheet"
 
 const BASE = "/payroll-reports"
 
@@ -553,6 +554,16 @@ export function UnionFormCore({
           At least one copy that has left no longer matches today's figures.
         </p>
       )}
+
+      {/* ⚠️ **WHAT THE TOTAL REMITTANCE IS MADE OF, PERSON BY PERSON** — the
+          workbook's `Sheet1`. It belongs here rather than on its own surface
+          because the question it answers is the one a reader of this form
+          asks next: the form states a total, and this is the list behind it.
+          Both read the register's own `Union` lines, so the total below and
+          the total above cannot be produced by two different routes. */}
+      <section aria-label="The month's dues by member" className="mt-6 border-t border-border-subtle pt-4">
+        <MonthlyDuesSheet year={period.year} month={period.month} />
+      </section>
     </div>
   )
 }

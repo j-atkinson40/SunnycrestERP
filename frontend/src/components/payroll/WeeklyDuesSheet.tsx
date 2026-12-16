@@ -15,7 +15,7 @@
  * request failed. Lifted from `UnionFormCore.printForm`, deliberately: two
  * printable documents should not acquire two orderings.
  */
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 
 import {
   getWeeklyDuesSheet,
@@ -23,6 +23,7 @@ import {
   type WeeklyDuesSheet as Sheet,
 } from "@/lib/payroll/focus-api"
 import { failureText } from "@/lib/payroll/failure"
+import { printOnly } from "@/lib/payroll/print"
 
 export function WeeklyDuesSheet({
   weekId,
@@ -38,6 +39,7 @@ export function WeeklyDuesSheet({
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
   const [how, setHow] = useState("")
+  const sheetRef = useRef<HTMLDivElement>(null)
 
   const load = useCallback(async () => {
     try {
@@ -85,7 +87,7 @@ export function WeeklyDuesSheet({
   }
 
   return (
-    <div data-testid="weekly-dues-sheet">
+    <div ref={sheetRef} data-testid="weekly-dues-sheet" className="dues-sheet">
       <h3 className="text-h4 text-content-strong">
         Week {sheet.week_number} union dues
       </h3>
@@ -196,7 +198,7 @@ export function WeeklyDuesSheet({
           onClick={() =>
             void act(async () => {
               await postWeeklyDuesCopy(weekId, "printed")
-              window.print()
+              printOnly(sheetRef.current)
             })
           }
         >

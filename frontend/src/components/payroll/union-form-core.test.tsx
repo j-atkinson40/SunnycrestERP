@@ -66,7 +66,22 @@ function payload(over: Record<string, unknown> = {}) {
 }
 
 function serve(over: Record<string, unknown> = {}) {
-  vi.mocked(apiClient.get).mockResolvedValue({ data: payload(over) } as never);
+  // ⚠️ **PER-URL, NOT ONE ANSWER FOR EVERY GET.** The form's surface gained
+  // the month's dues-by-member list on 2026-12-16, and a blanket mock handed
+  // that pane the FORM's payload — which has no `members`, so the pane threw
+  // and took six of this file's tests with it. A mock that answers every URL
+  // identically is a mock that cannot tell two callers apart.
+  vi.mocked(apiClient.get).mockImplementation((url: string) =>
+    Promise.resolve({
+      data: String(url).includes("dues-by-member")
+        ? {
+            year: 2026, month: 10, month_name: "October",
+            first_check_date: "2026-10-01", last_check_date: "2026-10-31",
+            members: [], member_count: 0, total_dues: "0.00", check_dates: [],
+          }
+        : payload(over),
+    }) as never,
+  );
   vi.mocked(apiClient.post).mockResolvedValue({ data: {} } as never);
 }
 

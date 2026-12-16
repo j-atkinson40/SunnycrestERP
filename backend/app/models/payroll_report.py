@@ -1098,6 +1098,59 @@ class PayrollHourCorrection(Base):
     )
 
 
+class PayrollWeekMisc(Base):
+    """A misc dollar amount Susan typed onto one week's input sheet.
+
+    ⚠️ **AN OVERLAY, NOT `PayrollWeekLine.misc_amt`, WHICH ALREADY EXISTS.**
+    Writing there looks obviously right and is wrong: `import_week` and
+    `import_hours` DELETE AND RE-CREATE every line for a week, so a figure
+    Susan typed would be destroyed by the next hours upload and the sheet
+    would print a smaller number with nothing saying so. Hour corrections are
+    an append-only overlay for the same reason; this follows them. See r250.
+
+    ⚠️ **ONE LIVE ENTRY PER (week, person).** A misc amount is a single figure
+    for the week — "$3,500 commission" — unlike a correction, where two on one
+    day are two deltas and both count. Two live rows would make the sheet's
+    total depend on which a reader summed, so a partial unique index forbids
+    them and a change supersedes rather than updates.
+    """
+
+    __tablename__ = "payroll_week_misc"
+    __table_args__ = (
+        Index("ix_payroll_week_misc_week", "tenant_id", "week_end_date"),
+        Index("uq_payroll_week_misc_live",
+              "tenant_id", "week_end_date", "emp_id",
+              unique=True, postgresql_where=text("superseded_at IS NULL")),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    tenant_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("companies.id", ondelete="CASCADE"),
+        nullable=False, index=True
+    )
+    week_end_date: Mapped[date] = mapped_column(Date, nullable=False)
+    emp_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(MONEY, nullable=False)
+
+    #: ⚠️ REQUIRED, AND ENFORCED AT THE EDGE TOO. "$3,500" with no note is
+    #: unreadable six weeks later, which is when anybody asks.
+    note: Mapped[str] = mapped_column(String(500), nullable=False)
+
+    entered_by: Mapped[str] = mapped_column(
+        String(36), ForeignKey("users.id"), nullable=False
+    )
+    entered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    #: ⚠️ `superseded_at` is what "live" means everywhere in this arc.
+    superseded_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    superseded_by: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("payroll_week_misc.id", ondelete="SET NULL"),
+        nullable=True
+    )
+
+
 class PayrollWeekDecision(Base):
     """What was decided about one finding on one week.
 
