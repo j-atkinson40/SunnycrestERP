@@ -380,3 +380,102 @@ def test_the_week_entries_are_SCOPED_to_the_week_being_worked(actors, client):
 
     # The route entry is untouched by any of this.
     assert caps["payroll_dues_report"] == "/payroll"
+
+
+# ── `GET /opas/resolve` — the phrases a static catalogue cannot hold ─────────
+#
+# ⚠️ **WHY A SECOND ENDPOINT AT ALL.** The client matches the catalogue
+# locally, which is right: it is pure string work and a round trip per
+# keystroke would be worse. But "week 44" can never BE a catalogue phrase —
+# which weeks exist is data and changes every Saturday. Measured in production
+# 2026-12-18 as the payroll-only user: "week 44" offered nothing, because
+# nothing could offer it, and week 44 was unreachable by any means.
+#
+# ⚠️ **THESE ASSERT THE GATE, NOT ONLY THE PARSE.** `week_phrase` is tested
+# exhaustively and with a stated `today` in `test_payroll_week_phrase.py`.
+# What can only be tested here is that resolving a week is gated exactly as
+# LISTING the week entry is — because the resolver's whole design is that it
+# borrows that gate rather than repeating it.
+
+
+def _resolve(client: TestClient, token: str, q: str):
+    r = client.get("/api/v1/opas/resolve", params={"q": q},
+                   headers={"Authorization": f"Bearer {token}", **HEADERS_SLUG})
+    assert r.status_code == 200, (r.status_code, r.text[:300])
+    return r.json()["resolved"]
+
+
+def test_a_payroll_user_can_resolve_a_past_week_by_number(actors, client):
+    """⚠️ **THE GAP THIS CLOSES.** Not a status assertion: the target has to
+    carry a `week_end`, because an unscoped `focus:weekly-payroll` renders the
+    note and no Focus — the defect the PR C walk-through already caught once.
+
+    ⚠️ **ASSERTED ON THE WEEK NUMBER, NOT ON A DATE**, because the route reads
+    the real clock and a hard-coded date here would be a test that passes in
+    the week it was written. Which Saturday carries week 44 depends on the
+    year; that it IS week 44 does not.
+    """
+    from datetime import date as _date
+
+    from app.services.payroll.week_calendar import week_number_for
+
+    got = _resolve(client, actors["change"], "week 44")
+    assert got is not None, "a payroll user must be able to reach week 44"
+    assert got["id"] == "payroll_week_review"
+    assert got["target"].startswith("focus:weekly-payroll?week_end=")
+
+    when = _date.fromisoformat(got["target"].split("week_end=")[1])
+    assert week_number_for(when) == 44
+    assert got["label"] == "Week 44"
+
+
+def test_the_catalogue_still_wins_for_a_phrase_it_holds(actors, client):
+    """⚠️ **STATIC FIRST, SO RESOLUTION STAYS PREDICTABLE FROM THE LIST THE
+    USER WAS SHOWN.** "upload hours" is a catalogue entry and must not be
+    re-read as a week by a resolver that happens to run second."""
+    got = _resolve(client, actors["change"], "upload hours")
+    assert got is not None and got["id"] == "payroll_hours_upload"
+    # A catalogue hit explains nothing, because nothing was interpreted.
+    assert "understood_as" not in got
+
+
+def test_a_date_says_which_week_it_was_read_as(actors, client):
+    """⚠️ **THE JUMP HAS TO BE VISIBLE.** A date resolves to the week
+    CONTAINING it, and that is not always the week the asker had in mind —
+    week 44 runs Oct 25–31, so "Nov 3" is week 45. Opening it silently would
+    be indistinguishable from opening the wrong week."""
+    got = _resolve(client, actors["change"], "nov 3")
+    assert got is not None
+    assert got["understood_as"], "a date must say how it was understood"
+    assert "2026-11-03" in got["understood_as"]
+
+
+@pytest.mark.parametrize("probe", ["nothing", "noperm"])
+def test_a_caller_who_cannot_review_the_week_cannot_resolve_one(actors, client, probe):
+    """⚠️ **THE GATE, AND THE REASON THE RESOLVER BORROWS IT.** `nothing` is
+    limited to no areas; `noperm` is in payroll and holds no permissions.
+    Neither is offered the week entry by `capabilities_for`, so neither may
+    reach a week by typing its number — otherwise the typing path would
+    re-open exactly what the listing path closed, which is the failure
+    `match_phrase`'s own docstring already names."""
+    assert _resolve(client, actors[probe], "week 44") is None
+
+
+def test_a_payroll_user_still_cannot_resolve_another_area(actors, client):
+    """A week resolver must not become a way into anything else."""
+    for q in ("orders", "invoice 44", "new sales order"):
+        assert _resolve(client, actors["change"], q) is None, q
+
+
+def test_an_unresolvable_phrase_is_a_200_with_nothing(actors, client):
+    """⚠️ **NOT A 404.** "I did not understand that" is a normal answer from a
+    resolver; a 404 would fire the client's error path on a user typing."""
+    r = client.get("/api/v1/opas/resolve", params={"q": "qwertyuiop"},
+                   headers={"Authorization": f"Bearer {actors['change']}",
+                            **HEADERS_SLUG})
+    assert r.status_code == 200
+    assert r.json() == {"resolved": None}
+
+
+def test_an_empty_query_resolves_to_nothing(actors, client):
+    assert _resolve(client, actors["change"], "") is None

@@ -34,7 +34,13 @@ vi.mock("@/contexts/auth-context", () => ({
 }))
 
 /** The server's answer, and a counter so a retry can be observed. */
-const served: { list: unknown[] | null; reads: number } = {
+const served: {
+  list: unknown[] | null
+  reads: number
+  resolved: null | { id: string; label: string; target: string; understood_as?: string }
+} = {
+  /** What the server makes of a phrase the catalogue cannot hold. */
+  resolved: null as null | { id: string; label: string; target: string; understood_as?: string },
   list: [
     { id: "payroll_week_review", label: "This week's payroll",
       hint: "Hours, questions and dues for the week being processed",
@@ -68,6 +74,12 @@ vi.mock("@/services/opas-capabilities-service", async () => {
       served.reads += 1
       return served.list
     }),
+    // ⚠️ **DOUBLED BECAUSE IT IS A SECOND READ, NOT A SECOND MATCHER.** The
+    // week resolution it stands in for is SERVER work by design — which weeks
+    // exist is data, and the gate that decides whether this caller may reach
+    // one lives beside the capability gate. Reimplementing it here would be a
+    // client deciding its own grants, in a test.
+    resolvePhrase: vi.fn(async () => served.resolved),
   }
 })
 
@@ -198,6 +210,9 @@ async function openOpas() {
 beforeEach(() => {
   limitedToAreas = ["payroll"]
   served.reads = 0
+  // ⚠️ Reset per test, or a resolution set by one test resolves a phrase in
+  // the next and the one that should MISS silently navigates.
+  served.resolved = null
   served.list = [
     { id: "payroll_week_review", label: "This week's payroll",
       hint: "Hours, questions and dues for the week being processed",
@@ -277,6 +292,86 @@ describe("an area-limited user's Opas", () => {
     await waitFor(() => {
       expect(screen.getByTestId("where").textContent).toBe("/payroll")
     })
+  })
+
+  it("⚠️ reaches a PAST week, which no catalogue phrase can name", async () => {
+    /* ⚠️ **THE GAP, MEASURED IN PRODUCTION 2026-12-18.** As the payroll-only
+       user, "week 44" matched nothing and week 44 — which had imported hours
+       and open questions — was unreachable by any control, phrase or URL she
+       had. It cannot be a catalogue phrase: which weeks exist is data and
+       changes every Saturday, so no shipped list can hold them. */
+    served.resolved = {
+      id: "payroll_week_review",
+      label: "Week 44",
+      target: "focus:weekly-payroll?week_end=2026-10-31",
+      understood_as: "week 44",
+    }
+    await mount()
+    await openOpas()
+    await screen.findByText("This week's payroll")
+    await userEvent.type(screen.getByTestId("opas-input"), "week 44{Enter}")
+    await waitFor(() => {
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/home?focus=weekly-payroll&week_end=2026-10-31",
+      )
+    })
+  })
+
+  it("⚠️ says how it READ a date, because the week may not be the one meant", async () => {
+    /* A date opens the week CONTAINING it. Week 44 runs Oct 25–31, so "Nov 3"
+       is week 45 — correct, and surprising. Opening it silently would be
+       indistinguishable from opening the wrong week. */
+    served.resolved = {
+      id: "payroll_week_review",
+      label: "Week 45",
+      target: "focus:weekly-payroll?week_end=2026-11-07",
+      understood_as: "week 45, the week containing 2026-11-03",
+    }
+    await mount()
+    await openOpas()
+    await screen.findByText("This week's payroll")
+    await userEvent.type(screen.getByTestId("opas-input"), "nov 3{Enter}")
+    await waitFor(() => {
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/home?focus=weekly-payroll&week_end=2026-11-07",
+      )
+    })
+    /* ⚠️ **THIS ASSERTS THE REPLY IS PRODUCED, NOT THAT SHE READS IT.** The
+       walk found that Opas navigates and the bar goes with her, so the
+       sentence is gone by the time the week is on screen. The disclosure the
+       user actually gets is the Focus header, which names the week and its
+       dates and stays — asserted in `past-week-walkthrough`. Kept here
+       because an acknowledgement is Opas's normal shape, but it is not what
+       makes a surprising week safe. */
+    expect(screen.getByText(/read as week 45/)).toBeTruthy()
+  })
+
+  it("⚠️ the CATALOGUE still wins, and the server is not even asked", async () => {
+    /* Static first keeps resolution predictable from the list she was shown.
+       ⚠️ Asserting the call COUNT, not just the destination: a resolver that
+       ran anyway and happened to agree would pass a destination assertion
+       while making a round trip on every keystroke'd Enter. */
+    const svc = await import("@/services/opas-capabilities-service")
+    served.resolved = {
+      id: "payroll_week_review", label: "Week 44",
+      target: "focus:weekly-payroll?week_end=2026-10-31",
+    }
+    await mount()
+    await openOpas()
+    await screen.findByText("Upload hours")
+    // ⚠️ **CLEARED HERE, NOT TRUSTED TO `beforeEach`.** This file has no
+    // `vi.clearAllMocks()`, so call counts accumulate across tests — the
+    // first run of this assertion read two calls made by the two tests above
+    // it and failed against a component that was behaving correctly. A count
+    // assertion has to state the window it counts over.
+    vi.mocked(svc.resolvePhrase).mockClear()
+    await userEvent.type(screen.getByTestId("opas-input"), "upload hours{Enter}")
+    await waitFor(() => {
+      expect(screen.getByTestId("where").textContent).toBe(
+        "/home?focus=weekly-payroll&step=upload",
+      )
+    })
+    expect(vi.mocked(svc.resolvePhrase)).not.toHaveBeenCalled()
   })
 
   it("⚠️ a FAILED read says the list is coming, not that there is nothing", async () => {

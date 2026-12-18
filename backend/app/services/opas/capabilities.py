@@ -27,6 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 from datetime import date
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.core import areas as _areas
@@ -37,9 +38,11 @@ from app.core.areas import (
     area_admits_read,
     is_grant_scoped_capability,
 )
+from app.models.payroll_report import PayrollWeek
 from app.services.payroll import hours_questions
 from app.services.payroll.r115_schedule import current_form_period
-from app.services.payroll.week_calendar import current_week_end
+from app.services.payroll.week_calendar import current_week_end, week_number_for
+from app.services.payroll.week_phrase import resolve_week_phrase
 from app.services.permission_service import user_has_permission
 from app.models.user import User
 
@@ -359,6 +362,78 @@ def capabilities_for(db: Session, user: User, *, limited_to_areas) -> list[OpasC
             entry = replace(entry, target=entry.target.format(week_end=week_end))
         out.append(entry)
     return out
+
+
+#: The entry a resolved week opens. ⚠️ Named rather than matched on a string:
+#: the week resolver RE-SCOPES this entry, so if its id ever changes the
+#: resolver must fail loudly rather than quietly stop offering past weeks.
+WEEK_REVIEW_ID = "payroll_week_review"
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """What Opas understood, and where it sends her."""
+
+    target: str
+    label: str
+    #: The capability this came from, so the client can treat it as one.
+    id: str
+    #: ⚠️ **SHOWN TO THE USER.** A resolver that reads "Nov 3" as week 45 and
+    #: says nothing has opened the wrong week and looks right doing it. The
+    #: week a date falls in is not always the week the asker had in mind.
+    understood_as: str | None = None
+
+
+def resolve_text(db: Session, user: User, *, text: str, limited_to_areas,
+                 today: date) -> Resolution | None:
+    """Resolve typed text to one target, for THIS caller.
+
+    Two passes, and the order is the point:
+
+        1. the catalogue        static phrases, exactly as the client matches
+        2. a specific week      "week 44", "Nov 3", "last week"
+
+    ⚠️ **THE WEEK PASS IS GATED BY THE CATALOGUE, NOT BY ITS OWN CHECK.** It
+    runs only if `payroll_week_review` survived `capabilities_for` for this
+    caller — so the area gate, the level gate and `payroll.view` all apply to
+    past weeks exactly as they apply to the current one, and there is one
+    place where that is decided. A second permission check here would be a
+    second answer to the same question, and the two would drift.
+
+    ⚠️ **THE CATALOGUE WINS WHEN BOTH MATCH.** "payroll" is a phrase on the
+    week entry and would also parse as nothing; but "last week" must not be
+    shadowed by a future catalogue phrase containing "week". Static first
+    keeps the resolution a user can predict from the list they were shown.
+    """
+    entries = capabilities_for(db, user, limited_to_areas=limited_to_areas)
+
+    hit = match_phrase(text, entries)
+    if hit is not None:
+        return Resolution(target=hit.target, label=hit.label, id=hit.id)
+
+    week_entry = next((e for e in entries if e.id == WEEK_REVIEW_ID), None)
+    if week_entry is None:
+        # ⚠️ Not an error. A caller who may not review a week may not review
+        # an older one either, and saying so with a silent None is the same
+        # answer the catalogue gives by omitting the entry.
+        return None
+
+    known = tuple(
+        db.execute(
+            select(PayrollWeek.week_end_date)
+            .where(PayrollWeek.tenant_id == user.company_id)
+        ).scalars().all()
+    )
+    found = resolve_week_phrase(text, today=today, known_week_ends=known)
+    if found is None:
+        return None
+
+    return Resolution(
+        target=f"focus:weekly-payroll?week_end={found.week_end.isoformat()}",
+        label=f"Week {week_number_for(found.week_end)}",
+        id=WEEK_REVIEW_ID,
+        understood_as=found.understood_as,
+    )
 
 
 def match_phrase(text: str, entries: list[OpasCapability]) -> OpasCapability | None:

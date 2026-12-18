@@ -72,6 +72,7 @@ import {
   fetchCapabilities,
   hrefForTarget,
   matchCapability,
+  resolvePhrase as resolveCapabilityPhrase,
   type OpasCapability,
 } from "@/services/opas-capabilities-service"
 import { Sphere } from "./Sphere"
@@ -2106,6 +2107,34 @@ export function OpasHost() {
         const cap = matchCapability(phrase, caps)
         if (cap) {
           openCapability(cap)
+          return
+        }
+        /** ⚠️ **THE PHRASES A STATIC CATALOGUE CANNOT HOLD.** "week 44" is
+         *  not a phrase, it is data: which weeks exist changes every
+         *  Saturday, so no shipped list can carry them. Measured in
+         *  production 2026-12-18 as the payroll-only user — "week 44" matched
+         *  nothing and week 44 was unreachable by any means at all.
+         *
+         *  ⚠️ **SERVER-SIDE, AND THE GATE IS THE SAME ONE.** `resolve_text`
+         *  composes this caller's entries first and resolves a week only if
+         *  the week entry survived, so a user who may not review a week
+         *  cannot type her way into an older one. Resolving here from a local
+         *  list would be the client choosing its own grants.
+         *
+         *  ⚠️ **AFTER the catalogue, never before.** Static first keeps
+         *  resolution predictable from the list the user was shown. */
+        const resolved = await resolveCapabilityPhrase(phrase)
+        if (resolved) {
+          setText("")
+          /* ⚠️ **IT SAYS WHAT IT UNDERSTOOD WHEN IT INTERPRETED SOMETHING.**
+             A date opens the week CONTAINING it, which is correct and can
+             still surprise — week 44 runs Oct 25–31, so "Nov 3" is week 45.
+             Opening that silently is indistinguishable from opening the wrong
+             week. */
+          say("ack", resolved.understood_as
+            ? `${resolved.label} — read as ${resolved.understood_as}`
+            : resolved.label)
+          navigate(hrefForTarget(resolved.target))
           return
         }
       }
