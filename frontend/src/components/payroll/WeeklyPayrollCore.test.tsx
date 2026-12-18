@@ -520,6 +520,54 @@ describe("read-only", () => {
     expect(note).toHaveTextContent(/can still be printed/)
   })
 
+  it("⚠️ a tenant that has NEVER uploaded hours is told that, not told about one week", async () => {
+    /* ⚠️ **PRODUCTION, 2026-12-18.** A tenant with a year of register history
+       — 1,415 checks — opened week 44 and read "No hours for week 44 yet."
+       True, and it read as loss: the first reading was that an uploaded week
+       had gone missing, the second that the data had been deleted. It had
+       never been uploaded. The register and the Employee Hours export are
+       different files, and the screen was not saying which one it wanted. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockResolvedValue([
+      { week_id: null, week_number: 50, week_start_date: "2026-12-06",
+        week_end_date: "2026-12-12", check_date: "2026-12-17",
+        status: "awaiting_hours", open_questions: 0, is_current: true },
+    ])
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    expect(await screen.findByTestId("no-hours-sentence")).toHaveTextContent(
+      "No weekly hours have been uploaded yet")
+  })
+
+  it("⚠️ a tenant that HAS uploaded before keeps the per-week sentence", async () => {
+    /* The control. Without it the test above would pass against a page that
+       said "never uploaded" on every empty week, which is the opposite
+       defect and reads identically from inside that assertion. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockResolvedValue([
+      { week_id: null, week_number: 50, week_start_date: "2026-12-06",
+        week_end_date: "2026-12-12", check_date: "2026-12-17",
+        status: "awaiting_hours", open_questions: 0, is_current: true },
+      { week_id: WEEK_ID, week_number: 44, week_start_date: "2026-10-25",
+        week_end_date: "2026-10-31", check_date: "2026-11-05",
+        status: "approved", open_questions: 0, is_current: false },
+    ])
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    const said = await screen.findByTestId("no-hours-sentence")
+    expect(said).toHaveTextContent("No hours for week")
+    expect(said).not.toHaveTextContent("never")
+  })
+
+  it("⚠️ an UNREAD list does not claim a history nobody looked at", async () => {
+    /* `false` is "could not be read". Claiming "nothing has ever been
+       uploaded" from a failed read would be the strongest possible sentence
+       built on the least possible evidence. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockRejectedValue(new Error("network"))
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    expect(await screen.findByTestId("no-hours-sentence")).toHaveTextContent(
+      "No hours for week")
+  })
+
   it("⚠️ a week that is NOT approved is unaffected", async () => {
     /* The control for the two above: without it they would pass against a
        page that locked every week, which is the opposite defect and looks

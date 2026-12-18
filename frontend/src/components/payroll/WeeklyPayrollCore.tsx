@@ -33,6 +33,7 @@ import {
 import {
   approveWeek,
   getCurrentWeek,
+  listWeekIndex,
   listWeeks,
   getUnionDuesPane,
   postHourCorrection,
@@ -43,6 +44,7 @@ import {
   type CurrentWeek,
   type WeekFinding,
   type WeekFocus,
+  type WeekIndexRow,
   getWeekFocus,
   getRegisterMatch,
   type DuesSource,
@@ -253,6 +255,47 @@ export function WeeklyPayrollCore({
     setResolvedId(null)
   }, [search])
 
+  /**
+   * Every week this tenant can open. Fetched HERE rather than in the picker
+   * because two surfaces need it to answer two different questions: the
+   * picker needs the list, and the sentence below needs to know whether a
+   * week of hours has EVER been uploaded. Two fetches would be two answers
+   * that can disagree.
+   *
+   * ⚠️ `null` = not read yet, `false` = could not be read. The sentence
+   * must not claim "nothing has ever been uploaded" from a failed read.
+   */
+  const [weeks, setWeeks] = useState<WeekIndexRow[] | null | false>(null)
+
+  useEffect(() => {
+    let alive = true
+    listWeekIndex()
+      .then((w) => { if (alive) setWeeks(w) })
+      .catch(() => { if (alive) setWeeks(false) })
+    return () => { alive = false }
+  }, [])
+
+  /**
+   * ⚠️ **"NO HOURS FOR THIS WEEK" AND "NO HOURS, EVER" READ THE SAME AND ARE
+   * NOT.** Production, 2026-12-18: a tenant with a year of register history —
+   * 1,415 checks — opened week 44 and read "No hours for week 44 yet". Which
+   * was true, and which read as loss: James's first reading was that a week
+   * he had uploaded was missing, and his second that the data had been
+   * deleted. It had never been uploaded. The register and the Employee Hours
+   * export are different files doing different things, and the screen was
+   * not saying which one it wanted.
+   *
+   * A week row is created BY the hours upload, so "no rows at all" is exactly
+   * "no week has ever been uploaded".
+   *
+   * ⚠️ Undefined while the list is unread, so the sentence falls back to the
+   * per-week wording rather than asserting a history nobody has looked at.
+   */
+  const neverUploaded =
+    weeks === null || weeks === false
+      ? undefined
+      : weeks.every((w) => w.week_id === null)
+
   const [focus, setFocus] = useState<WeekFocus | null | false>(null)
   const [dues, setDues] = useState<UnionDuesPane | null | false>(null)
   const [panes, setPanes] = useState<PayrollPaneSpec[]>([])
@@ -334,6 +377,7 @@ export function WeeklyPayrollCore({
                 <WeekSwitcher
                   weekEndDate={pending.week_end_date}
                   weekNumber={pending.week_number}
+                  weeks={weeks}
                   onGo={(href) => navigate(href)}
                 />
               </div>
@@ -351,9 +395,12 @@ export function WeeklyPayrollCore({
               Cutoff is {pending.cutoff_provenance.status}, not confirmed.
             </p>
           </div>
-          <p className="text-body text-content-base">
-            No hours for week {pending.week_number} yet. Upload the Employee
-            Hours export and the week is created from it.
+          <p className="text-body text-content-base" data-testid="no-hours-sentence">
+            {neverUploaded
+              ? "No weekly hours have been uploaded yet. Upload this week's "
+                + "Employee Hours from Payentry to start."
+              : `No hours for week ${pending.week_number} yet. Upload the `
+                + "Employee Hours export and the week is created from it."}
           </p>
           <UploadCard
             weekNumber={pending.week_number}
@@ -475,6 +522,7 @@ export function WeeklyPayrollCore({
                 <WeekSwitcher
                   weekEndDate={focus.week_end_date}
                   weekNumber={focus.week_number}
+                  weeks={weeks}
                   onGo={(href) => navigate(href)}
                 />
               </div>

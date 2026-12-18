@@ -12,12 +12,9 @@
  */
 import { render, screen, waitFor } from "@testing-library/react"
 import userEvent from "@testing-library/user-event"
-import { beforeEach, describe, expect, it, vi } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import { WeekSwitcher, hrefForWeek, weekStateLabel } from "./WeekSwitcher"
-
-const api = vi.hoisted(() => ({ listWeekIndex: vi.fn() }))
-vi.mock("@/lib/payroll/focus-api", () => api)
 
 /** Newest first, as the server returns them. Week 44 ends 2026-10-31. */
 const WEEKS = [
@@ -41,18 +38,13 @@ const WEEKS = [
   },
 ]
 
-beforeEach(() => {
-  vi.clearAllMocks()
-  api.listWeekIndex.mockResolvedValue(WEEKS)
-})
-
 describe("stepping between weeks", () => {
   it("⚠️ Previous goes to an EARLIER week, not an earlier list position", async () => {
     // The list is newest-first, so "previous week" moves DOWN it. Getting
     // this backwards would be invisible on a tenant with two weeks.
     const onGo = vi.fn()
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-11-07" weekNumber={45} onGo={onGo} />)
+    render(<WeekSwitcher weekEndDate="2026-11-07" weekNumber={45} weeks={WEEKS} onGo={onGo} />)
 
     await user.click(await screen.findByTestId("week-previous"))
     expect(onGo).toHaveBeenCalledWith(
@@ -62,7 +54,7 @@ describe("stepping between weeks", () => {
   it("Next goes to a later week", async () => {
     const onGo = vi.fn()
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-11-07" weekNumber={45} onGo={onGo} />)
+    render(<WeekSwitcher weekEndDate="2026-11-07" weekNumber={45} weeks={WEEKS} onGo={onGo} />)
 
     await user.click(await screen.findByTestId("week-next"))
     expect(onGo).toHaveBeenCalledWith(
@@ -73,7 +65,7 @@ describe("stepping between weeks", () => {
     // A control that vanishes at the edge moves the other one under the
     // cursor. Disabled keeps the layout still and the label explains it.
     const onGo = vi.fn()
-    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} onGo={onGo} />)
+    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} weeks={WEEKS} onGo={onGo} />)
     const next = await screen.findByTestId("week-next")
     expect(next).toBeDisabled()
     expect(next).toHaveAttribute("aria-label", "No later week")
@@ -88,7 +80,7 @@ describe("stepping between weeks", () => {
     // and that is exactly where somebody lands on a Monday.
     const onGo = vi.fn()
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} onGo={onGo} />)
+    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} weeks={WEEKS} onGo={onGo} />)
     await user.click(await screen.findByTestId("week-previous"))
     expect(onGo).toHaveBeenCalledWith(
       "/home?focus=weekly-payroll&week_end=2026-11-07")
@@ -98,7 +90,7 @@ describe("stepping between weeks", () => {
 describe("the picker", () => {
   it("lists every week with its dates and state, newest first", async () => {
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} onGo={vi.fn()} />)
+    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} weeks={WEEKS} onGo={vi.fn()} />)
     await user.click(await screen.findByTestId("week-picker-open"))
 
     // ⚠️ **READ FROM THE TESTIDS IN DOM ORDER, NOT FROM `textContent`.** A
@@ -119,7 +111,7 @@ describe("the picker", () => {
 
   it("marks the week being shown, so the list says where you are", async () => {
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} onGo={vi.fn()} />)
+    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} weeks={WEEKS} onGo={vi.fn()} />)
     await user.click(await screen.findByTestId("week-picker-open"))
     expect(screen.getByTestId("week-option-44")).toHaveAttribute("aria-current", "true")
     expect(screen.getByTestId("week-option-45")).not.toHaveAttribute("aria-current")
@@ -128,7 +120,7 @@ describe("the picker", () => {
   it("goes to the week that was picked, and closes", async () => {
     const onGo = vi.fn()
     const user = userEvent.setup()
-    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} onGo={onGo} />)
+    render(<WeekSwitcher weekEndDate="2026-11-14" weekNumber={46} weeks={WEEKS} onGo={onGo} />)
     await user.click(await screen.findByTestId("week-picker-open"))
     await user.click(screen.getByTestId("week-option-44"))
 
@@ -166,8 +158,7 @@ describe("when the list cannot be read", () => {
   it("⚠️ says so, and does not claim this is the only week", async () => {
     // `false` is "could not be read", not "no weeks". Collapsing them would
     // render a dead picker that silently asserts a one-week tenant.
-    api.listWeekIndex.mockRejectedValue(new Error("network"))
-    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} onGo={vi.fn()} />)
+    render(<WeekSwitcher weekEndDate="2026-10-31" weekNumber={44} weeks={false} onGo={vi.fn()} />)
 
     expect(await screen.findByTestId("week-switcher-unread")).toHaveTextContent(
       /could not be read/)
@@ -191,7 +182,7 @@ describe("a week the index does not list", () => {
        "Weeks": the one control naming the week named nothing, on exactly the
        screen reached by a phrase whose reading the user most needs to
        check. */
-    render(<WeekSwitcher weekEndDate="2026-12-05" weekNumber={49} onGo={vi.fn()} />)
+    render(<WeekSwitcher weekEndDate="2026-12-05" weekNumber={49} weeks={WEEKS} onGo={vi.fn()} />)
     expect(await screen.findByTestId("week-picker-open")).toHaveTextContent("Week 49")
   })
 
@@ -199,7 +190,7 @@ describe("a week the index does not list", () => {
     /* It is not IN the list, so there is no neighbour to step to. Disabled is
        the honest answer; stepping to whatever happens to be adjacent in the
        index would move the user somewhere they did not ask for. */
-    render(<WeekSwitcher weekEndDate="2026-12-05" weekNumber={49} onGo={vi.fn()} />)
+    render(<WeekSwitcher weekEndDate="2026-12-05" weekNumber={49} weeks={WEEKS} onGo={vi.fn()} />)
     expect(await screen.findByTestId("week-previous")).toBeDisabled()
     expect(screen.getByTestId("week-next")).toBeDisabled()
   })
