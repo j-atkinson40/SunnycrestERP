@@ -60,6 +60,7 @@ from app.models.payroll_report import (
 from app.models.user import User
 from app.services.payroll import service as payroll_service
 from app.services.payroll import computed_correction
+from app.services.payroll import week_index
 from app.services.payroll import hours_answer
 from app.services.payroll import hours_questions
 from app.services.payroll import week_focus
@@ -220,6 +221,29 @@ def list_weeks(
         .order_by(PayrollWeek.week_end_date.desc())
     ).scalars().all()
     return {"weeks": [_week_payload(w) for w in weeks], "count": len(weeks)}
+
+
+@router.get("/weeks/index")
+def weeks_index(
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Every week this tenant can open, newest first — the Focus's picker.
+
+    ⚠️ **DECLARED BEFORE ANY `/weeks/{week_id}` ROUTE.** FastAPI matches in
+    declaration order, so a later literal path can be swallowed by an earlier
+    parameterised one and arrive as `week_id="index"` — a 404 about a week
+    nobody asked for. `/weeks/current` sits here for the same reason.
+
+    ⚠️ **AREA AND PERMISSION ARE THE ROUTER'S AND THE DEPENDENCY'S, UNCHANGED.**
+    This router carries `area:payroll`, so an area-limited payroll role reaches
+    it and an orders-limited one does not; `PAYROLL_READ` is the same gate every
+    other read on this router uses. A picker that listed weeks the caller may
+    not open would be an index of somebody else's work.
+    """
+    weeks = week_index.weeks_for_picker(
+        db, tenant_id=current_user.company_id, today=date.today())
+    return {"weeks": [w.as_dict() for w in weeks], "count": len(weeks)}
 
 
 @router.get("/weeks/current")

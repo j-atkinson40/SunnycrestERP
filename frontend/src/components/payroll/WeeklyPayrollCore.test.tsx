@@ -254,6 +254,12 @@ const api = vi.hoisted(() => ({
   // try/catch, so the row renders "could not be read" and says nothing.
   getUnionMembership: vi.fn(),
   setUnionMembership: vi.fn(),
+  // ⚠️ **ADDED 2026-12-18 WITH THE WEEK SWITCHER, AND IT WAS THE LOUD KIND.**
+  // `WeekSwitcher` calls it in an effect, outside any try, so its absence did
+  // not render a degraded branch — it threw and took 65 of 80 tests down at
+  // once. That is the better failure of the two this file records, and it is
+  // luck rather than design which one a new export gets.
+  listWeekIndex: vi.fn(),
 }))
 
 const setupApi = vi.hoisted(() => ({
@@ -306,6 +312,22 @@ beforeEach(() => {
   api.getUnionDuesPane.mockResolvedValue(DUES)
   api.postWeekDecision.mockResolvedValue({})
   api.listWeeks.mockResolvedValue({ weeks: [] })
+  // Two weeks, so Previous and Next have somewhere to go and the picker has
+  // something to list. Newest first, as the server returns them.
+  api.listWeekIndex.mockResolvedValue([
+    {
+      week_id: "week-45-id", week_number: 45,
+      week_start_date: "2026-11-01", week_end_date: "2026-11-07",
+      check_date: "2026-11-12", status: "imported",
+      open_questions: 0, is_current: true,
+    },
+    {
+      week_id: WEEK_ID, week_number: 44,
+      week_start_date: "2026-10-25", week_end_date: "2026-10-31",
+      check_date: "2026-11-05", status: "approved",
+      open_questions: 2, is_current: false,
+    },
+  ])
   api.getCurrentWeek.mockResolvedValue(PENDING_WEEK)
   setupApi.listRegisterImports.mockResolvedValue({ imports: [], count: 0 })
   setupApi.getHoursQuestions.mockResolvedValue({
@@ -466,6 +488,46 @@ describe("read-only", () => {
     expect(screen.queryByTestId("answer-1")).not.toBeInTheDocument()
     expect(screen.queryByTestId("approve-week")).not.toBeInTheDocument()
     expect(screen.getAllByText(/payroll\.approve/).length).toBeGreaterThan(0)
+  })
+
+  it("⚠️ an APPROVED week is locked even for somebody who may approve", async () => {
+    /* The Focus layer's `readOnly` is about PERMISSION — whether this reader
+       holds `payroll.approve`. It says nothing about the WEEK. Before the
+       picker existed that gap was unreachable, because the only week you
+       could open was the one being processed and it is never approved. Now
+       Susan can step back to week 44 from the picker, and without this she
+       could answer a finding on pay that went out a month ago. */
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS, status: "approved", approved_at: "2026-11-06T14:02:00",
+    })
+    renderCore({ readOnly: false })
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+
+    expect(screen.queryByTestId("answer-1")).not.toBeInTheDocument()
+    expect(screen.queryByTestId("approve-week")).not.toBeInTheDocument()
+  })
+
+  it("⚠️ and it SAYS it is locked, with the date", async () => {
+    /* Controls that quietly stop being there read as a broken page — and this
+       is the one state somebody arrives in by stepping backward rather than
+       by asking for it. */
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS, status: "approved", approved_at: "2026-11-06T14:02:00",
+    })
+    renderCore({ readOnly: false })
+    const note = await screen.findByTestId("week-approved-lock")
+    expect(note).toHaveTextContent("2026-11-06")
+    expect(note).toHaveTextContent(/can still be printed/)
+  })
+
+  it("⚠️ a week that is NOT approved is unaffected", async () => {
+    /* The control for the two above: without it they would pass against a
+       page that locked every week, which is the opposite defect and looks
+       identical from inside either test. */
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "calculated" })
+    renderCore({ readOnly: false })
+    expect(await screen.findByTestId("answer-1")).toBeInTheDocument()
+    expect(screen.queryByTestId("week-approved-lock")).toBeNull()
   })
 })
 

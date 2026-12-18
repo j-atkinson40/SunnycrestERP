@@ -600,6 +600,19 @@ COMPOSED_ROUTES: tuple[tuple[str, str, str], ...] = (
         "`test_opas_capabilities.py::test_payroll_limited_gets_ONLY_payroll`, "
         "which asserts the ids returned rather than the status code.",
     ),
+    (
+        "GET", "/opas/resolve",
+        "Typed text that the static catalogue cannot hold — "
+        "\"week 44\", \"Nov 3\", \"last week\". Composed exactly as the list "
+        "above is: `resolve_text` calls `capabilities_for` FIRST and resolves "
+        "a week only if the week entry survived that caller's gates, so area, "
+        "level and permission apply to a past week exactly as they do to the "
+        "current one. It cannot reach anything the list would not have "
+        "offered, which is the property "
+        "`test_opas_capabilities.py::test_a_caller_who_cannot_review_the_week"
+        "_cannot_resolve_one` holds. Added 2026-12-18, after the payroll-only "
+        "user was found to have no way back to any past week at all.",
+    ),
 )
 
 

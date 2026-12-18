@@ -732,6 +732,8 @@ tests/test_held_words.py
 tests/test_payroll_dues_golden.py
 tests/test_payroll_engine_rule_edges.py
 tests/test_payroll_week_api_e2e.py
+tests/test_payroll_week_index.py
+tests/test_payroll_week_phrase.py
 
 # Payroll 1 (2026-11-03). The unauthenticated-endpoint ratchet, the area-limited
 # default-deny guard, the payroll role slice, and role-write auditing. Added at

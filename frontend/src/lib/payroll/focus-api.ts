@@ -292,6 +292,35 @@ export async function getCurrentWeek(weekEnd?: string | null) {
   return r.data
 }
 
+/** One row of the week picker. ⚠️ `week_id` is null for a week with no row
+ *  yet — the Focus opens that on `week_end_date`, which is the key the
+ *  calendar can produce before any upload exists. */
+export interface WeekIndexRow {
+  week_id: string | null
+  week_number: number
+  week_start_date: string
+  week_end_date: string
+  check_date: string
+  status: string
+  /** ⚠️ Stored hours questions still open — NOT the Focus's "N to answer",
+   *  which is recomputed findings minus decisions. Named for what it counts.
+   *  See `services/payroll/week_index.py`. */
+  open_questions: number
+  is_current: boolean
+}
+
+/** Every week this user can open, newest first.
+ *
+ * ⚠️ **SEPARATE FROM `listWeeks`, WHICH IS A DIFFERENT QUESTION.** That one
+ * serves the did-the-write-land check after an upload and returns rows only.
+ * This one includes the week being WORKED even when it has no row, because a
+ * picker that omitted it would strand anybody who stepped back into the past.
+ */
+export async function listWeekIndex() {
+  const r = await apiClient.get<{ weeks: WeekIndexRow[] }>(`${BASE}/weeks/index`)
+  return r.data.weeks
+}
+
 export async function listWeeks() {
   const r = await apiClient.get<{ weeks: WeekRow[] }>(`${BASE}/weeks`)
   return r.data

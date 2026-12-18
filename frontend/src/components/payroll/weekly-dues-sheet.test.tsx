@@ -222,3 +222,22 @@ describe("the weekly dues sheet", () => {
     )
   })
 })
+
+describe("an approved week", () => {
+  it("⚠️ can still be PRINTED when marking sent is gone", async () => {
+    /* James, 2026-12-18: "an approved past week opens read-only but can still
+       print its reports. Susan needs to reprint old weeks when the union
+       asks." The week Focus passes `canMarkSent={!locked}`, so an approved
+       week arrives here with it false — and printing must survive that,
+       because printing is reading.
+
+       ⚠️ Asserted TOGETHER rather than in two tests: "Print is present" alone
+       would pass on a sheet where nothing was gated at all, which is the
+       opposite defect and indistinguishable from inside that assertion. */
+    render(<WeeklyDuesSheet weekId="w-1" canMarkSent={false} />)
+    await screen.findByTestId("weekly-dues-sheet")
+
+    expect(screen.getByTestId("weekly-dues-print")).toBeInTheDocument()
+    expect(screen.queryByTestId("weekly-dues-mark-sent")).toBeNull()
+  })
+})

@@ -82,3 +82,44 @@ export function hrefForTarget(target: string): string {
   if (hash) parts.push(`step=${encodeURIComponent(hash)}`)
   return `/home?${parts.join("&")}`
 }
+
+
+/** What the server made of a phrase the catalogue could not hold.
+ *
+ * ⚠️ `understood_as` IS PRESENT ONLY WHEN SOMETHING WAS INTERPRETED. A
+ * catalogue hit explains nothing because nothing was read; a date does,
+ * because the week a date falls in is not always the week the asker meant.
+ */
+export interface OpasResolution {
+  id: string
+  label: string
+  target: string
+  understood_as?: string
+}
+
+/** Ask the server to resolve text the catalogue's static phrases cannot.
+ *
+ * ⚠️ **IMPORTED UNDER AN ALIAS IN `OpasHost`.** `opas-catalog-service` already
+ * exports a `resolvePhrase`, about disambiguating an order list — a different
+ * question wearing the same word. Importing both unaliased is a duplicate
+ * identifier, which tsc catches; importing the wrong one would not be.
+ *
+ * ⚠️ **ONLY AFTER `matchCapability` MISSES, AND ONLY THEN.** A round trip per
+ * keystroke is what keeping the catalogue match local avoids; this is one
+ * request on Enter, for the case the catalogue structurally cannot answer —
+ * "week 44" can never be a catalogue phrase, because which weeks exist is
+ * data and changes every Saturday.
+ *
+ * ⚠️ `null` IS "COULD NOT ASK OR DID NOT UNDERSTAND", and the caller treats
+ * both as a miss. The distinction that matters to the user is whether Opas
+ * went somewhere, and she did not.
+ */
+export async function resolvePhrase(text: string): Promise<OpasResolution | null> {
+  try {
+    const r = await apiClient.get<{ resolved: OpasResolution | null }>(
+      "/opas/resolve", { params: { q: text } })
+    return r.data.resolved ?? null
+  } catch {
+    return null
+  }
+}

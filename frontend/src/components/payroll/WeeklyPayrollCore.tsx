@@ -18,7 +18,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { useNavigate } from "react-router-dom"
+import { useLocation, useNavigate } from "react-router-dom"
 
 import {
   didWriteLand,
@@ -64,6 +64,7 @@ import {
   UnionMembershipPaneBody,
 } from "./panes/panes"
 import { VacationPaneBody } from "./panes/VacationPaneBody"
+import { WeekSwitcher } from "./WeekSwitcher"
 import {
   PayrollPaneStack,
   type PayrollPaneSpec,
@@ -210,17 +211,47 @@ export function WeeklyPayrollCore({
    *  a failure; only a caller that KNOWS it succeeded says so. */
   const [noticeOk, setNoticeOk] = useState(false)
 
+  /**
+   * ⚠️ **THE QUERY STRING IS A DEPENDENCY, AND LEAVING IT OUT MADE THE WEEK
+   * SWITCHER DO NOTHING.** These read `window.location.search`, which React
+   * cannot see change. Keyed only on `scope`, they returned the FIRST week
+   * for the life of the mount — so pressing Previous rewrote the URL and the
+   * Focus went on rendering the week it opened with. Caught by the walk on
+   * 2026-12-18: ten presses, and the header read week 50 every time.
+   *
+   * ⚠️ The URL assertion did not catch it either, because Opas opens this
+   * Focus WITH a `week_end` already — so "wait for a URL containing
+   * `week_end=`" was satisfied before the first click. Only reading the week
+   * number back off the header showed it.
+   */
+  const { search } = useLocation()
+
   const weekEnd = useMemo(() => {
     if (typeof scope.week_end === "string" && scope.week_end) return scope.week_end
-    return new URLSearchParams(window.location.search).get("week_end")
-  }, [scope.week_end])
+    return new URLSearchParams(search || window.location.search).get("week_end")
+  }, [scope.week_end, search])
 
   const weekId = useMemo(() => {
     if (resolvedId) return resolvedId
     if (typeof scope.week_id === "string" && scope.week_id) return scope.week_id
     if (typeof window === "undefined") return null
-    return new URLSearchParams(window.location.search).get("week_id")
-  }, [scope.week_id, resolvedId])
+    return new URLSearchParams(search || window.location.search).get("week_id")
+  }, [scope.week_id, resolvedId, search])
+
+  /**
+   * ⚠️ **CLEARED WHEN THE URL MOVES TO ANOTHER WEEK, AND THIS IS A MECHANISM
+   * RATHER THAN A COMMENT.** `resolvedId` is set by an upload so the Focus
+   * can switch to the row it just created without a reload. Left standing
+   * across a week change it would pin the Focus to the old week's id while
+   * `weekEnd` said otherwise — the switcher would move the URL and the page
+   * would not follow, which is the defect the walk had just found in its
+   * other half. A first draft of this said so in a comment above the memo and
+   * implemented nothing; CLAUDE.md §11 is explicit that a stated reason gets
+   * checked LESS than an unstated one.
+   */
+  useEffect(() => {
+    setResolvedId(null)
+  }, [search])
 
   const [focus, setFocus] = useState<WeekFocus | null | false>(null)
   const [dues, setDues] = useState<UnionDuesPane | null | false>(null)
@@ -292,9 +323,21 @@ export function WeeklyPayrollCore({
       <Shell>
         <div data-testid="pending-week" className="space-y-4">
           <div>
-            <h2 className="text-h4 text-content-strong">
-              Week {pending.week_number}
-            </h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-h4 text-content-strong">
+                Week {pending.week_number}
+              </h2>
+              {/* ⚠️ **HERE TOO, AND THIS IS THE CASE THAT STRANDED PEOPLE.**
+                  A week with no hours is exactly where somebody lands on a
+                  Monday, and without this they could step nowhere from it. */}
+              <div className="relative">
+                <WeekSwitcher
+                  weekEndDate={pending.week_end_date}
+                  weekNumber={pending.week_number}
+                  onGo={(href) => navigate(href)}
+                />
+              </div>
+            </div>
             <p className="mt-1 text-caption text-content-muted">
               {pending.week_start_date} to {pending.week_end_date} · checks
               dated {pending.check_date} · Payentry needs it by{" "}
@@ -390,6 +433,24 @@ export function WeeklyPayrollCore({
   const hoursLoaded = focus.status !== "awaiting_hours"
   const hasDues = dues !== false && dues !== null && dues.members.length > 0
   const hasHours = hoursLoaded || hasDues
+  /**
+   * ⚠️ **AN APPROVED WEEK IS LOCKED EVEN FOR SOMEBODY WHO MAY APPROVE.**
+   * `readOnly` is the Focus layer's answer and is about PERMISSION — whether
+   * this reader holds `payroll.approve`. It says nothing about the week, so
+   * Susan, who holds it, could open an approved week from the picker and
+   * answer a finding on pay that went out a month ago.
+   *
+   * ⚠️ **PRINTING IS NOT A WRITE AND STAYS.** James, 2026-12-18: "an approved
+   * past week opens read-only but can still print its reports. Susan needs to
+   * reprint old weeks when the union asks." The print buttons live inside the
+   * sheets and are not gated on this; what `locked` removes is answering,
+   * uploading, correcting and marking sent.
+   *
+   * ⚠️ The server is not relying on this. `import_week` and `calculate_week`
+   * already refuse an approved week in terms — this stops the page OFFERING
+   * what the server would refuse, which is a different job.
+   */
+  const locked = readOnly || focus.status === "approved"
   const decided = new Set(focus.decisions.map((d) => d.finding_key))
   const open = focus.findings.filter((f) => !decided.has(f.key))
   const current = open[0] ?? null
@@ -402,13 +463,38 @@ export function WeeklyPayrollCore({
             <p className="text-micro uppercase tracking-wider text-content-muted">
               Weekly payroll
             </p>
-            <h2 className="text-h2 text-content-strong">
-              Week {focus.week_number}
-            </h2>
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="text-h2 text-content-strong">
+                Week {focus.week_number}
+              </h2>
+              {/* ⚠️ **THE SECOND ENTRANCE THIS FOCUS DID NOT HAVE.** Until
+                  2026-12-18 the only way in was whichever week it happened to
+                  be today, so every past week was unreachable the moment it
+                  stopped being current. */}
+              <div className="relative">
+                <WeekSwitcher
+                  weekEndDate={focus.week_end_date}
+                  weekNumber={focus.week_number}
+                  onGo={(href) => navigate(href)}
+                />
+              </div>
+            </div>
             <p className="text-caption text-content-muted">
               week ending {focus.week_end_date} · checks dated{" "}
               {focus.check_date} · {focus.status}
             </p>
+            {/* ⚠️ **SAID, NOT JUST ENFORCED.** Controls that quietly stop
+                being there read as a broken page. This is the one state a
+                reader arrives in by stepping BACKWARD through the picker, so
+                it has to explain itself without being asked. */}
+            {focus.status === "approved" && !readOnly ? (
+              <p className="mt-1 text-caption text-content-muted"
+                 data-testid="week-approved-lock">
+                Approved{focus.approved_at
+                  ? ` on ${focus.approved_at.slice(0, 10)}`
+                  : ""} — open for reading. The reports can still be printed.
+              </p>
+            ) : null}
           </div>
           <button
             type="button"
@@ -428,7 +514,7 @@ export function WeeklyPayrollCore({
                 body: (
                   <UnionDuesPaneBody
                     weekId={weekId}
-                    canMarkSent={!readOnly}
+                    canMarkSent={!locked}
                     // ⚠️ Both numbers. "11 of 12 paying" says nothing about
                     // the seven people on the week who owe none — and a dues
                     // figure whose population is invisible is exactly how six
@@ -474,7 +560,7 @@ export function WeeklyPayrollCore({
           <UploadCard
             weekNumber={focus.week_number}
             weekEndDate={focus.week_end_date}
-            readOnly={readOnly}
+            readOnly={locked}
             busy={busy}
             onDone={async (msg, ok) => {
               setError(msg)
@@ -501,7 +587,7 @@ export function WeeklyPayrollCore({
             <FindingCard
               finding={current}
               outcomes={focus.decision_outcomes}
-              readOnly={readOnly}
+              readOnly={locked}
               weekId={weekId}
               onAnswered={reload}
               onError={setError}
@@ -514,7 +600,7 @@ export function WeeklyPayrollCore({
                     <TimecardPaneBody
                       weekId={weekId}
                       empId={empId}
-                      readOnly={readOnly}
+                      readOnly={locked}
                       corrections={focus.corrections.filter(
                         (c) => c.emp_id === empId,
                       )}
@@ -577,7 +663,7 @@ export function WeeklyPayrollCore({
                     <UnionMemberPaneBody
                       weekId={weekId}
                       employeeId={empId}
-                      readOnly={readOnly}
+                      readOnly={locked}
                       onOpenVacation={() =>
                         openPane({
                           key: `vacation-${empId}`,
@@ -586,7 +672,7 @@ export function WeeklyPayrollCore({
                           body: (
                             <VacationPaneBody
                               employeeId={empId}
-                              readOnly={readOnly}
+                              readOnly={locked}
                               onOpenPay={(vid) =>
                                 navigate(
                                   `/home?focus=vacation-pay&vacation_id=${vid}`,
@@ -605,7 +691,7 @@ export function WeeklyPayrollCore({
                             <TimecardPaneBody
                               weekId={weekId}
                               empId={empId}
-                              readOnly={readOnly}
+                              readOnly={locked}
                               corrections={focus.corrections.filter(
                                 (c) => c.emp_id === empId,
                               )}
@@ -625,7 +711,7 @@ export function WeeklyPayrollCore({
         <ApproveSection
           focus={focus}
           dues={dues === false ? null : dues}
-          readOnly={readOnly}
+          readOnly={locked}
           openFindings={open.length}
           busy={busy}
           setBusy={setBusy}
@@ -638,13 +724,13 @@ export function WeeklyPayrollCore({
         <PayentryChecklist
           weekId={weekId}
           items={focus.payentry_checklist ?? []}
-          readOnly={readOnly}
+          readOnly={locked}
           onError={setError}
           onApplied={reload}
         />
 
         {/* ── 6. after Thursday ──────────────────────────────────────── */}
-        <RegisterSection weekId={weekId} readOnly={readOnly} busy={busy}
+        <RegisterSection weekId={weekId} readOnly={locked} busy={busy}
                          setBusy={setBusy} onError={setError} />
 
       </div>
