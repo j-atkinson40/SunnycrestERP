@@ -32,8 +32,7 @@ import {
 
 import { InputSheet } from "../InputSheet"
 import { WeeklyDuesSheet } from "../WeeklyDuesSheet"
-import { EmployeeStatusRow } from "./EmployeeStatusRow"
-import { UnionMembershipRow } from "./UnionMembershipRow"
+import { PersonLink } from "./PersonLink"
 
 
 function Empty({ children }: { children: React.ReactNode }) {
@@ -195,16 +194,11 @@ export function UnionDuesPaneBody({
 export function UnionMemberPaneBody({
   weekId,
   employeeId,
-  readOnly,
   onOpenTimecard,
   onOpenVacation,
 }: {
   weekId: string
   employeeId: string
-  /** From the Focus dispatcher, passed down rather than re-derived — the
-   *  status row is the one write in this file and obeys the same answer the
-   *  surface around it obeys. */
-  readOnly: boolean
   onOpenTimecard: () => void
   /** ⚠️ The vacation pane's UNION entrance. The timecard pane carries the
    *  non-union one; James, 2026-11-23, named both. */
@@ -255,11 +249,14 @@ export function UnionMemberPaneBody({
       {d.working.initiation_fee && d.working.initiation_fee !== "0.00" ? (
         <Row label="Initiation fee" value={money(d.working.initiation_fee)} />
       ) : null}
-      <EmployeeStatusRow employeeId={employeeId} readOnly={readOnly} />
-      {/* ⚠️ Replaces a read-only "Union member: Yes/No" row. The fact was
-          shown and unsettable; `r249` then added two more columns for a rule
-          that charges dues and nothing could fill those either. */}
-      <UnionMembershipRow employeeId={employeeId} readOnly={readOnly} />
+      {/* ⚠️ **THE STATUS AND UNION CONTROLS MOVED TO THE PERSON PANE.** They
+          lived here, inside a pane that opens only from the week table — which
+          lists people with hours THIS week. So the eight people whose records
+          needed changing, none of them on a week, could reach neither control.
+          `PersonPane` owns them now and is reachable without a week; this pane
+          points at it rather than keeping a second copy. */}
+      <PersonLink employeeId={employeeId} />
+
       <div className="mt-3 flex gap-2">
         <button
           type="button"
@@ -288,14 +285,11 @@ export function UnionMemberPaneBody({
 export function TimecardPaneBody({
   weekId,
   empId,
-  readOnly,
   onOpenVacation,
   corrections,
 }: {
   weekId: string
   empId: string
-  /** From the Focus dispatcher, passed down rather than re-derived. */
-  readOnly: boolean
   /** ⚠️ The vacation pane's NON-UNION entrance. A non-union person is reached
    *  through the timecard, never through the union member pane. */
   onOpenVacation?: () => void
@@ -318,7 +312,12 @@ export function TimecardPaneBody({
      entrance; the union one is `UnionMemberPaneBody`. */
   const statusRow = (
     <>
-      <EmployeeStatusRow employeeId={empId} readOnly={readOnly} />
+      {/* ⚠️ **POINTS AT THE PERSON RATHER THAN CARRYING THE CONTROL.** The
+          note above is still right about WHY status had to be reachable from
+          a non-union surface — but the answer is now one pane that owns a
+          person and needs no week at all, rather than a copy of the control
+          in each week surface that might happen to show them. */}
+      <PersonLink employeeId={empId} />
       {onOpenVacation ? (
         <button
           type="button"
@@ -402,34 +401,21 @@ export function TimecardPaneBody({
 }
 
 
-/**
- * A pane for somebody who owes no dues this week.
- *
- * ⚠️ **THE ONLY ENTRANCE THESE PEOPLE HAVE.** `UnionMemberPaneBody` is
- * week-scoped and reads the dues row; somebody who owes no dues has none, so
- * `member_pane` returns None for them and every other route to a member pane
- * starts from the week table they are absent from. Recording a union hire as
- * a member and setting his probation end is exactly what somebody needs to do
- * to one of them.
- *
- * ⚠️ It opens on WHY they owe nothing, because that is the question the name
- * was clicked to answer.
- */
-export function UnionMembershipPaneBody({
-  employeeId,
-  readOnly,
-  why,
-}: {
-  employeeId: string
-  readOnly: boolean
-  why: string
-}) {
-  return (
-    <div data-testid={`payroll-pane-union-${employeeId}`}>
-      <p className="text-body-sm text-content-base" data-testid="union-pane-why">
-        No dues this week: {why}.
-      </p>
-      <UnionMembershipRow employeeId={employeeId} readOnly={readOnly} />
-    </div>
-  )
-}
+/* ⚠️ **`UnionMembershipPaneBody` WAS DELETED HERE, 2026-12-19, AND IT WAS
+   DEAD CODE CARRYING A LIVE WRITE CONTROL.** It opened from the week's
+   no-dues list; that list now navigates to `/payroll/people/{id}` instead, so
+   its last caller went with the change — and nothing said so. `tsc` does not
+   flag an unused export.
+
+   What it held was `UnionMembershipRow`, the control that sets whether
+   somebody is a union member. Keeping it would have left this PR shipping a
+   second writer of the one fact it exists to give a single owner: the exact
+   hazard named three screens up in `PersonLink`.
+
+   ⚠️ It also emitted `payroll-pane-union-${employeeId}`, which collides with
+   `PayrollPaneStack`'s own `payroll-pane-${key}` — so `payroll-pane-union-dues`
+   in `WeeklyPayrollCore.test.tsx` is the STACK's testid for the union-dues
+   pane, not this component's. Two things could emit one id; only one ever did.
+
+   `UnionMembershipRow` itself is alive and well, in `PersonPane`. */
+

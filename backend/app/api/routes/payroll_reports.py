@@ -60,6 +60,8 @@ from app.models.payroll_report import (
 from app.models.user import User
 from app.services.payroll import service as payroll_service
 from app.services.payroll import computed_correction
+from app.services.payroll import autocalculate
+from app.services.payroll import people
 from app.services.payroll import week_index
 from app.services.payroll import hours_answer
 from app.services.payroll import hours_questions
@@ -140,6 +142,20 @@ def _get_week(db: Session, week_id: str, tenant_id: str) -> PayrollWeek:
         # indistinguishable, or the response discloses which ids exist.
         raise HTTPException(404, "Payroll week not found")
     return week
+
+
+def _week_by_end(db: Session, tenant_id: str, week_end) -> PayrollWeek | None:
+    """The week row for a week-ending date, or None.
+
+    ⚠️ Used by the automatic recompute after an upload, which knows the DATE
+    it imported rather than the row id — the row may have been created by that
+    very import.
+    """
+    return db.execute(
+        select(PayrollWeek)
+        .where(PayrollWeek.tenant_id == tenant_id)
+        .where(PayrollWeek.week_end_date == week_end)
+    ).scalars().first()
 
 
 def _flag_payload(flags) -> dict:
@@ -610,6 +626,19 @@ async def upload_export(
             changes={"filename": file.filename, "week_end_date": str(week_end_date),
                      "rows": result.rows_stored,
                      "duplicate_of": result.duplicate_of})
+
+        # ⚠️ **THE WEEK CALCULATES ITSELF, AND BEFORE THIS NOTHING COULD.**
+        # Production, 2026-12-19: week 44 uploaded, imported, and left at
+        # `status='imported'` with no result rows — so dues read $0.00, "The
+        # week" said "No people yet", and approve would have refused. The
+        # calculate endpoint worked; its only callers were two test files
+        # POSTing it directly. See `autocalculate`.
+        #
+        # ⚠️ In the SAME transaction as the import, so a week can never be
+        # stored imported-but-uncalculated again. Reported, never raised: a
+        # recompute that fails must not undo the upload the user just made.
+        recalc = autocalculate.recalculate(
+            db, _week_by_end(db, current_user.company_id, result.week_end_date))
         db.commit()
         # ⚠️ **THE SAME `summary` AND `flags` THE CSV PATH RETURNS, SO THE
         # SCREEN DOES NOT HAVE TO KNOW WHICH PARSER RAN.** The upload card
@@ -640,6 +669,9 @@ async def upload_export(
                 "duplicate_of": result.duplicate_of,
                 "report": shaped,
                 "punch_file": punch_outcome,
+                # What the automatic recompute did, so the screen can say
+                # "calculated" or say exactly what stopped it.
+                "recalculated": recalc.as_dict(),
                 "summary": {
                     # ⚠️ `people` IS EVERYONE THE EXPORT LISTS, not everyone
                     # with hours — 25 and 18 on week 44, and they are different
@@ -1776,6 +1808,39 @@ def _employee_or_404(db: Session, tenant_id: str, employee_id: str):
     return emp
 
 
+@router.get("/people")
+def list_people(
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Every person on the payroll roster, whether or not they worked a week.
+
+    ⚠️ **DECLARED BEFORE `/employees/{employee_id}/…`**, and on its own path
+    rather than `/employees`, so no parameterised route can swallow it.
+
+    ⚠️ **THIS IS THE ENTRANCE THE ROSTER CONTROLS NEVER HAD.** Status and union
+    membership could only be set from a pane that opens off the week table —
+    which lists people with hours THIS week. The people whose status actually
+    needs recording are precisely the ones with no hours.
+    """
+    return {"people": people.listing(db, tenant_id=current_user.company_id)}
+
+
+@router.get("/people/{employee_id}")
+def get_person(
+    employee_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """One person, with what a decision about them needs.
+
+    The same assembler the week's questions use, so a question and the pane it
+    opens cannot disagree about the person they are both describing.
+    """
+    emp = _employee_or_404(db, current_user.company_id, employee_id)
+    return people.describe(db, tenant_id=current_user.company_id, employee=emp)
+
+
 @router.get("/employees/{employee_id}/status")
 def get_employee_status(
     employee_id: str,
@@ -1846,10 +1911,18 @@ def set_employee_status(
                            "after": change.since.isoformat()},
                  "reason": change.reason},
     )
+    # ⚠️ Recomputed for the same reason as the union change: a status is one of
+    # the facts the week's findings are derived from, and "left" is what stops
+    # an absent person being reported as a missing member.
+    recalc = autocalculate.recalculate_open_weeks(
+        db, tenant_id=current_user.company_id)
     db.commit()
-    return status_service.shape_change(
-        change,
-        by_name=f"{current_user.first_name} {current_user.last_name}".strip())
+    return {
+        **status_service.shape_change(
+            change,
+            by_name=f"{current_user.first_name} {current_user.last_name}".strip()),
+        "recalculated": autocalculate.summarise(recalc),
+    }
 
 
 @router.get("/employees/{employee_id}/union")
@@ -1943,8 +2016,14 @@ def set_union_membership(
             db, current_user.company_id, "payroll_union_membership_changed",
             "payroll_report_employee", emp.id, user_id=current_user.id,
             changes=change.changes)
+    # ⚠️ **A UNION CHANGE CHANGES WHAT EVERY OPEN WEEK OWES.** Davis becoming a
+    # member adds his dues to week 44 and to anything else unapproved. Before
+    # this the roster moved and the figures did not.
+    recalc = autocalculate.recalculate_open_weeks(
+        db, tenant_id=current_user.company_id)
     db.commit()
-    return {**union_membership.shape(emp), "changed": list(change.moved)}
+    return {**union_membership.shape(emp), "changed": list(change.moved),
+            "recalculated": autocalculate.summarise(recalc)}
 
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -3092,10 +3171,15 @@ def post_hour_correction(
         changes={"emp_id": emp_id, "work_date": work_date.isoformat(),
                  "pay_type": pay_type, "hours": str(hours),
                  "correction_id": row.id})
+    # ⚠️ A correction CHANGES THE HOURS, so it changes the dues. Recomputed in
+    # the same transaction; before this the figures stayed as they were until
+    # somebody called an endpoint no screen offered.
+    recalc = autocalculate.recalculate(db, week)
     db.commit()
     return {"id": row.id, "emp_id": row.emp_id,
             "work_date": row.work_date.isoformat(), "pay_type": row.pay_type,
-            "hours": str(row.hours), "reason": row.reason}
+            "hours": str(row.hours), "reason": row.reason,
+            "recalculated": recalc.as_dict()}
 
 
 @router.post("/weeks/{week_id}/decisions", status_code=201)
@@ -3124,9 +3208,16 @@ def post_week_decision(
         "payroll_week", week.id, user_id=current_user.id,
         changes={"finding_key": row.finding_key, "outcome": row.outcome,
                  "decision_id": row.id})
+    # ⚠️ **EVERY ANSWER RECALCULATES.** James, 2026-12-19. An answer can change
+    # what the week owes — "they did not work" settles a missing member, a
+    # correction moves hours between pay types — and a figure that lags one
+    # answer behind is worse than one that is plainly not calculated, because
+    # it looks finished.
+    recalc = autocalculate.recalculate(db, week)
     db.commit()
     return {"id": row.id, "finding_key": row.finding_key,
-            "outcome": row.outcome, "note": row.note}
+            "outcome": row.outcome, "note": row.note,
+            "recalculated": recalc.as_dict()}
 
 
 # ───────────────────────────────────── answering a payroll question (PR A)

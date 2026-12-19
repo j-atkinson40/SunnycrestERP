@@ -134,15 +134,25 @@ function pinToLocalhost(page: Page): string[] {
   return offsite
 }
 
+/**
+ * Open the person whose status this walk records.
+ *
+ * ⚠️ **THROUGH THE ROSTER, NOT THROUGH A WEEK — AND THAT IS THE FIX THIS
+ * WALK NOW DESCRIBES.** It used to open the week Focus, click the first row
+ * of the week table, and find the status control inside the member pane. That
+ * route works only for somebody with HOURS THIS WEEK, which is precisely
+ * never the people whose status needs recording: measured on production
+ * 2026-12-19, six people not paid for months were still marked active because
+ * the only control for saying otherwise required them to be on the week.
+ *
+ * The control lives on the person now, reachable with no week at all.
+ */
 async function openMemberPane(page: Page) {
-  await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
-  await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
-  // The first member row the week has; the walk is about the row, not a person.
-  const row = page.locator('[data-testid^="week-row-"]').first()
-  await row.click()
-  await expect(page.locator('[data-testid^="payroll-pane-member-"]')).toBeVisible({
-    timeout: 20_000,
-  })
+  await page.goto("/payroll/people")
+  await expect(page.getByTestId("people-list")).toBeVisible({ timeout: 30_000 })
+  // The first person the roster has; the walk is about the row, not a person.
+  await page.getByTestId("people-list").locator("tbody tr button").first().click()
+  await expect(page.getByTestId("person-pane")).toBeVisible({ timeout: 20_000 })
 }
 
 
@@ -166,6 +176,28 @@ test("1 · the row reads NOT RECORDED, and says what that costs", async ({ page 
   await expect(page.getByTestId("employee-status-change")).toHaveText("Record")
   // Nothing to show yet, and no toggle pretending there is.
   await expect(page.getByTestId("employee-status-history-toggle")).toHaveCount(0)
+
+})
+
+
+test("1b · a pane still fits its clip — the guard the status row left behind", async ({
+  page,
+}) => {
+  /* ⚠️ **KEPT WHEN THE STATUS ROW MOVED OUT, NOT DELETED WITH IT.** This
+     guard is about PANE CLIPPING, which is still real for every pane the week
+     Focus opens — it only happened to be discovered through the status row.
+     Removing it along with the row would have retired a regression guard for
+     a reason that has nothing to do with what it guards.
+
+     It now opens the MEMBER pane from the week table, which still exists and
+     still carries content below the fold. */
+  const offsite = pinToLocalhost(page)
+  await signIn(page)
+  await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
+  await page.locator('[data-testid^="week-row-"]').first().click()
+  await expect(page.locator('[data-testid^="payroll-pane-member-"]'))
+    .toBeVisible({ timeout: 20_000 })
 
   // ⚠️ **THE PANE MUST STILL FIT, AND NO OTHER CHECK CAN SEE THIS.** The row
   // shipped with its button on a line of its own below a three-line
@@ -206,9 +238,14 @@ test("1 · the row reads NOT RECORDED, and says what that costs", async ({ page 
       "no visible scrollbar and nothing says there is more below",
   ).toBeLessThanOrEqual(Math.ceil(clip.y + clip.height))
 
-  // And the row's own value and action are above the fold, which is the part
-  // this feature is responsible for.
-  for (const id of ["employee-status-value", "employee-status-change"]) {
+  /* ⚠️ **THE PANE'S OWN CONTROLS, NOT THE STATUS ROW'S — WHICH NO LONGER
+     LIVES HERE.** This loop asked for `employee-status-value` and
+     `employee-status-change` inside the member pane; the status control moved
+     to the person on 2026-12-19, so those ids are absent and the guard timed
+     out looking for them. The thing it is really protecting is that a pane's
+     own actions stay above the fold, so it now names a control the pane
+     still has. */
+  for (const id of ["open-person", "pane-open-timecard"]) {
     const box = (await page.getByTestId(id).boundingBox())!
     console.log(`[walk] ${id} bottom ${Math.round(box.y + box.height)}`)
     expect(
@@ -296,29 +333,57 @@ test("2 · recording a status is a real PUT, and the row re-reads it", async ({ 
 })
 
 
-test("2b · the timecard pane carries the row too — the non-union entrance", async ({
+test("2b · the timecard pane POINTS AT the person — one owner of the fact", async ({
   page,
 }) => {
-  // ⚠️ **HALF THE SCOPE LIVES HERE AND THE REST OF THE WALK NEVER OPENS IT.**
-  // The union member pane is the union entrance; the timecard pane is how a
-  // non-union person is reached, and James asked for the row in both. A walk
-  // that proved only the first would have read as proving the feature.
+  /* ⚠️ **THIS USED TO ASSERT A COPY OF THE CONTROL, AND THE COPY WAS THE
+     PROBLEM.** The note it replaces is still right about why status had to be
+     reachable from a non-union surface: "a person with no hours is exactly
+     whose status wants recording." What was wrong was the answer — a second
+     copy of the control in each week pane that might happen to show them.
+
+     Every such pane opens from the week, so for a person on NO week there
+     was still no entrance, which is what production showed on 2026-12-19:
+     six people not paid for months, all still marked active. One pane owns a
+     person now, needs no week, and the week surfaces link to it. */
   const offsite = pinToLocalhost(page)
   await signIn(page)
-  await openMemberPane(page)
+  await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
+  await page.locator('[data-testid^="week-row-"]').first().click()
+  await expect(page.locator('[data-testid^="payroll-pane-member-"]'))
+    .toBeVisible({ timeout: 20_000 })
   await page.getByTestId("pane-open-timecard").click()
 
   const pane = page.locator('[data-testid^="payroll-pane-timecard-"]')
   await expect(pane).toBeVisible({ timeout: 20_000 })
-  // ⚠️ THE ROW IS AT THE TOP OF THIS PANE, NOT THE BOTTOM, because a person
-  // with no hours is exactly whose status wants recording — a row that
-  // appeared only alongside a populated timecard would be missing from every
-  // instance of the situation it exists for.
-  const row = pane.getByTestId("employee-status-row")
-  await expect(row).toBeVisible()
-  await expect(pane.getByTestId("employee-status-value")).toHaveText(
+
+  // The link, and it goes to the person rather than carrying the control.
+  const link = pane.getByTestId("open-person")
+  await expect(link).toBeVisible()
+  await expect(pane.getByTestId("employee-status-row")).toHaveCount(0)
+  await link.click()
+  await expect(page.getByTestId("person-pane")).toBeVisible({ timeout: 20_000 })
+  await expect(page.getByTestId("employee-status-value")).toHaveText(
     "Left · since Jun 25, 2026",
   )
+  console.log(`[walk] the timecard pane led to `
+    + `${(await page.getByTestId("person-name").textContent())?.trim()}`)
+  await page.screenshot({ path: `${SHOTS}/s03b-timecard-pane.png`, fullPage: false })
+  expect(offsite, `requests left localhost:\n${offsite.join("\n")}`).toEqual([])
+})
+
+
+test("2c · the pane's clip, still guarded", async ({ page }) => {
+  await signIn(page)
+  await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
+  await page.locator('[data-testid^="week-row-"]').first().click()
+  await expect(page.locator('[data-testid^="payroll-pane-member-"]'))
+    .toBeVisible({ timeout: 20_000 })
+  await page.getByTestId("pane-open-timecard").click()
+  const pane = page.locator('[data-testid^="payroll-pane-timecard-"]')
+  await expect(pane).toBeVisible({ timeout: 20_000 })
 
   const clip = (await page
     .locator('[data-slot="payroll-pane-stack"]')
@@ -332,8 +397,6 @@ test("2b · the timecard pane carries the row too — the non-union entrance", a
     Math.ceil(clip.y + clip.height),
   )
 
-  await page.screenshot({ path: `${SHOTS}/s03b-timecard-pane.png`, fullPage: false })
-  expect(offsite, `requests left localhost:\n${offsite.join("\n")}`).toEqual([])
 })
 
 

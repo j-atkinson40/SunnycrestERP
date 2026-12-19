@@ -315,18 +315,24 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     await expect(said).toHaveAttribute("data-ok", "yes")
     await shot(page, "match-02-hours-loaded")
 
-    const weekId = sql(py(
-      "r = db.execute(text(\"SELECT id FROM payroll_weeks WHERE tenant_id=:c \"\n"
-      + "    \"AND week_end_date='2026-10-31'\"), {'c': C}).first()\n"
-      + "print(r[0] if r else '')"))
-    expect(weekId).not.toBe("")
+    /* ⚠️ **THE UPLOAD CALCULATES THE WEEK. NOTHING IS POSTED HERE.**
+       This step used to end by POSTing `/weeks/{id}/calculate` directly —
+       and that was the bug, not a shortcut. Production, 2026-12-19: week 44
+       was uploaded by hand and sat at `status='imported'` with no results,
+       dues reading $0.00, because NO CONTROL ON ANY SCREEN CALLED THAT
+       ENDPOINT. Its only callers were this line and one e2e spec.
 
-    const calc = await page.request.post(
-      `${API}/api/v1/payroll-reports/weeks/${weekId}/calculate`,
-      { headers: { Authorization: `Bearer ${await tokenOf(page)}`,
-                   "X-Company-Slug": SLUG } },
-    )
-    expect(calc.status()).toBe(200)
+       So the walk was green and the product was broken, by the same fact:
+       the walk reached the calculated state through a door Susan does not
+       have. James's rule, 2026-12-19: *"a walk reaches every state only
+       through controls a person has."*
+
+       The week now calculates as part of the upload, and the screen says so.
+       That sentence IS the assertion. */
+    await expect(page.getByTestId("week-recalc-done")).toBeVisible({
+      timeout: 120_000 })
+    const figures = await page.getByTestId("week-recalc-done").textContent()
+    console.log(`[walk] after the upload, with no further click: ${figures?.trim()}`)
   })
 
   test("the Focus shows the comparison, and says only what the server said", async ({
@@ -563,16 +569,34 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     expect(before.is_union_member).toBe(false)
     expect(before.probation_end_date).toBeNull()
 
-    // The pane's own write, form-encoded on a PUT.
-    const put = await page.request.put(
-      `${API}/api/v1/payroll-reports/employees/${employeeId}/union`,
-      { headers, form: { is_union_member: "true",
-                         probation_end_date: "2026-12-18",
-                         initiation_fee_due: "true" } })
-    expect(put.status()).toBe(201)
-    const recorded = await put.json()
-    expect(recorded.changed.sort()).toEqual(
-      ["initiation_fee_due", "is_union_member", "probation_end_date"])
+    /* ⚠️ **RECORDED THROUGH THE CONTROL, NOT BY PUTTING TO THE ENDPOINT.**
+       This step used to PUT `/employees/{id}/union` directly. That hid the
+       defect the same day's investigation found: the only screen carrying
+       this control opened from the week table, which lists people with hours
+       THIS week — so for a person with no hours, which is most of the people
+       whose membership needs recording, there was no way to reach it.
+
+       The person pane owns it now and needs no week, which is why the walk
+       can get there by URL with nothing uploaded. */
+    await page.goto(`/payroll/people/${employeeId}`)
+    await expect(page.getByTestId("person-pane")).toBeVisible({ timeout: 20_000 })
+    const named = await page.getByTestId("person-name").textContent()
+    console.log(`[walk] opened the person directly: ${named?.trim()}`)
+
+    /* ⚠️ **THE TOGGLES SAVE IMMEDIATELY; ONLY THE DATES NEED `union-save`,
+       AND IT APPEARS ONLY WHILE A DATE IS DIRTY.** The first ordering filled
+       the date, then clicked the fee toggle — whose save re-read the record
+       and reset the draft, so the date was no longer dirty and the save
+       button was gone. Toggles first, date last. */
+    await expect(page.getByTestId("union-row")).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId("union-toggle").click()
+    await page.getByTestId("union-fee-toggle").click()
+    await page.getByTestId("union-probation_end_date").fill("2026-12-18")
+    await page.getByTestId("union-save").click()
+    await expect(page.getByTestId("union-row-said")).toBeVisible({
+      timeout: 20_000 })
+    console.log(`[walk] recorded: `
+      + `${(await page.getByTestId("union-row-said").textContent())?.trim()}`)
 
     try {
       // ⚠️ **AND THE RULE THEN DOES IT ON ITS OWN.** Probation ends Friday
@@ -665,11 +689,39 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     await signIn(page, SUSAN)
     const headers = { Authorization: `Bearer ${await tokenOf(page)}`,
                       "X-Company-Slug": SLUG }
-    const misc = await page.request.post(
-      `${API}/api/v1/payroll-reports/weeks/${weekId}/misc`,
-      { headers, form: { emp_id: emp, amount: "3500.00",
-                         note: "Commission" } })
-    expect(misc.status()).toBe(201)
+    /* ⚠️ **TYPED ON THE SHEET, NOT POSTED.** `/weeks/{id}/misc` has a control
+       — the `misc $` button on the input sheet — so the walk uses it. A walk
+       that posts what a person types is a walk that would stay green if the
+       button stopped working. */
+    await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await page.getByTestId("open-dues-pane").click()
+    await expect(page.getByTestId("input-sheet")).toBeVisible({ timeout: 20_000 })
+    await page.getByTestId(`input-misc-${emp}`).click()
+    await page.getByTestId("input-misc-amount").fill("3500.00")
+    await page.getByTestId("input-misc-note").fill("Commission")
+    await page.getByTestId("input-misc-save").click()
+    /* ⚠️ **WAIT FOR THE SHEET TO SHOW IT, OR THE PYTHON BELOW READS THE
+       DATABASE MID-WRITE.** The direct POST this replaced was awaited and its
+       201 was the signal; a button click is not. The first run after the
+       change read `misc_total = 0.00` — a real race, and one that would have
+       been intermittent rather than reliably red if the click had been a
+       touch faster. */
+    /* ⚠️ **WAIT FOR EITHER OUTCOME, AND REPORT WHICHEVER ARRIVES.** Checking
+       the failure slot once, immediately after the click, reads it before
+       React has rendered anything into it — so a refused save looked like a
+       silent one and the walk spent twenty seconds waiting for a total that
+       was never coming, then said only "expected 3500". */
+    const outcome = await Promise.race([
+      page.getByTestId("input-sheet-totals")
+        .filter({ hasText: "3500" }).first()
+        .waitFor({ timeout: 25_000 }).then(() => "recorded"),
+      page.getByTestId("input-sheet-failed").first()
+        .waitFor({ timeout: 25_000 })
+        .then(async () => `refused: ${(await page.getByTestId(
+          "input-sheet-failed").textContent())?.trim()}`),
+    ])
+    console.log(`[walk] the misc entry was ${outcome}`)
+    expect(outcome).toBe("recorded")
 
     // ── the comparison, in Python, against the real file ──────────────────
     const verdict = JSON.parse(sql(py(

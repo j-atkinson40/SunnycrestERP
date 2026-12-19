@@ -365,6 +365,24 @@ export async function getTimecardPane(weekId: string, employeeId: string) {
  * the same request succeeded under curl and failed from the page, which is the
  * only reason it was found.
  */
+/**
+ * ⚠️ **EVERY FORM-ENCODED WRITE MUST PASS THIS, AND SIX OF THEM DID NOT.**
+ * `apiClient` sets a JSON content type on the instance, so axios does NOT
+ * auto-detect a `URLSearchParams` body. Without this header the route's
+ * `Form(...)` parameters all arrive empty — and what happens next depends on
+ * the route, which is why the failures looked unrelated:
+ *
+ *   required fields  → 422, and the screen shows it (`postWeekMisc`)
+ *   optional fields  → **silently ignored** (`approveWeek`: every week
+ *                      approved through the UI recorded `dues_source = NULL`,
+ *                      losing the "entered from the workbook" answer with no
+ *                      error anywhere)
+ *
+ * Found 2026-12-19 when the first walk drove `setUnionMembership` through the
+ * UI; an audit of every writer then found five more. Pinned by
+ * `form-encoded-writes.test.ts`, which ENUMERATES these functions rather than
+ * naming them, so a new one cannot be added without the header.
+ */
 const FORM_HEADERS = {
   "Content-Type": "application/x-www-form-urlencoded",
 } as const
@@ -454,6 +472,11 @@ export interface WeekUploadResult {
   /** Legacy delimited-text branch only. */
   week?: { id: string; week_number: number; status: string }
   import?: Record<string, unknown>
+  /** ⚠️ **WHAT THE WEEK'S FIGURES DID, AND THE UPLOAD IS WHERE IT MATTERS
+   *  MOST.** The upload is what CREATES the week; before 2026-12-19 it left
+   *  it `imported` with no results, because nothing calculated it and no
+   *  control on any screen could. */
+  recalculated?: Recalculated
   /** Employee Hours PDF branch only. */
   import_id?: string
   week_id?: string
@@ -539,7 +562,7 @@ export async function approveWeek(weekId: string, duesSource?: DuesSource) {
   // including ones where the question was never on screen.
   const body = new URLSearchParams()
   if (duesSource) body.set("dues_source", duesSource)
-  const r = await apiClient.post(`${BASE}/weeks/${weekId}/approve`, body)
+  const r = await apiClient.post(`${BASE}/weeks/${weekId}/approve`, body, { headers: FORM_HEADERS })
   return r.data
 }
 
@@ -1012,7 +1035,7 @@ export async function postPayentryTick(
     ticked: boolean
     moved: number
     payentry_checklist: PayentryChecklistItem[]
-  }>(`${BASE}/weeks/${weekId}/payentry-list/tick`, body)
+  }>(`${BASE}/weeks/${weekId}/payentry-list/tick`, body, { headers: FORM_HEADERS })
   return r.data
 }
 
@@ -1166,7 +1189,7 @@ export async function postWeeklyDuesCopy(
     made_at: string | null
     renderer: string
     renderer_version: string
-  }>(`${BASE}/weeks/${weekId}/weekly-dues/copies`, body)
+  }>(`${BASE}/weeks/${weekId}/weekly-dues/copies`, body, { headers: FORM_HEADERS })
   return r.data
 }
 
@@ -1311,9 +1334,21 @@ export async function setUnionMembership(
     if (v === undefined) continue
     body.set(k, v === null ? "" : String(v))
   }
+  /* ⚠️ **`FORM_HEADERS`, AND WITHOUT IT THIS CONTROL NEVER WORKED.** The
+     route reads `Form(...)` parameters; without the content type they all
+     arrive as `None`, the server finds nothing to change, and the screen
+     reports "Nothing was different, so nothing was recorded." — which looks
+     like a correct answer to a no-op rather than a failed write.
+
+     Found 2026-12-19 by the first walk that drove this control through the
+     UI. It could not have been found earlier: the control was reachable only
+     from a pane that opens off the week table, so nobody had ever pressed it.
+     An unreachable control is an untested one, and this is what was waiting
+     underneath. `setEmployeeStatus`, two hundred lines up, had it all along. */
   const r = await apiClient.put<UnionMembership & { changed: string[] }>(
     `${BASE}/employees/${encodeURIComponent(employeeId)}/union`,
     body,
+    { headers: FORM_HEADERS },
   )
   return r.data
 }
@@ -1374,7 +1409,7 @@ export async function postInputSheetCopy(
   body.set("left_as", leftAs)
   if (opts.sentHow) body.set("sent_how", opts.sentHow)
   if (opts.emailTo) body.set("email_to", opts.emailTo)
-  const r = await apiClient.post(`${BASE}/weeks/${weekId}/input-sheet/copies`, body)
+  const r = await apiClient.post(`${BASE}/weeks/${weekId}/input-sheet/copies`, body, { headers: FORM_HEADERS })
   return r.data
 }
 
@@ -1397,7 +1432,7 @@ export async function postWeekMisc(
     emp_id: string
     amount: string
     note: string
-  }>(`${BASE}/weeks/${weekId}/misc`, body)
+  }>(`${BASE}/weeks/${weekId}/misc`, body, { headers: FORM_HEADERS })
   return r.data
 }
 
@@ -1438,6 +1473,79 @@ export async function postMonthlyDuesCopy(
   if (opts.sentHow) body.set("sent_how", opts.sentHow)
   if (opts.emailTo) body.set("email_to", opts.emailTo)
   const r = await apiClient.post(
-    `${BASE}/months/${year}/${month}/dues-by-member/copies`, body)
+    `${BASE}/months/${year}/${month}/dues-by-member/copies`, body,
+    { headers: FORM_HEADERS })
+  return r.data
+}
+
+
+// ── the roster, reachable without a week ────────────────────────────────────
+//
+// ⚠️ **THE ENTRANCE THE ROSTER CONTROLS NEVER HAD.** Status and union
+// membership could only be set from a pane opening off the week table, which
+// lists people with hours THIS week. The people whose status needs recording
+// are exactly the ones with no hours — so Mclaurin, Johnson, Pille, Reeves,
+// Baran, Klock, Staring and Leopardi were unreachable by any route.
+
+/** What the automatic recompute did, in words a screen can show.
+ *
+ * ⚠️ **PRESENT ON EVERY WRITE THAT CAN CHANGE THE FIGURES.** Before
+ * 2026-12-19 nothing recalculated and nothing said so: week 44 sat
+ * `imported`, dues read $0.00, and the screen gave no clue that a step was
+ * missing — because the step had no entrance at all.
+ */
+export interface Recalculated {
+  ran: boolean
+  status: string
+  members: number
+  /** Why it did not run — e.g. the week is approved. Not a failure. */
+  skipped_because?: string
+  /** What went wrong. ⚠️ The write itself still happened; see the service. */
+  failed_because?: string
+}
+
+/** One row of the people list. */
+export interface PersonRow {
+  employee_id: string
+  file_number: string
+  display_name: string
+  dept: string | null
+  active: boolean
+  /** ⚠️ `null` is "nobody has recorded one" — all 30 on production. NOT
+   *  "active", which is a different claim and the one that hid six leavers. */
+  payroll_status: string | null
+  payroll_status_since: string | null
+  is_union_member: boolean
+  last_paid: string | null
+}
+
+/** One paid week, from the register — what was actually paid. */
+export interface PaidWeek {
+  check_date: string
+  hours: string
+  gross: string
+}
+
+/** Everything a decision about a person needs. */
+export interface Person extends PersonRow {
+  dept_source: string | null
+  hire_date: string | null
+  union_join_date: string | null
+  probation_end_date: string | null
+  dues_card_signed_date: string | null
+  initiation_fee_due: boolean
+  recent_weeks: PaidWeek[]
+  reg_rate: string | null
+  ot_rate: string | null
+}
+
+export async function listPeople() {
+  const r = await apiClient.get<{ people: PersonRow[] }>(`${BASE}/people`)
+  return r.data.people
+}
+
+export async function getPerson(employeeId: string) {
+  const r = await apiClient.get<Person>(
+    `${BASE}/people/${encodeURIComponent(employeeId)}`)
   return r.data
 }

@@ -207,6 +207,7 @@ import CarriersPage from "@/pages/delivery/carriers";
 import PayrollHome from "@/pages/payroll/payroll-home";
 import PayrollSetup from "@/pages/payroll/payroll-setup";
 import HoursQuestionsPage from "@/pages/payroll/hours-questions";
+import PayrollPeople from "@/pages/payroll/payroll-people";
 import SchedulingBoardPage from "@/pages/delivery/scheduling-board";
 import BOMListPage from "@/pages/bom/bom-list";
 import BOMDetailPage from "@/pages/bom/bom-detail";
@@ -652,6 +653,15 @@ export function renderTenantSlugRoutes(
                     }
                   >
                     <Route path="payroll" element={<PayrollHome />} />
+                    {/* ⚠️ **THE ROSTER, REACHABLE WITHOUT A WEEK.** Both forms
+                        are routes rather than panes because Opas navigates and
+                        a pane cannot be linked or reloaded. `payroll.view` to
+                        read; the WRITES inside are gated on `payroll.approve`
+                        by the server, and the pane asks the same question
+                        before offering the controls. */}
+                    <Route path="payroll/people" element={<PayrollPeople />} />
+                    <Route path="payroll/people/:employeeId"
+                           element={<PayrollPeople />} />
                   </Route>
 
                   {/* Payroll setup — the three turn-on controls.

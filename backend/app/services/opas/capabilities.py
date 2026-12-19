@@ -42,6 +42,8 @@ from app.models.payroll_report import PayrollWeek
 from app.services.payroll import hours_questions
 from app.services.payroll.r115_schedule import current_form_period
 from app.services.payroll.week_calendar import current_week_end, week_number_for
+from app.services.payroll import people
+from app.services.payroll.person_phrase import resolve_person_phrase
 from app.services.payroll.week_phrase import resolve_week_phrase
 from app.services.permission_service import user_has_permission
 from app.models.user import User
@@ -369,6 +371,10 @@ def capabilities_for(db: Session, user: User, *, limited_to_areas) -> list[OpasC
 #: resolver must fail loudly rather than quietly stop offering past weeks.
 WEEK_REVIEW_ID = "payroll_week_review"
 
+#: What a resolved PERSON is reported as. ⚠️ Its own id rather than the week's:
+#: the client switches on this, and a person is not a week.
+PERSON_ID = "payroll_person"
+
 
 @dataclass(frozen=True)
 class Resolution:
@@ -388,10 +394,16 @@ def resolve_text(db: Session, user: User, *, text: str, limited_to_areas,
                  today: date) -> Resolution | None:
     """Resolve typed text to one target, for THIS caller.
 
-    Two passes, and the order is the point:
+    Three passes, and the order is the point:
 
         1. the catalogue        static phrases, exactly as the client matches
         2. a specific week      "week 44", "Nov 3", "last week"
+        3. a person             "Mclaurin", "#10", "Leopardi, J"
+
+    ⚠️ **THE PERSON PASS IS LAST BECAUSE A SURNAME IS THE WEAKEST MATCH.** A
+    week phrase is a shape ("week 44", a date); a name is whatever somebody
+    typed. If a surname could win over "week 44" the resolution would stop
+    being predictable from the list the user was shown.
 
     ⚠️ **THE WEEK PASS IS GATED BY THE CATALOGUE, NOT BY ITS OWN CHECK.** It
     runs only if `payroll_week_review` survived `capabilities_for` for this
@@ -425,14 +437,33 @@ def resolve_text(db: Session, user: User, *, text: str, limited_to_areas,
         ).scalars().all()
     )
     found = resolve_week_phrase(text, today=today, known_week_ends=known)
-    if found is None:
+    if found is not None:
+        return Resolution(
+            target=f"focus:weekly-payroll?week_end={found.week_end.isoformat()}",
+            label=f"Week {week_number_for(found.week_end)}",
+            id=WEEK_REVIEW_ID,
+            understood_as=found.understood_as,
+        )
+
+    # ⚠️ **A PERSON, LAST, AND GATED BY THE SAME ENTRY.** "Mclaurin" and "#10"
+    # reached nothing until 2026-12-19: the roster controls opened only from a
+    # week the person worked, and the eight people whose records needed
+    # changing are on no week by definition. Who is on the roster is DATA, so
+    # the catalogue cannot hold them either.
+    #
+    # ⚠️ Gated on `payroll_week_review` surviving, exactly as the week is —
+    # one gate, one place. A caller who may not review payroll may not open a
+    # pay record by typing a surname.
+    person = resolve_person_phrase(
+        text, people.listing(db, tenant_id=user.company_id))
+    if person is None:
         return None
 
     return Resolution(
-        target=f"focus:weekly-payroll?week_end={found.week_end.isoformat()}",
-        label=f"Week {week_number_for(found.week_end)}",
-        id=WEEK_REVIEW_ID,
-        understood_as=found.understood_as,
+        target=f"/payroll/people/{person.employee_id}",
+        label=person.display_name,
+        id=PERSON_ID,
+        understood_as=person.understood_as,
     )
 
 

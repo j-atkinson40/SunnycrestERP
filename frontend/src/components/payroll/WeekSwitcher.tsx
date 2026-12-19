@@ -18,9 +18,9 @@
  * a reload and be linkable — James, 2026-12-18: "so a week can be linked and
  * reloaded." Setting state would make the back button lie.
  */
-import { useEffect, useMemo, useState } from "react"
+import { useMemo, useState } from "react"
 
-import { listWeekIndex, type WeekIndexRow } from "@/lib/payroll/focus-api"
+import { type WeekIndexRow } from "@/lib/payroll/focus-api"
 
 /** What the picker says about a week, in one short phrase.
  *
@@ -48,6 +48,7 @@ export function hrefForWeek(w: WeekIndexRow): string {
 export function WeekSwitcher({
   weekEndDate,
   weekNumber,
+  weeks,
   onGo,
 }: {
   /** The week being shown, as the server spells it. */
@@ -59,22 +60,18 @@ export function WeekSwitcher({
    *  naming the week named nothing on exactly the screen reached by a phrase
    *  whose reading the user most needs to check. */
   weekNumber: number
+  /** ⚠️ **THE LIST IS THE FOCUS'S, NOT THIS COMPONENT'S.** It used to be
+   *  fetched here. The Focus needs the same list to answer a different
+   *  question — has this tenant EVER had a week of hours — and two components
+   *  fetching the same thing is two answers that can disagree. `null` is "not
+   *  read yet", `false` is "could not be read"; collapsing those into an
+   *  empty array would render a dead picker claiming a one-week tenant. */
+  weeks: WeekIndexRow[] | null | false
   /** ⚠️ Injected so the Focus owns navigation and this stays renderable in a
    *  test without a router. The caller passes `navigate`. */
   onGo: (href: string) => void
 }) {
-  const [weeks, setWeeks] = useState<WeekIndexRow[] | null | false>(null)
   const [open, setOpen] = useState(false)
-
-  useEffect(() => {
-    let alive = true
-    listWeekIndex()
-      .then((w) => { if (alive) setWeeks(w) })
-      // ⚠️ `false` is "could not be read", not "no weeks". Collapsing them
-      // would render a dead picker that claims this tenant has one week.
-      .catch(() => { if (alive) setWeeks(false) })
-    return () => { alive = false }
-  }, [])
 
   const { here, newer, older } = useMemo(() => {
     if (!weeks || weeks.length === 0) {

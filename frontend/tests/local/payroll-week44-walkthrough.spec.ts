@@ -590,7 +590,14 @@ test("the REAL Employee Hours PDF, through the Focus, reaches the Payroll 3 pars
     ),
   )
   console.log(`[walk] week 44 on the server: ${weekRow}`)
-  expect(weekRow).toBe("imported")
+  /* ⚠️ **`calculated`, NOT `imported` — AND THAT CHANGE IS THE POINT.** This
+     asserted `imported` until 2026-12-19, correctly describing a product in
+     which an upload left the week uncalculated and nothing on any screen
+     could calculate it. Production showed what that meant: week 44 uploaded,
+     dues $0.00, "No people on week 44 yet", approve refusing. The upload
+     calculates now, so a week that is still `imported` after one is the
+     defect this line used to enshrine. */
+  expect(weekRow).toBe("calculated")
 
   // ⚠️ **THE THREE CLOCK-TIME QUESTIONS, WHICH COULD NOT RUN BEFORE.**
   // `punch_findings` has had all four since Payroll 3 and `all_findings` had

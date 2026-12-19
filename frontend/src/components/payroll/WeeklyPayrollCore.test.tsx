@@ -9,6 +9,16 @@
 
 import { fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { MemoryRouter } from "react-router-dom"
+
+/** ⚠️ **WHERE THE COMPONENT TRIED TO GO.** `MemoryRouter` swallows a
+ *  `navigate` to a route it does not hold, so without this a test asserting
+ *  navigation would pass whatever the component did. Recorded per test. */
+const navigated: string[] = []
+vi.mock("react-router-dom", async () => {
+  const real = await vi.importActual<typeof import("react-router-dom")>(
+    "react-router-dom")
+  return { ...real, useNavigate: () => (to: string) => { navigated.push(to) } }
+})
 import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -308,6 +318,7 @@ function renderCore(over: { readOnly?: boolean; scope?: Record<string, unknown> 
 
 beforeEach(() => {
   vi.clearAllMocks()
+  navigated.length = 0
   api.getWeekFocus.mockResolvedValue(FOCUS)
   api.getUnionDuesPane.mockResolvedValue(DUES)
   api.postWeekDecision.mockResolvedValue({})
@@ -518,6 +529,54 @@ describe("read-only", () => {
     const note = await screen.findByTestId("week-approved-lock")
     expect(note).toHaveTextContent("2026-11-06")
     expect(note).toHaveTextContent(/can still be printed/)
+  })
+
+  it("⚠️ a tenant that has NEVER uploaded hours is told that, not told about one week", async () => {
+    /* ⚠️ **PRODUCTION, 2026-12-18.** A tenant with a year of register history
+       — 1,415 checks — opened week 44 and read "No hours for week 44 yet."
+       True, and it read as loss: the first reading was that an uploaded week
+       had gone missing, the second that the data had been deleted. It had
+       never been uploaded. The register and the Employee Hours export are
+       different files, and the screen was not saying which one it wanted. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockResolvedValue([
+      { week_id: null, week_number: 50, week_start_date: "2026-12-06",
+        week_end_date: "2026-12-12", check_date: "2026-12-17",
+        status: "awaiting_hours", open_questions: 0, is_current: true },
+    ])
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    expect(await screen.findByTestId("no-hours-sentence")).toHaveTextContent(
+      "No weekly hours have been uploaded yet")
+  })
+
+  it("⚠️ a tenant that HAS uploaded before keeps the per-week sentence", async () => {
+    /* The control. Without it the test above would pass against a page that
+       said "never uploaded" on every empty week, which is the opposite
+       defect and reads identically from inside that assertion. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockResolvedValue([
+      { week_id: null, week_number: 50, week_start_date: "2026-12-06",
+        week_end_date: "2026-12-12", check_date: "2026-12-17",
+        status: "awaiting_hours", open_questions: 0, is_current: true },
+      { week_id: WEEK_ID, week_number: 44, week_start_date: "2026-10-25",
+        week_end_date: "2026-10-31", check_date: "2026-11-05",
+        status: "approved", open_questions: 0, is_current: false },
+    ])
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    const said = await screen.findByTestId("no-hours-sentence")
+    expect(said).toHaveTextContent("No hours for week")
+    expect(said).not.toHaveTextContent("never")
+  })
+
+  it("⚠️ an UNREAD list does not claim a history nobody looked at", async () => {
+    /* `false` is "could not be read". Claiming "nothing has ever been
+       uploaded" from a failed read would be the strongest possible sentence
+       built on the least possible evidence. */
+    api.getWeekFocus.mockRejectedValue(new Error("no row"))
+    api.listWeekIndex.mockRejectedValue(new Error("network"))
+    renderCore({ scope: { week_end: "2026-12-12" } })
+    expect(await screen.findByTestId("no-hours-sentence")).toHaveTextContent(
+      "No hours for week")
   })
 
   it("⚠️ a week that is NOT approved is unaffected", async () => {
@@ -1894,21 +1953,26 @@ describe("the population the dues total is over", () => {
     ).toHaveLength(1)
   })
 
-  it("opens a pane from a name, which is their only entrance", async () => {
+  it("opens the PERSON from a name, which is their only entrance", async () => {
     // ⚠️ **FOUND BY WALKING IT.** The walk clicked `week-row-14` to reach a
     // non-member's pane and timed out: a person who owes no dues has no dues
     // row, so they are absent from the week table — which is where every
     // other route to a member pane starts. Recording a union hire as a member
-    // and setting his probation end is exactly what somebody needs to do to
-    // one of them, and until this line he could not be reached at all.
+    // is exactly what somebody needs to do to one of them, and until this
+    // line he could not be reached at all.
+    //
+    // ⚠️ **AND THE PANE THIS USED TO OPEN WAS ITSELF THE DEFECT.** It carried
+    // its own copy of the union control, which made the week's dues list one
+    // of two places that set membership — and the only one that worked, since
+    // the other needed the person to have hours. Production, 2026-12-19: the
+    // eight people whose records needed changing were on no week at all. The
+    // name now opens the PERSON, which needs no week and owns the controls.
     const user = userEvent.setup()
     renderCore()
     await screen.findByTestId("owes-no-dues")
     await user.click(screen.getByTestId("no-dues-9101"))
-    const pane = await screen.findByTestId("union-pane-why")
-    expect(pane.textContent).toContain("still on probation")
-    // And the row that records the date is in it.
-    expect(await screen.findByTestId("union-row")).toBeTruthy()
+    await waitFor(() =>
+      expect(navigated).toContain("/payroll/people/emp-9101"))
   })
 
   it("says 'none' rather than going blank when everybody owes dues", async () => {
@@ -1975,5 +2039,81 @@ describe("where this week's deductions came from", () => {
     expect(
       screen.getByTestId("dues-source-workbook").hasAttribute("disabled"),
     ).toBe(true)
+  })
+})
+
+/**
+ * ⚠️ **THE THREE STATES NO WALK REACHES.** The register-match walk sees
+ * `week-recalc-done` after a real upload, which is the happy path and the
+ * only one a walk can produce — a walk cannot make the recompute fail. So
+ * `failed`, `skipped` and the running state were shipped with NO test at all,
+ * and they are the ones that matter most: a person who entered hours and saw
+ * nothing happen needs to be told the figures were not worked out, and told
+ * why, in words that are not "500".
+ *
+ * Driven through `postWeekDecision` because every write that can change the
+ * figures goes through the same `withRecalc` wrapper — so these assert the
+ * wrapper's reporting, not one endpoint's.
+ */
+describe("what the Focus says while the figures are being worked out", () => {
+  async function answerWith(reply: unknown) {
+    const user = userEvent.setup()
+    api.postWeekDecision.mockResolvedValue(reply)
+    renderCore()
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+    await user.keyboard("2")
+    await waitFor(() => expect(api.postWeekDecision).toHaveBeenCalled())
+  }
+
+  it("says the figures were worked out, and for how many people", async () => {
+    await answerWith({ recalculated: { ran: true, status: "calculated", members: 11 } })
+    expect(await screen.findByTestId("week-recalc-done"))
+      .toHaveTextContent("Figures worked out for 11 people")
+  })
+
+  it("says 'person' for one, because 1 people is how a screen loses trust", async () => {
+    await answerWith({ recalculated: { ran: true, status: "calculated", members: 1 } })
+    expect(await screen.findByTestId("week-recalc-done"))
+      .toHaveTextContent("Figures worked out for 1 person")
+  })
+
+  it("⚠️ says the save survived when the recompute did NOT", async () => {
+    await answerWith({
+      recalculated: {
+        ran: false, status: "imported",
+        failed_because: "two people share file number 14",
+      },
+    })
+    const failed = await screen.findByTestId("week-recalc-failed")
+    // Both halves, and the first is the one that stops a person re-entering
+    // everything: what they typed IS saved.
+    expect(failed).toHaveTextContent(/What you entered was saved/i)
+    expect(failed).toHaveTextContent("two people share file number 14")
+    // Not dressed up as success.
+    expect(screen.queryByTestId("week-recalc-done")).toBeNull()
+  })
+
+  it("says why nothing changed when the week is closed to recalculation", async () => {
+    await answerWith({
+      recalculated: {
+        ran: false, status: "approved",
+        skipped_because: "the week is approved",
+      },
+    })
+    expect(await screen.findByTestId("week-recalc-skipped"))
+      .toHaveTextContent("Figures unchanged — the week is approved.")
+  })
+
+  it("⚠️ claims nothing when the endpoint does not recalculate", async () => {
+    // An endpoint with no `recalculated` block must leave the line ABSENT.
+    // Defaulting to "worked out" here would be a screen that says the figures
+    // are current whenever a write returns 200 — the precise failure this
+    // whole change exists to end, wearing a reassuring sentence.
+    await answerWith({})
+    await waitFor(() =>
+      expect(screen.queryByTestId("week-recalculating")).toBeNull())
+    expect(screen.queryByTestId("week-recalc-done")).toBeNull()
+    expect(screen.queryByTestId("week-recalc-failed")).toBeNull()
+    expect(screen.queryByTestId("week-recalc-skipped")).toBeNull()
   })
 })
