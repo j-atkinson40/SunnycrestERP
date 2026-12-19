@@ -77,6 +77,17 @@ ALLOWED_TABLE_READERS: dict[str, str] = {
         "switch and `payroll.view`. It names no sensitive code and emits no "
         "line-level detail — its rows carry a dues figure, a deduction and a "
         "difference per member, and nothing else from the check.",
+    "app/services/payroll/people.py":
+        "reads EARNING lines only — `kind == 'earning'` is in the SQL, so no "
+        "deduction line of any code is ever selected and `ChSup1`/`Garn` "
+        "cannot be reached by this query at all. It emits no line-level "
+        "detail: a row is a check date, a total of hours and a total of "
+        "gross, which is the evidence 'has this person left?' is answered "
+        "from. Inside the payroll area, behind `payroll.view`, served only by "
+        "`/payroll-reports/people…` on the `area:payroll` router. Added "
+        "2026-12-19 with the person pane, whose absence meant six people who "
+        "had left were still marked active because the only control for "
+        "saying so required them to be on the current week.",
 }
 
 #: May name `ChSup1` or `Garn` as string literals.

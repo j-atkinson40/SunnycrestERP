@@ -900,6 +900,8 @@ tests/test_calendar_dependent_suites.py
 # written on age alone would delete the first real Payentry reports and report
 # a clean run doing it.
 tests/test_payroll_attachment_retention.py
+tests/test_payroll_autocalculate.py
+tests/test_payroll_people.py
 
 # The unknown-employee rule (2026-12-07) — a new hire's first week of hours
 # arrives before they have ever been paid, so Payroll 3's "any unknown id
@@ -923,6 +925,7 @@ tests/test_note_own_questions_regardless_of_area.py
 tests/test_opas_questions_for_me.py
 tests/test_fragment_note_rendering_ratchet.py
 tests/test_payroll_note_lines_through_the_note.py
+tests/test_payroll_person_phrase.py
 tests/test_calculate_week_read_only.py
 tests/test_platform_row_guard.py
 tests/test_edge_panel_r50.py

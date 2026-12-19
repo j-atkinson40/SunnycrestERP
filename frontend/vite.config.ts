@@ -50,6 +50,15 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
+    // ⚠️ **PINNED, BECAUSE A DATE TEST IS OTHERWISE A TEST OF THE MACHINE.**
+    // `new Date("2026-01-29")` parses as UTC midnight and renders as Jan 28
+    // in any zone west of Greenwich — so a date bug fails on a laptop in New
+    // York and PASSES on a CI runner in UTC, which is the one that gates.
+    // Measured 2026-12-19: setting `process.env.TZ` inside a test does
+    // nothing (the worker's zone is fixed before it starts), so a test that
+    // appeared to control its own timezone was reading the machine's. This
+    // is the only place that can set it.
+    env: { TZ: "America/New_York" },
     // ⚠️ RAISED FROM VITEST'S 5000ms DEFAULT so it stays ABOVE the 4000ms
     // `asyncUtilTimeout` set in that setup file. If the two crossed, a `waitFor` that
     // was still legitimately polling would be killed by the test timeout instead —

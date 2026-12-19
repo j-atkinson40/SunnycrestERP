@@ -44,6 +44,7 @@ import {
   type CurrentWeek,
   type WeekFinding,
   type WeekFocus,
+  type Recalculated,
   type WeekIndexRow,
   getWeekFocus,
   getRegisterMatch,
@@ -63,7 +64,6 @@ import {
   TimecardPaneBody,
   UnionDuesPaneBody,
   UnionMemberPaneBody,
-  UnionMembershipPaneBody,
 } from "./panes/panes"
 import { VacationPaneBody } from "./panes/VacationPaneBody"
 import { WeekSwitcher } from "./WeekSwitcher"
@@ -212,6 +212,19 @@ export function WeeklyPayrollCore({
    *  Defaults to false, so every existing `setError` path keeps reporting as
    *  a failure; only a caller that KNOWS it succeeded says so. */
   const [noticeOk, setNoticeOk] = useState(false)
+  /**
+   * ⚠️ **THE WEEK CALCULATES ITSELF NOW, SO THE SCREEN HAS TO SAY SO.**
+   * James, 2026-12-19: *"While it runs the Focus says so; if it fails it says
+   * what failed."* Before this there was no calculate step on any screen at
+   * all — week 44 sat `imported` on production with dues of $0.00 and nothing
+   * anywhere explaining that a step was missing, because the step had no
+   * entrance.
+   *
+   * `null` = nothing has recalculated in this session, which is the normal
+   * state on open and says nothing.
+   */
+  const [recalc, setRecalc] = useState<Recalculated | null>(null)
+  const [recalculating, setRecalculating] = useState(false)
 
   /**
    * ⚠️ **THE QUERY STRING IS A DEPENDENCY, AND LEAVING IT OUT MADE THE WEEK
@@ -301,6 +314,33 @@ export function WeeklyPayrollCore({
   const [panes, setPanes] = useState<PayrollPaneSpec[]>([])
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  /**
+   * Run a write that recalculates, and report what the recompute did.
+   *
+   * ⚠️ **ONE WRAPPER, BECAUSE FIVE CALL SITES WOULD BE FIVE CHANCES TO
+   * FORGET.** Every write that can change the figures now returns a
+   * `recalculated` block; a site that dropped it would leave the screen
+   * silently one answer behind, which is the exact state this whole change
+   * exists to end.
+   */
+  const withRecalc = useCallback(
+    async <T,>(run: () => Promise<T>): Promise<T> => {
+      setRecalculating(true)
+      setRecalc(null)
+      try {
+        const out = await run()
+        const said = (out as { recalculated?: Recalculated } | null)?.recalculated
+        // ⚠️ Absent means the endpoint does not recalculate — say nothing
+        // rather than claim it did.
+        setRecalc(said ?? null)
+        return out
+      } finally {
+        setRecalculating(false)
+      }
+    },
+    [],
+  )
 
   const reload = useCallback(async () => {
     // ⚠️ NO ID BUT A WEEK END: ask the server which week that is and whether
@@ -403,6 +443,7 @@ export function WeeklyPayrollCore({
                 + "Employee Hours export and the week is created from it."}
           </p>
           <UploadCard
+            onRecalculated={setRecalc}
             weekNumber={pending.week_number}
             weekEndDate={pending.week_end_date}
             readOnly={readOnly}
@@ -535,6 +576,33 @@ export function WeeklyPayrollCore({
                 being there read as a broken page. This is the one state a
                 reader arrives in by stepping BACKWARD through the picker, so
                 it has to explain itself without being asked. */}
+            {/* ⚠️ **PLAIN WORDS, AND THREE DIFFERENT ONES.** Running, done,
+                and failed are three states and a single spinner says only the
+                first. A failure names what failed; the write that prompted it
+                has already happened and is not undone. */}
+            {recalculating ? (
+              <p className="mt-1 text-caption text-content-muted"
+                 data-testid="week-recalculating">
+                Working out the week&rsquo;s figures…
+              </p>
+            ) : recalc?.failed_because ? (
+              <p className="mt-1 text-caption text-status-error"
+                 data-testid="week-recalc-failed">
+                What you entered was saved, but the week&rsquo;s figures could
+                not be worked out: {recalc.failed_because}
+              </p>
+            ) : recalc?.skipped_because ? (
+              <p className="mt-1 text-caption text-content-muted"
+                 data-testid="week-recalc-skipped">
+                Figures unchanged — {recalc.skipped_because}.
+              </p>
+            ) : recalc?.ran ? (
+              <p className="mt-1 text-caption text-content-muted"
+                 data-testid="week-recalc-done">
+                Figures worked out for {recalc.members}{" "}
+                {recalc.members === 1 ? "person" : "people"}.
+              </p>
+            ) : null}
             {focus.status === "approved" && !readOnly ? (
               <p className="mt-1 text-caption text-content-muted"
                  data-testid="week-approved-lock">
@@ -606,6 +674,7 @@ export function WeeklyPayrollCore({
             `hoursLoaded` above and the rehearsal that found it. */}
         {!hasHours ? (
           <UploadCard
+            onRecalculated={setRecalc}
             weekNumber={focus.week_number}
             weekEndDate={focus.week_end_date}
             readOnly={locked}
@@ -639,6 +708,7 @@ export function WeeklyPayrollCore({
               weekId={weekId}
               onAnswered={reload}
               onError={setError}
+              withRecalc={withRecalc}
               openTimecard={(empId) =>
                 openPane({
                   key: `timecard-${empId}`,
@@ -648,7 +718,6 @@ export function WeeklyPayrollCore({
                     <TimecardPaneBody
                       weekId={weekId}
                       empId={empId}
-                      readOnly={locked}
                       corrections={focus.corrections.filter(
                         (c) => c.emp_id === empId,
                       )}
@@ -711,7 +780,6 @@ export function WeeklyPayrollCore({
                     <UnionMemberPaneBody
                       weekId={weekId}
                       employeeId={empId}
-                      readOnly={locked}
                       onOpenVacation={() =>
                         openPane({
                           key: `vacation-${empId}`,
@@ -739,7 +807,6 @@ export function WeeklyPayrollCore({
                             <TimecardPaneBody
                               weekId={weekId}
                               empId={empId}
-                              readOnly={locked}
                               corrections={focus.corrections.filter(
                                 (c) => c.emp_id === empId,
                               )}
@@ -765,7 +832,7 @@ export function WeeklyPayrollCore({
           setBusy={setBusy}
           onError={setError}
           onApproved={reload}
-          openPane={openPane}
+          navigate={navigate}
         />
 
         {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
@@ -858,6 +925,7 @@ function UploadCard({
   busy,
   setBusy,
   onDone,
+  onRecalculated,
 }: {
   weekNumber: number
   weekEndDate: string
@@ -865,6 +933,12 @@ function UploadCard({
   busy: boolean
   setBusy: (b: boolean) => void
   onDone: (message: string | null, ok?: boolean) => void
+  /** ⚠️ **THE UPLOAD IS WHAT CREATES AND CALCULATES THE WEEK**, so it is the
+   *  one write whose recompute the header most needs to report — and the
+   *  first version of this change wired every OTHER write and missed this
+   *  one. The walk caught it: after a real upload, `week-recalc-done` never
+   *  appeared. Nothing in vitest could have, because no unit test uploads. */
+  onRecalculated: (r: Recalculated | null) => void
 }) {
   const hours = useRef<HTMLInputElement>(null)
   const punch = useRef<HTMLInputElement>(null)
@@ -951,6 +1025,9 @@ function UploadCard({
                       + `${pf.findings.map((f) => f.raw_name).join(", ")}.`
                     : ` ${pf.punches_stored} punches loaded for `
                       + `${pf.people_matched} people.`
+                // ⚠️ Reported before the sentence, so the header says what
+                // the figures did regardless of how the upload is worded.
+                onRecalculated(r.recalculated ?? null)
                 onDone(
                   blocking
                     ? blocking.message
@@ -1006,6 +1083,7 @@ function FindingCard({
   onAnswered,
   onError,
   openTimecard,
+  withRecalc,
 }: {
   finding: WeekFinding
   outcomes: Record<string, string>
@@ -1014,6 +1092,11 @@ function FindingCard({
   onAnswered: () => Promise<void> | void
   onError: (m: string | null) => void
   openTimecard: (empId: string) => void
+  /** ⚠️ **THREADED, NOT RE-IMPLEMENTED.** The recompute's outcome belongs on
+   *  the week's header, which this card does not own. Giving the card its own
+   *  copy of that state would put the sentence in two places and let them
+   *  disagree about whether the figures are current. */
+  withRecalc: <T,>(run: () => Promise<T>) => Promise<T>
 }) {
   const answers = ANSWERS[finding.code] ?? GENERIC
   const [correcting, setCorrecting] = useState(false)
@@ -1027,7 +1110,9 @@ function FindingCard({
       }
       if (!a.outcome) return
       try {
-        await postWeekDecision(weekId, finding.key, a.outcome, a.label)
+        const outcome = a.outcome
+        await withRecalc(() =>
+          postWeekDecision(weekId, finding.key, outcome, a.label))
         onError(null)
         await onAnswered()
       } catch (err) {
@@ -1148,12 +1233,12 @@ function FindingCard({
             // is what takes the finding off the list. Recorded as `corrected`
             // so the week reads back as "hours were corrected", not "settled".
             try {
-              await postWeekDecision(
+              await withRecalc(() => postWeekDecision(
                 weekId,
                 finding.key,
                 outcomes.corrected ? "corrected" : "settled",
                 "hours entered by hand",
-              )
+              ))
             } catch {
               onError(
                 "The hours were saved but the finding was not marked answered.",
@@ -1416,7 +1501,7 @@ function ApproveSection({
   setBusy,
   onError,
   onApproved,
-  openPane,
+  navigate,
 }: {
   focus: WeekFocus
   dues: UnionDuesPane | null
@@ -1426,9 +1511,10 @@ function ApproveSection({
   setBusy: (b: boolean) => void
   onError: (m: string | null) => void
   onApproved: () => Promise<void> | void
-  /** ⚠️ Passed in, not re-derived: the pane stack lives at the Focus, so a
-   *  section that opened its own would stack outside it. */
-  openPane: (spec: PayrollPaneSpec) => void
+  /** ⚠️ Passed in rather than taken from the hook here: the Focus owns
+   *  navigation, and a section that routed on its own would be a second
+   *  place deciding where a person opens. */
+  navigate: (to: string) => void
 }) {
   const approved = focus.status === "approved"
   // ⚠️ **"THE WORKBOOK" IS PRE-SELECTED, AND THAT IS NOT THE SAME AS STORED.**
@@ -1533,19 +1619,15 @@ function ApproveSection({
                       type="button"
                       data-testid={`no-dues-${n.emp_id}`}
                       className="text-content-base underline decoration-border-base underline-offset-2 hover:text-content-strong"
+                      /* ⚠️ **LINKS TO THE PERSON, DOES NOT OWN THE CONTROL.**
+                         James, 2026-12-19. This used to open a pane carrying
+                         the union control, which made the week's dues list one
+                         of two places that set membership — and the only one
+                         that worked, since the other needed the person to have
+                         hours. One surface owns a person now; the week points
+                         at it. */
                       onClick={() =>
-                        openPane({
-                          key: `union-${n.employee_id}`,
-                          title: n.person,
-                          subtitle: `${n.emp_id} · owes no dues this week`,
-                          body: (
-                            <UnionMembershipPaneBody
-                              employeeId={n.employee_id}
-                              readOnly={readOnly}
-                              why={n.why}
-                            />
-                          ),
-                        })
+                        navigate(`/payroll/people/${encodeURIComponent(n.employee_id)}`)
                       }
                     >
                       {n.person}
