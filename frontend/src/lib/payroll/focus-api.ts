@@ -114,6 +114,18 @@ export interface WeekFocus {
    *  vanish the moment its finding stopped firing — taking the answer with it. */
   questions: HoursQuestion[]
   findings: WeekFinding[]
+  /**
+   * Missing-member questions held back because the person has not been paid
+   * for `weeks` as of the WEEK'S END. `null` when nobody was held back, so
+   * the screen renders no line rather than "0 people not asked about".
+   */
+  long_unpaid?: {
+    held_back: number
+    weeks: number
+    cutoff: string
+    newest_last_paid: string
+    file_numbers: string[]
+  } | null
   week_id: string
   week_number: number
   week_end_date: string

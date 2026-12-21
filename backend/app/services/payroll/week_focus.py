@@ -22,10 +22,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.payroll_report import (
+    PayrollCheck,
     PayrollHourCorrection,
     PayrollHoursLine,
     PayrollPunch,
@@ -35,7 +36,7 @@ from app.models.payroll_report import (
     PayrollWeekLine,
 )
 from app.services.payroll import service as payroll_service
-from app.services.payroll.validation import reconcile_roster
+from app.services.payroll.validation import quiet_long_unpaid, reconcile_roster
 
 logger = logging.getLogger(__name__)
 
@@ -651,6 +652,37 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         }
         flags.extend(reconcile_roster(with_lines, configured))
 
+        # ⚠️ **SIX QUESTIONS NOBODY CAN ANSWER COST THE ONE THAT MATTERS.**
+        # The rule behind `configured_member_missing_from_export` is
+        # `is_union_member AND active`, and on production all 30 roster rows
+        # carry `payroll_status = NULL` — so six people not paid since spring
+        # were all still "active" and each produced a question asking why an
+        # active member was missing from a week they had no business being in.
+        # A list somebody learns to skip is how Stevenson went unpaid.
+        #
+        # ⚠️ **HELD BACK, COUNTED, AND SAID OUT LOUD** — never silently
+        # dropped. The summary rides in the payload so the screen states what
+        # it is not asking about.
+        #
+        # ⚠️ **AS OF THE WEEK'S END, NEVER `date.today()`.** James,
+        # 2026-12-21: *"a week should always show the same questions, whenever
+        # someone opens it."* Measured on week 44 this quiets five and leaves
+        # Klock — last paid four weeks before that week closed — still asked,
+        # which is correct for that week and is the whole reason the rule
+        # reads the week rather than the calendar.
+        last_paid_by_file_number = dict(
+            db.execute(
+                select(PayrollCheck.emp_id, func.max(PayrollCheck.check_date))
+                .where(PayrollCheck.tenant_id == week.tenant_id)
+                .group_by(PayrollCheck.emp_id)
+            ).all()
+        )
+        flags, long_unpaid = quiet_long_unpaid(
+            flags,
+            last_paid=last_paid_by_file_number,
+            as_of=week.week_end_date,
+        )
+
         # ⚠️ **THE CLOCK-TIME QUESTIONS, TURNED ON 2026-11-23.** `punch_findings`
         # has had all four since Payroll 3 — unpaired punches, early clock-ins,
         # clustered early departures and the Saturday rule — and **nothing had
@@ -805,6 +837,10 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             for c in corrections
         ],
         "findings": findings,
+        # ⚠️ `None` when nobody was held back, so the screen renders NO line
+        # rather than "0 people not asked about" — a sentence somebody must
+        # read before ignoring it, every week.
+        "long_unpaid": long_unpaid,
         # ⚠️ **THE ANSWERS, KEYED BY FINDING, SO THE CARD CAN FIND ITS OWN.**
         # Not merged INTO each finding: findings are recomputed live on every
         # open and a question outlives the recompute — a question about a

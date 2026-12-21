@@ -2117,3 +2117,59 @@ describe("what the Focus says while the figures are being worked out", () => {
     expect(screen.queryByTestId("week-recalc-skipped")).toBeNull()
   })
 })
+
+/**
+ * ⚠️ **THE LINE THAT REPLACES SIX QUESTIONS NOBODY CAN ANSWER.** Production,
+ * 2026-12-21: Johnson, Mclaurin, Reeves, Pille and Baran are all
+ * `is_union_member AND active` with `payroll_status = NULL` and no cheque
+ * since spring. Each produced a question asking why an active member was
+ * missing from a week they had no business being in. A list somebody learns
+ * to skip is how Stevenson went unpaid.
+ */
+describe("what the Focus says about people it is NOT asking about", () => {
+  it("says how many, and how long, in plain words", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      long_unpaid: {
+        held_back: 5, weeks: 8, cutoff: "2026-09-05",
+        newest_last_paid: "2026-06-25",
+        file_numbers: ["10", "33", "34", "5", "8"],
+      },
+    })
+    renderCore()
+    const note = await screen.findByTestId("long-unpaid-note")
+    expect(note).toHaveTextContent(
+      "5 people on the roster have not been paid since Jun 25, 2026 — not asked about.")
+  })
+
+  it("reads 'person' and 'has' for one", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      long_unpaid: {
+        held_back: 1, weeks: 8, cutoff: "2026-09-05",
+        newest_last_paid: "2026-01-29", file_numbers: ["10"],
+      },
+    })
+    renderCore()
+    expect(await screen.findByTestId("long-unpaid-note")).toHaveTextContent(
+      "1 person on the roster has not been paid since Jan 29, 2026 — not asked about.")
+  })
+
+  it("⚠️ renders NOTHING when nobody was held back", async () => {
+    // "0 people not asked about" is a sentence somebody must read before
+    // ignoring it, every week. Absence is the right rendering of absence.
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, long_unpaid: null })
+    renderCore()
+    await screen.findByTestId("findings")
+    expect(screen.queryByTestId("long-unpaid-note")).toBeNull()
+  })
+
+  it("renders nothing when the server does not send the field at all", async () => {
+    // ⚠️ An older server, or a cached payload mid-deploy. `undefined` must
+    // read as "nobody", never as a crash on the findings section.
+    api.getWeekFocus.mockResolvedValue(FOCUS)
+    renderCore()
+    await screen.findByTestId("findings")
+    expect(screen.queryByTestId("long-unpaid-note")).toBeNull()
+  })
+})

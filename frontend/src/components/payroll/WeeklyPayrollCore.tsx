@@ -25,6 +25,7 @@ import {
   failureText,
   gotNoReply,
 } from "@/lib/payroll/failure"
+import { readableDate } from "@/lib/payroll/figures"
 import { listRegisterImports } from "@/lib/payroll/setup-api"
 import {
   getHoursQuestions as getHoursQuestionsSettings,
@@ -690,6 +691,27 @@ export function WeeklyPayrollCore({
 
         {/* ── 2. what Opas flagged, one at a time ─────────────────────── */}
         <section aria-label="What Opas flagged" data-testid="findings">
+          {/* ⚠️ **ONE LINE INSTEAD OF SIX QUESTIONS NOBODY CAN ANSWER.** The
+              rule behind the missing-member finding is `is_union_member AND
+              active`, and every production roster row has `payroll_status =
+              NULL` — so six people not paid since spring each produced a
+              question about why an active member was missing from a week they
+              had no business being in. A list somebody learns to skip is how
+              Stevenson went unpaid.
+
+              ⚠️ Said, never silently dropped: the count and the date are both
+              here, so what is NOT being asked is on the screen. */}
+          {focus.long_unpaid ? (
+            <p className="mb-2 text-caption text-content-muted"
+               data-testid="long-unpaid-note">
+              {focus.long_unpaid.held_back}{" "}
+              {focus.long_unpaid.held_back === 1 ? "person" : "people"} on the
+              roster {focus.long_unpaid.held_back === 1 ? "has" : "have"} not
+              been paid since{" "}
+              {readableDate(focus.long_unpaid.newest_last_paid)} — not asked
+              about.
+            </p>
+          ) : null}
           <SectionHead
             title="What Opas flagged"
             right={

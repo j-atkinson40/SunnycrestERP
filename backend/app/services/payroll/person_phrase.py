@@ -42,12 +42,19 @@ def _normalise(text: str) -> str:
 def _clean_name(name: str) -> str:
     """A stored name, comparable.
 
-    ⚠️ **THE DOUBLED COMMA IS STRIPPED HERE TOO, AND DELIBERATELY SO.** Every
-    stored name on production carries one — `'Mclaurin,, Karl'` — because the
-    register parser wrote it that way. That is a real defect with its own fix
-    and migration (PR 2); until it lands, a search that could not match
-    `Mclaurin` would make this entrance useless on exactly the data it exists
-    for. Collapsing runs of commas costs nothing once the data is clean.
+    ⚠️ **THE DOUBLED COMMA IS STRIPPED HERE TOO, AND IT STAYS NOW THAT THE
+    DATA IS CLEAN.** Every stored name on production carried one —
+    `'Mclaurin,, Karl'` — because the register parser appended a second comma
+    to a surname that already ended in one. That is fixed at the source, and
+    `r252` repaired the rows written before the fix.
+
+    ⚠️ This cleaning is now DEFENCE, not a crutch, and the distinction is
+    worth stating rather than leaving for someone to infer from a green test:
+    a register imported by a tenant who has not yet taken `r252`, or a name
+    arriving from a source nobody has audited, can still carry a run of
+    commas. It costs nothing on clean data and the entrance stays usable on
+    dirty data. The fixtures in `test_payroll_person_phrase.py` deliberately
+    keep the doubled form for exactly that reason.
     """
     return _normalise(re.sub(r",\s*,+", ",", name or "").replace(",", " "))
 

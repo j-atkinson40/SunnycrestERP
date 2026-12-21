@@ -767,3 +767,78 @@ def test_the_correction_bound_matches_the_database_constraint():
     assert int(m.group(1)) == int(m.group(2)) == int(_MAX_CORRECTION_HOURS), (
         f"edge bound {_MAX_CORRECTION_HOURS} != constraint {m.groups()}"
     )
+
+
+def test_a_member_long_gone_is_held_back_and_the_focus_says_so(
+        client, seeded, switch_on):
+    """⚠️ **THE QUIET LINE, THROUGH THE PAYLOAD A PERSON ACTUALLY READS.**
+
+    Six people on production — Johnson, Mclaurin, Reeves, Pille, Baran, Klock
+    — are `is_union_member AND active` with `payroll_status = NULL` and no
+    hours for months, so each produced a question asking why an active member
+    was missing from a week they had no business being in. Six questions
+    nobody can answer train somebody to skip the list, which costs the one
+    question that matters: Stevenson, who went unpaid because nobody looked.
+
+    ⚠️ **TWO MEMBERS, ONE LONG GONE AND ONE RECENT, SO THE TEST CAN FAIL.** A
+    fixture with only the long-gone one would pass against a filter that
+    quiets everything.
+    """
+    from datetime import timedelta
+
+    from app.database import SessionLocal
+    from app.models.payroll_report import PayrollCheck, PayrollReportEmployee
+
+    db = SessionLocal()
+    made: list = []
+    try:
+        week_end = db.execute(text(
+            "SELECT week_end_date FROM payroll_weeks WHERE id=:w"
+        ), {"w": seeded["week_id"]}).scalar()
+
+        for fn, name, last_paid in (
+            # Last paid a year before the week — long gone.
+            ("9405", "Gone, Long", week_end - timedelta(weeks=52)),
+            # Last paid three weeks before the week — still worth asking about.
+            ("9406", "Recent, Enough", week_end - timedelta(weeks=3)),
+        ):
+            emp = PayrollReportEmployee(
+                id=str(uuid.uuid4()), tenant_id=TESTCO_ID,
+                payentry_file_number=fn, display_name=name, dept="PRECAST",
+                is_union_member=True, active=True, initiation_fee_due=False)
+            db.add(emp)
+            made.append(emp.id)
+            chk = PayrollCheck(
+                id=str(uuid.uuid4()), tenant_id=TESTCO_ID, emp_id=fn,
+                person=name, check_number=f"Q-{fn}", check_date=last_paid,
+                source_page=1)
+            db.add(chk)
+            made.append(chk.id)
+        db.commit()
+
+        r = client.get(f"{BASE}/weeks/{seeded['week_id']}/focus",
+                       headers=H(seeded["tokens"]["view"]))
+        assert r.status_code == 200, r.text[:300]
+        body = r.json()
+        asked = {f["file_number"] for f in body["findings"]
+                 if f["code"] == "configured_member_missing_from_export"}
+
+        # The recent one is still a question; the long-gone one is not.
+        assert "9406" in asked, f"a recently-paid member was quieted: {asked}"
+        assert "9405" not in asked, f"a member gone a year was still asked: {asked}"
+
+        # ⚠️ And the holding-back is STATED, not silent.
+        summary = body["long_unpaid"]
+        assert summary is not None, "people were held back and nothing said so"
+        assert "9405" in summary["file_numbers"]
+        assert "9406" not in summary["file_numbers"]
+        assert summary["held_back"] >= 1
+        assert summary["weeks"] == 8
+        # A real date, not a season word — checkable against the register.
+        assert summary["newest_last_paid"] <= str(week_end)
+    finally:
+        for table in ("payroll_checks", "payroll_report_employees"):
+            db.execute(text(f"DELETE FROM {table} WHERE id = ANY(:i)"),  # noqa: S608
+                       {"i": made})
+        db.commit()
+        db.close()

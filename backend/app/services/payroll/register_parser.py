@@ -516,6 +516,25 @@ def _person_from_rows(rows: list[list[dict]]) -> tuple[str, str, Decimal | None]
     # Rendered "Surname, Given M" so the two halves stay distinguishable.
     surname = name_rows[0] if name_rows else ""
     given = " ".join(name_rows[1:]).strip()
+
+    # ⚠️ **THE SURNAME ROW ALREADY ENDS IN A COMMA, AND THE JOIN ADDED A
+    # SECOND.** Measured on production 2026-12-19: ALL 30 roster rows read
+    # `Baran,, Riley T`, `Mclaurin,, Karl`, `Staring, Sr.,, Jeffrey S`. The
+    # register prints the comma as part of the surname line, so
+    # `f"{surname}, {given}"` produced `Baran,` + `, ` + `Riley T`.
+    #
+    # ⚠️ `.strip(",")` BELOW DID NOT CATCH IT AND LOOKED LIKE IT WOULD. It
+    # strips the ENDS of the finished string; the doubled pair is in the
+    # middle. A guard that appears to cover the case is worse than none,
+    # because it stops anyone looking — so the trailing comma is removed from
+    # the SURNAME, before the join, where the duplication is created.
+    #
+    # ⚠️ Only the TRAILING comma, and only on the surname. `Staring, Sr.,`
+    # carries a real internal comma before its suffix; collapsing every comma
+    # would render it `Staring Sr., Jeffrey S` and lose the suffix's own
+    # punctuation.
+    surname = surname.rstrip().rstrip(",").rstrip()
+
     person = f"{surname}, {given}" if surname and given else (surname or given)
     return person.strip().strip(","), emp_id, base_rate
 
