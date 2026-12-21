@@ -1539,6 +1539,43 @@ export interface Person extends PersonRow {
   ot_rate: string | null
 }
 
+/** Somebody the register has paid who is on no roster row. */
+export interface RegisterCandidate {
+  emp_id: string
+  display_name: string
+  checks: number
+  first_paid: string
+  last_paid: string
+  /** ⚠️ "the register shows dues", NOT "is a member". Absence proves nothing. */
+  register_shows_union_dues: boolean
+}
+
+/** Who the register has paid that the people list has no row for. */
+export async function listMissingFromRoster(): Promise<RegisterCandidate[]> {
+  const r = await apiClient.get<{ people: RegisterCandidate[] }>(
+    `${BASE}/people/missing-from-roster`)
+  return r.data.people
+}
+
+/**
+ * Create one roster row from the register.
+ *
+ * ⚠️ No body, so no form content type is needed — and that is stated rather
+ * than left to be inferred, because six writers on this module shipped without
+ * one and `form-encoded-writes.test.ts` exists to catch the seventh.
+ */
+export async function addPersonFromRegister(empId: string): Promise<{
+  employee_id: string
+  emp_id: string
+  display_name: string
+  is_union_member: boolean | null
+  recalculated?: { weeks: number; recalculated: number; problems: string[] }
+}> {
+  const r = await apiClient.post(
+    `${BASE}/people/from-register/${encodeURIComponent(empId)}`)
+  return r.data
+}
+
 export async function listPeople() {
   const r = await apiClient.get<{ people: PersonRow[] }>(`${BASE}/people`)
   return r.data.people

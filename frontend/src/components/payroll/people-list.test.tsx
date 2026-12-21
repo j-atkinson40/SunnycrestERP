@@ -13,6 +13,7 @@
  * would have said thirty people were at work.
  */
 import { render, screen, waitFor } from "@testing-library/react"
+import userEvent from "@testing-library/user-event"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 /** ⚠️ **DECLARED INSIDE THE FACTORY, NOT ABOVE IT.** `vi.mock` is hoisted to
@@ -22,6 +23,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
  *  way to share the handles. */
 const api = vi.hoisted(() => ({
   listPeople: vi.fn(),
+  listMissingFromRoster: vi.fn(),
+  addPersonFromRegister: vi.fn(),
   getPerson: vi.fn(),
   getEmployeeStatus: vi.fn(),
   setEmployeeStatus: vi.fn(),
@@ -46,6 +49,9 @@ const TODAY = new Date("2026-12-19T00:00:00")
 
 beforeEach(() => {
   vi.clearAllMocks()
+  // ⚠️ Default to nobody missing, so the EXISTING tests describe the ordinary
+  // roster rather than silently acquiring a new section.
+  api.listMissingFromRoster.mockResolvedValue([])
   api.getEmployeeStatus.mockResolvedValue(
     { status: null, since: null, history: [] })
   api.getUnionMembership.mockResolvedValue(
@@ -254,5 +260,107 @@ describe("the person pane", () => {
     await waitFor(() =>
       expect(screen.queryByTestId("employee-status-change")).toBeNull())
     expect(screen.queryByTestId("union-membership-change")).toBeNull()
+  })
+})
+
+
+/**
+ * ⚠️ **THE ENTRANCE, NOT THE MECHANISM.** `#38 Leopardi` had six checks and no
+ * roster row on production for six days. Two things could have created her and
+ * neither could be reached — one behind a 111-second full reconcile that had
+ * last run four weeks before her first check, the other with no caller at all
+ * and scoped to a week she has no hours on.
+ */
+describe("people the register has paid who are on no roster", () => {
+  const LEO = {
+    emp_id: "38", display_name: "Leopardi,, Mariesa E", checks: 6,
+    first_paid: "2026-11-12", last_paid: "2026-12-10",
+    register_shows_union_dues: true,
+  }
+
+  it("names them, with what the register knows", async () => {
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([LEO])
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    const box = await screen.findByTestId("missing-from-register")
+    expect(box).toHaveTextContent("Leopardi,, Mariesa E · #38")
+    expect(box).toHaveTextContent("6 checks")
+    expect(box).toHaveTextContent("last paid Dec 10, 2026")
+    // ⚠️ The wording is load-bearing: a dues line proves membership, its
+    // absence proves nothing, so this must not read "is a union member".
+    expect(box).toHaveTextContent("the register shows union dues")
+    expect(box).not.toHaveTextContent(/is a union member/i)
+  })
+
+  it("says why it matters, in the words a person needs", async () => {
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([LEO])
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    expect(await screen.findByTestId("missing-from-register"))
+      .toHaveTextContent("they cannot be opened, and nothing can be recorded")
+  })
+
+  it("⚠️ renders NOTHING when there is nobody to add", async () => {
+    // A heading reading "0 people" is a question somebody has to answer
+    // before ignoring it, every time they open the roster.
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([])
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    await screen.findByTestId("people-list")
+    expect(screen.queryByTestId("missing-from-register")).toBeNull()
+  })
+
+  it("renders nothing rather than an error when the check itself fails", async () => {
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockRejectedValue(new Error("nope"))
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    await screen.findByTestId("people-list")
+    expect(screen.queryByTestId("missing-from-register")).toBeNull()
+  })
+
+  it("adds one, and re-reads BOTH lists", async () => {
+    const user = userEvent.setup()
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([LEO])
+    api.addPersonFromRegister.mockResolvedValue({
+      employee_id: "emp-38", emp_id: "38",
+      display_name: "Leopardi,, Mariesa E", is_union_member: true,
+    })
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    await screen.findByTestId("missing-from-register")
+    await user.click(screen.getByTestId("add-from-register-38"))
+    await waitFor(() =>
+      expect(api.addPersonFromRegister).toHaveBeenCalledWith("38"))
+    // ⚠️ BOTH, and the roster one is the point: adding somebody who is not on
+    // the list is only finished when they are ON the list.
+    await waitFor(() =>
+      expect(api.listMissingFromRoster).toHaveBeenCalledTimes(2))
+    await waitFor(() => expect(api.listPeople).toHaveBeenCalledTimes(2))
+  })
+
+  it("⚠️ shows the SERVER's words when the add is refused", async () => {
+    const user = userEvent.setup()
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([LEO])
+    api.addPersonFromRegister.mockRejectedValue({
+      response: { data: { detail: "#38 is already on the roster." } },
+    })
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    await screen.findByTestId("missing-from-register")
+    await user.click(screen.getByTestId("add-from-register-38"))
+    expect(await screen.findByTestId("add-from-register-failed"))
+      .toHaveTextContent("#38 is already on the roster.")
+  })
+
+  it("falls back to its own sentence when the server said nothing", async () => {
+    const user = userEvent.setup()
+    api.listPeople.mockResolvedValue([row()])
+    api.listMissingFromRoster.mockResolvedValue([LEO])
+    api.addPersonFromRegister.mockRejectedValue(new Error("network"))
+    render(<PeopleList onOpen={() => {}} today={TODAY} />)
+    await screen.findByTestId("missing-from-register")
+    await user.click(screen.getByTestId("add-from-register-38"))
+    expect(await screen.findByTestId("add-from-register-failed"))
+      .toHaveTextContent("could not be added just now")
   })
 })

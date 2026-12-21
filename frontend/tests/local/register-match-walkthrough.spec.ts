@@ -214,6 +214,20 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     await page.getByTestId("register-upload").click()
     await page.getByTestId("register-upload-yes").click()
 
+    // ⚠️ **THE TEST BUDGET, RAISED BECAUSE 58.6s OF 60s IS NOT A MARGIN.**
+    // The suite-wide budget in `playwright.local.config.ts` is 60 s. This step
+    // parses a YEAR of register checks and was measured at 58.6 s on an idle
+    // machine — 1.4 s of headroom, so any noise tips it. It did: on 2026-12-21
+    // it went red at exactly 60 s because a backend gate was running alongside
+    // and competed for the CPU and the database, which reads as a product
+    // failure and is not one.
+    //
+    // ⚠️ Raised HERE rather than in the config, because the config's 60 s is a
+    // ceiling on a HANG for every other walk and should stay tight. This one
+    // step is legitimately slow, and the assertion below already allows 300 s
+    // — it was the test budget killing it first, so the two were in conflict.
+    test.setTimeout(360_000)
+
     const result = page.getByTestId("register-result")
     // A year of checks. The parse is the slow part, not the page.
     await expect(result).toBeVisible({ timeout: 300_000 })
