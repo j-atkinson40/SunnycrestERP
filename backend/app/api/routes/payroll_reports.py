@@ -78,6 +78,7 @@ from app.services.payroll.hours_import import (
 )
 from app.services.payroll.hours_parser import HoursParseError
 from app.services.payroll.register_import import import_register
+from app.services.payroll import from_register
 from app.services.payroll.register_people import apply_fills, reconcile
 from app.services.payroll import r115 as r115_service
 from app.services.payroll import r115_form
@@ -1824,6 +1825,82 @@ def list_people(
     needs recording are precisely the ones with no hours.
     """
     return {"people": people.listing(db, tenant_id=current_user.company_id)}
+
+
+@router.get("/people/missing-from-roster")
+def people_missing_from_roster(
+    current_user: User = Depends(require_permission(PAYROLL_READ)),
+    db: Session = Depends(get_db),
+):
+    """Who the register has paid that the people list has no row for.
+
+    ⚠️ **DECLARED BEFORE `/people/{employee_id}`**, or the parameterised route
+    swallows it and `employee_id` arrives as the literal string
+    "missing-from-roster".
+
+    ⚠️ **CHEAP ON PURPOSE.** This is what tells somebody whether the Add
+    control is worth pressing, and the only existing entrance —
+    `/payroll/setup` card 3 — costs 111 s because it derives every fact for
+    every employee. `register_people_status` records the rule this follows:
+    *"A check that costs what the thing it checks cost is not a check."*
+    """
+    found = from_register.missing_from_roster(db, tenant_id=current_user.company_id)
+    return {"people": [c.as_dict() for c in found]}
+
+
+@router.post("/people/from-register/{emp_id}", status_code=201)
+def add_person_from_register(
+    emp_id: str,
+    current_user: User = Depends(require_permission(PAYROLL_WRITE)),
+    db: Session = Depends(get_db),
+):
+    """Create one roster row from the register, for somebody who has none.
+
+    ⚠️ **`payroll.approve`, MATCHING THE PANE'S OTHER TWO WRITES, NOT
+    `require_admin` LIKE THE FULL RECONCILE.** The reconcile is admin-only
+    because it rewrites every fact about every employee. This creates ONE row
+    that does not exist and overwrites nothing, which is the same kind of act
+    as recording that somebody left — and Susan is the person who knows.
+
+    ⚠️ **RECALCULATES, BECAUSE A NEW MEMBER CHANGES WHAT EVERY OPEN WEEK
+    OWES.** Same transaction, same reporting as every other roster write.
+    """
+    company = db.query(Company).filter(Company.id == current_user.company_id).first()
+    assert_payroll_data_enabled(company)
+
+    _rules_by_date: dict[date, object] = {}
+
+    def rules_for_date(when: date):
+        # ⚠️ Per check date and refusing rather than falling back — the same
+        # contract the full reconcile uses. A register spans a year and the
+        # rulebook is effective-dated.
+        if when not in _rules_by_date:
+            row = payroll_service.resolve_rule_set(db, current_user.company_id, when)
+            _rules_by_date[when] = payroll_service.rules_from_row(row)
+        return _rules_by_date[when]
+
+    try:
+        made = from_register.add_one(
+            db, tenant_id=current_user.company_id, emp_id=emp_id,
+            rules_for_date=rules_for_date)
+    except from_register.AlreadyOnTheRoster as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except from_register.NotInTheRegister as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except payroll_service.PayrollError as exc:
+        # The tenant has no rulebook covering this person's checks. A stated
+        # refusal, not a fault — 409, as the reconcile route returns.
+        raise HTTPException(409, str(exc)) from exc
+
+    audit_service.log_action(
+        db, current_user.company_id, "payroll_person_added_from_register",
+        "payroll_report_employee", made["employee_id"], user_id=current_user.id,
+        changes={"emp_id": emp_id, "display_name": made["display_name"],
+                 "is_union_member": made["is_union_member"]})
+    recalc = autocalculate.recalculate_open_weeks(
+        db, tenant_id=current_user.company_id)
+    db.commit()
+    return {**made, "recalculated": autocalculate.summarise(recalc)}
 
 
 @router.get("/people/{employee_id}")

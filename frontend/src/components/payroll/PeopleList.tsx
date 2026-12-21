@@ -11,10 +11,16 @@
  * carry `payroll_status = NULL` and `active = true`, so a column headed
  * "active" would have read as thirty people at work — six of whom left.
  */
-import { useEffect, useMemo, useState } from "react"
+import { useCallback, useEffect, useMemo, useState } from "react"
 
 import { readableDate } from "@/lib/payroll/figures"
-import { listPeople, type PersonRow } from "@/lib/payroll/focus-api"
+import {
+  addPersonFromRegister,
+  listMissingFromRoster,
+  listPeople,
+  type PersonRow,
+  type RegisterCandidate,
+} from "@/lib/payroll/focus-api"
 
 /** Plain words for a stored status. ⚠️ `null` is not "active". */
 export function statusLabel(p: PersonRow): string {
@@ -33,6 +39,106 @@ export function weeksSincePaid(lastPaid: string | null,
   if (Number.isNaN(then.getTime())) return null
   return Math.floor((today.getTime() - then.getTime()) / (7 * 86_400_000))
 }
+
+/**
+ * Somebody the register has paid who is on no roster row, and the one control
+ * that fixes it.
+ *
+ * ⚠️ **THE MECHANISM EXISTED TWICE AND HAD NO ENTRANCE.** `#38 Leopardi` had
+ * six checks and no roster row on production for six days — in no people
+ * list, resolving to nothing in Opas, no pane to open. `apply_fills` would
+ * have created her, behind a full reconcile that costs 111 seconds and had
+ * last run four weeks before her first check; `new_person.admit` would have
+ * too, with no caller anywhere and scoped to a week she has no hours on.
+ *
+ * So this is an entrance, not a mechanism — the same shape as the calculate
+ * button nobody could press.
+ */
+function MissingFromRegister({ onAdded }: { onAdded: () => void }) {
+  const [rows, setRows] = useState<RegisterCandidate[] | null | false>(null)
+  const [busy, setBusy] = useState<string | null>(null)
+  const [failed, setFailed] = useState<string | null>(null)
+
+  const load = useCallback(() => {
+    listMissingFromRoster()
+      .then(setRows)
+      .catch(() => setRows(false))
+  }, [])
+  useEffect(() => { load() }, [load])
+
+  // ⚠️ Nothing is rendered when there is nobody to add. A heading reading
+  // "0 people" is a question a person has to answer before ignoring it.
+  if (rows === null || rows === false || rows.length === 0) return null
+
+  async function add(c: RegisterCandidate) {
+    setBusy(c.emp_id)
+    setFailed(null)
+    try {
+      await addPersonFromRegister(c.emp_id)
+      load()
+      onAdded()
+    } catch (err) {
+      const said = (err as { response?: { data?: { detail?: string } } })
+        ?.response?.data?.detail
+      // The server's words beat any sentence written here.
+      setFailed(said ?? "They could not be added just now.")
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="mb-6 rounded-base border border-border-subtle
+                        bg-surface-elevated p-4"
+             data-testid="missing-from-register">
+      <h2 className="text-body-sm font-medium text-content-strong">
+        In the register, not on this list
+      </h2>
+      <p className="mt-1 text-caption text-content-muted">
+        {rows.length === 1
+          ? "One person has been paid and has no record here."
+          : `${rows.length} people have been paid and have no record here.`}{" "}
+        Until they do, they cannot be opened, and nothing can be recorded
+        against them.
+      </p>
+      <ul className="mt-3 space-y-2">
+        {rows.map((c) => (
+          <li key={c.emp_id}
+              className="flex flex-wrap items-baseline justify-between gap-2">
+            <span className="text-body-sm text-content-base">
+              {c.display_name} · #{c.emp_id}
+              <span className="ml-2 text-caption text-content-muted">
+                {c.checks} {c.checks === 1 ? "check" : "checks"} ·
+                {" "}last paid {readableDate(c.last_paid)}
+                {/* ⚠️ "shows dues", not "is a member". A dues line PROVES
+                    membership; its absence disproves nothing. */}
+                {c.register_shows_union_dues
+                  ? " · the register shows union dues"
+                  : ""}
+              </span>
+            </span>
+            <button
+              type="button"
+              data-testid={`add-from-register-${c.emp_id}`}
+              disabled={busy !== null}
+              className="rounded-base border border-border-base px-2 py-1
+                         text-caption text-content-strong
+                         hover:border-border-strong disabled:opacity-50"
+              onClick={() => void add(c)}
+            >
+              {busy === c.emp_id ? "Adding…" : "Add from the register"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {failed ? (
+        <p className="mt-2 text-caption text-status-error"
+           data-testid="add-from-register-failed">{failed}</p>
+      ) : null}
+    </section>
+  )
+}
+
 
 export function PeopleList({
   onOpen,
@@ -70,6 +176,10 @@ export function PeopleList({
 
   return (
     <div data-testid="people-list">
+      {/* ⚠️ ABOVE the roster, because it is the reason the roster is wrong. */}
+      <MissingFromRegister onAdded={() => {
+        listPeople().then(setPeople).catch(() => {})
+      }} />
       <p className="pb-2 text-caption text-content-muted">
         {rows.length} on the roster · everyone, not only this week
       </p>

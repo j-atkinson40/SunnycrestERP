@@ -77,6 +77,19 @@ ALLOWED_TABLE_READERS: dict[str, str] = {
         "switch and `payroll.view`. It names no sensitive code and emits no "
         "line-level detail — its rows carry a dues figure, a deduction and a "
         "difference per member, and nothing else from the check.",
+    "app/services/payroll/from_register.py":
+        "reads check lines for ONE purpose: does a Union deduction exist for "
+        "this employee id. The query selects `PayrollCheck.emp_id` and nothing "
+        "else — no amount, no description, no code other than the `Union` "
+        "literal it filters on — so it returns a BOOLEAN PER PERSON and cannot "
+        "surface a line. `ChSup1` and `Garn` are never selected, never "
+        "compared and never reachable through it. Inside the payroll area, "
+        "behind `payroll.view` to read and `payroll.approve` to write, served "
+        "only by `/payroll-reports/people/missing-from-roster` and "
+        "`/people/from-register/...` on the `area:payroll` router. Added "
+        "2026-12-21 with the Add-from-the-register control, whose absence left "
+        "a person the register had paid six times with no roster row, no pane "
+        "and no way to be opened at all.",
     "app/services/payroll/people.py":
         "reads EARNING lines only — `kind == 'earning'` is in the SQL, so no "
         "deduction line of any code is ever selected and `ChSup1`/`Garn` "

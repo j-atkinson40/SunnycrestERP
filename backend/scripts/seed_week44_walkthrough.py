@@ -277,6 +277,44 @@ def main() -> int:
                 _expect_earnings += wage
                 _expect_dues += min(a, b) + c
 
+        # ⚠️ **SOMEBODY THE REGISTER HAS PAID WITH NO ROSTER ROW, ON PURPOSE.**
+        # This is the subject `person-walkthrough` step 6 needs, and it is
+        # seeded HERE rather than in the walk's shell so the fixture cannot go
+        # missing from one caller and not another — the gap that reproduced
+        # itself an hour later the last time a harness was patched where it
+        # happened to be standing.
+        #
+        # Deliberately NOT added to `payroll_report_employees`: the whole
+        # point of the control is to create that row. The seed's own cleanup
+        # deletes every check for this tenant, so re-runs start clean.
+        for i, when in enumerate(check_dates):
+            cid = str(uuid.uuid4())
+            db.add(PayrollCheck(
+                id=cid, tenant_id=TENANT, emp_id="WALK-REG",
+                person="Walkregister, Pat", check_number=f"WALK-REG-{i}",
+                check_date=when, source_page=0))
+            db.add(PayrollCheckLine(
+                id=str(uuid.uuid4()), tenant_id=TENANT, check_id=cid,
+                kind="earning", code="Reg", hours=D("40.00"),
+                amount=D("800.00")))
+            # ⚠️ A Union deduction on the LAST check only — the real shape
+            # #38 Leopardi has on production, where one dues line out of six
+            # checks is what proves membership.
+            if i == len(check_dates) - 1:
+                db.add(PayrollCheckLine(
+                    id=str(uuid.uuid4()), tenant_id=TENANT, check_id=cid,
+                    kind="deduction", code="Union", amount=D("12.40")))
+                # ⚠️ **ONLY THE DUES-BEARING CHECK COUNTS TOWARD LINE 4, AND
+                # THIS FIXTURE IS THE FIRST THAT CAN SHOW IT.** R-115 line 4 is
+                # "sum of dues WAGE", not sum of earnings. Every other seeded
+                # person has dues on EVERY check, so for them the two are the
+                # same number and no fixture could tell them apart. This person
+                # has dues on one check of four — and counting all four put the
+                # seed 2,400 above what the form reports, which is how the rule
+                # surfaced at all.
+                _expect_earnings += D("800.00")
+                _expect_dues += D("12.40")
+
         hours_import = PayrollHoursImport(
             id=str(uuid.uuid4()), tenant_id=TENANT, source_kind="employee_hours",
             file_sha256="0" * 64, filename="walkthrough-employee-hours.pdf",

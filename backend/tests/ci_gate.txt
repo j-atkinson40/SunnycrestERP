@@ -902,6 +902,8 @@ tests/test_calendar_dependent_suites.py
 tests/test_payroll_attachment_retention.py
 tests/test_payroll_autocalculate.py
 tests/test_payroll_people.py
+tests/test_payroll_from_register.py
+tests/test_prod_preflight.py
 
 # The unknown-employee rule (2026-12-07) — a new hire's first week of hours
 # arrives before they have ever been paid, so Payroll 3's "any unknown id
