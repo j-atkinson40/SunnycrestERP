@@ -36,6 +36,7 @@ from app.models.payroll_report import (
     PayrollWeekLine,
 )
 from app.services.payroll import service as payroll_service
+from app.services.payroll import week_files
 from app.services.payroll.validation import quiet_long_unpaid, reconcile_roster
 
 logger = logging.getLogger(__name__)
@@ -601,7 +602,19 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
     #: non-members and $85.70, and nothing on any screen stated the population
     #: it was over. A total whose set can shrink or grow unseen is the §11
     #: missing-denominator shape, and this is the denominator.
+    # ⚠️ **THE WEEK'S OWN FILES, IN THE WEEK'S OWN FOCUS.** Before this, an
+    # imported week had no upload control and the only door was the setup
+    # page, which takes the year REGISTER. On 2026-12-21 a 262-page register
+    # went in there, reported success, and touched week 44 not at all.
+    week_file_block = week_files.files_for_week(db, week)
     no_dues: list[dict] = []
+    # ⚠️ **BOUND BEFORE THE `try`, BECAUSE THE `except` BELOW RECOVERS AND THE
+    # PAYLOAD STILL READS IT.** Assigned only inside the try, an approved week
+    # — where `calculate_week` raises `WeekLocked` — reached the except, built
+    # its findings, and then died on a `NameError` in the return dict. The
+    # Focus rendered NOTHING for every approved week. `no_dues` directly above
+    # had the right shape all along.
+    long_unpaid: dict | None = None
     try:
         recomputed = payroll_service.calculate_week(db, week, persist=False)
         flags = list(recomputed.flags or ())
@@ -837,6 +850,11 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             for c in corrections
         ],
         "findings": findings,
+        # ⚠️ **COMPUTED OUTSIDE THE RECOMPUTE'S `try`, AND THAT IS THE POINT.**
+        # Which files a week was built from is knowable even when the figures
+        # cannot be worked out — and a week whose recompute fails is exactly
+        # when somebody needs to see what went in and replace it.
+        "week_files": week_file_block,
         # ⚠️ `None` when nobody was held back, so the screen renders NO line
         # rather than "0 people not asked about" — a sentence somebody must
         # read before ignoring it, every week.

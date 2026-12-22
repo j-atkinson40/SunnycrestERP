@@ -842,3 +842,65 @@ def test_a_member_long_gone_is_held_back_and_the_focus_says_so(
                        {"i": made})
         db.commit()
         db.close()
+
+
+def test_an_APPROVED_week_still_has_a_focus(client, seeded, switch_on):
+    """⚠️ **THE WHOLE FOCUS 500'd FOR EVERY APPROVED WEEK, AND 26 TESTS SAID
+    IT WAS FINE.**
+
+    `week_focus` wraps its findings recompute in a bare `except Exception`,
+    because a week that cannot be recalculated still has a Focus — its dues
+    and decisions are stored and readable. `calculate_week` raises
+    `WeekLocked` on an approved week, so that handler is the NORMAL path
+    there, not an edge case.
+
+    Two names were assigned only INSIDE the try and read in the return dict,
+    so the recovery succeeded and the payload then died on a `NameError`.
+    Every approved week rendered nothing: three walks went red
+    (`payroll-week44`, `past-week`, `payroll-week-states`) and all three
+    failed at "element(s) not found", which reads as a missing control rather
+    than a 500.
+
+    ⚠️ No unit test opened an approved week through this path — the tests
+    covered the try, never the except. This one drives the recovery branch
+    deliberately.
+    """
+    from app.database import SessionLocal
+
+    db = SessionLocal()
+    try:
+        before = db.execute(text(
+            "SELECT status FROM payroll_weeks WHERE id=:w"
+        ), {"w": seeded["week_id"]}).scalar()
+        db.execute(text("UPDATE payroll_weeks SET status='approved' WHERE id=:w"),
+                   {"w": seeded["week_id"]})
+        db.commit()
+
+        r = client.get(f"{BASE}/weeks/{seeded['week_id']}/focus",
+                       headers=H(seeded["tokens"]["view"]))
+        assert r.status_code == 200, (
+            f"an approved week's Focus did not render: {r.status_code} "
+            f"{r.text[:300]}")
+        body = r.json()
+
+        # The two names that were unbound. Present, and of the right shape.
+        assert "long_unpaid" in body
+        assert "week_files" in body
+        assert body["week_files"] is not None
+        # ⚠️ And an approved week must not be offered a replacement — the
+        # server refuses one at `hours_import._write_week` for the same
+        # reason, so a screen that offered it would be a dead control.
+        assert body["week_files"]["can_replace"] is False
+
+        # The recompute really did fail over — this is the except branch, not
+        # a week that happened to calculate. Without this the test could pass
+        # against a path that never recovers.
+        codes = {f["code"] for f in body["findings"]}
+        assert "findings_unavailable" in codes, (
+            f"the recompute did not fail over, so the recovery branch was "
+            f"never exercised; got {codes}")
+    finally:
+        db.execute(text("UPDATE payroll_weeks SET status=:s WHERE id=:w"),
+                   {"s": before, "w": seeded["week_id"]})
+        db.commit()
+        db.close()

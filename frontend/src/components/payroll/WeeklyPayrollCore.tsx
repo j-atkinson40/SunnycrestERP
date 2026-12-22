@@ -26,6 +26,8 @@ import {
   gotNoReply,
 } from "@/lib/payroll/failure"
 import { readableDate } from "@/lib/payroll/figures"
+
+import { WeekFilesStep } from "./WeekFilesStep"
 import { listRegisterImports } from "@/lib/payroll/setup-api"
 import {
   getHoursQuestions as getHoursQuestionsSettings,
@@ -226,6 +228,8 @@ export function WeeklyPayrollCore({
    */
   const [recalc, setRecalc] = useState<Recalculated | null>(null)
   const [recalculating, setRecalculating] = useState(false)
+  /** §2: somebody asked to replace this week's hours. */
+  const [replacing, setReplacing] = useState(false)
 
   /**
    * ⚠️ **THE QUERY STRING IS A DEPENDENCY, AND LEAVING IT OUT MADE THE WEEK
@@ -669,11 +673,24 @@ export function WeeklyPayrollCore({
           </p>
         ) : null}
 
-        {/* ── 1. no hours yet ─────────────────────────────────────────── */}
-        {/* ⚠️ Shown only when the hours have NOT arrived. A week that is
-            `imported` but has no dues is a different sentence — see
-            `hoursLoaded` above and the rehearsal that found it. */}
-        {!hasHours ? (
+        {/* ── 1. the week's own files ──────────────────────────────────── */}
+        {/* ⚠️ **§2 OF THE FOCUS: THE WEEK'S FILES LIVE IN THE WEEK.** Before
+            this, the upload card appeared ONLY while the week was empty — so
+            an imported week that needed its hours re-read had no door, and
+            the setup page (which takes the year REGISTER) had a wide one. On
+            2026-12-21 a 262-page register went in there, reported success,
+            and changed nothing about week 44. */}
+        <WeekFilesStep
+          focus={focus}
+          readOnly={locked}
+          onReplace={() => setReplacing(true)}
+        />
+
+        {/* ⚠️ The card is shown when there are no hours yet, OR when somebody
+            asked to replace them. `replacing` is reset by `reload()` below,
+            so a completed upload closes it rather than leaving it open over
+            the result it just produced. */}
+        {!hasHours || replacing ? (
           <UploadCard
             onRecalculated={setRecalc}
             weekNumber={focus.week_number}
@@ -683,6 +700,10 @@ export function WeeklyPayrollCore({
             onDone={async (msg, ok) => {
               setError(msg)
               setNoticeOk(Boolean(ok))
+              // ⚠️ Closed on SUCCESS only. A refused upload must leave the
+              // card open over its own error, or the message lands on a
+              // screen with nothing to act on.
+              if (ok) setReplacing(false)
               await reload()
             }}
             setBusy={setBusy}

@@ -2173,3 +2173,55 @@ describe("what the Focus says about people it is NOT asking about", () => {
     expect(screen.queryByTestId("long-unpaid-note")).toBeNull()
   })
 })
+
+/**
+ * ⚠️ **§2 MOUNTED, NOT JUST BUILT.** A component that exists and nothing
+ * renders is the defect this whole rebuild exists to end — the calculate
+ * button, `admit_new_person`, `UnionMembershipPaneBody`. These assert the step
+ * is reachable from the Focus a person actually opens.
+ */
+describe("the week's files, inside the week's Focus", () => {
+  const FILES = {
+    files: {
+      employee_hours: {
+        kind: "employee_hours", filename: "hours.pdf",
+        arrived_at: "2026-12-19T13:13:30Z", rows_parsed: 170,
+        uploaded_by: "Susan Walkthrough", how: "upload", replaced: 0,
+      },
+      punch_location: null,
+    },
+    can_replace: true,
+    missing: [],
+  }
+
+  it("the step is rendered by the Focus", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, week_files: FILES })
+    renderCore()
+    expect(await screen.findByTestId("week-files")).toHaveTextContent("hours.pdf")
+  })
+
+  it("⚠️ an IMPORTED week with hours still offers a way to replace them", async () => {
+    // The gap, exactly: before this the upload card appeared only while the
+    // week was EMPTY, so a week that needed re-reading had no door at all and
+    // the setup page's register card took the wrong file instead.
+    const user = userEvent.setup()
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, week_files: FILES })
+    renderCore()
+    await screen.findByTestId("week-files")
+    // No upload card until asked for — the week has its hours.
+    expect(screen.queryByTestId("upload-card")).toBeNull()
+    await user.click(screen.getByTestId("replace-hours"))
+    expect(await screen.findByTestId("upload-card")).toBeInTheDocument()
+  })
+
+  it("an approved week offers no replacement from inside the Focus", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS, status: "approved",
+      week_files: { ...FILES, can_replace: false },
+    })
+    renderCore()
+    await screen.findByTestId("week-files")
+    expect(screen.queryByTestId("replace-hours")).toBeNull()
+    expect(screen.getByTestId("replace-hours-locked")).toBeInTheDocument()
+  })
+})
