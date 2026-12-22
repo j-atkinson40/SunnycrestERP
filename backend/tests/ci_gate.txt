@@ -908,6 +908,8 @@ tests/test_payroll_register_name_commas.py
 tests/test_migration_r252_commas.py
 tests/test_payroll_quiet_long_unpaid.py
 tests/test_payroll_week_files.py
+tests/test_message_drafts.py
+tests/test_drafts_routes.py
 
 # The unknown-employee rule (2026-12-07) — a new hire's first week of hours
 # arrives before they have ever been paid, so Payroll 3's "any unknown id

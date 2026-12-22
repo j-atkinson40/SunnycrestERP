@@ -193,11 +193,11 @@ the seed. It says so when the finding is already answered.
     "walk": "past-week-walkthrough.spec.ts",
     "what": "Getting back to a PAST payroll week, as the payroll-only user. Measured in production 2026-12-18: typing `payroll` opened the week being processed and nothing else, and `week 44` + Enter did nothing — week 44 had imported hours and open questions and was reachable by no control, no phrase and no URL she had. The Focus had one entrance and it moved every Saturday. Walks the switcher, the URL, Opas by week number and by a date inside the week, the date that lands one week LATER than the brief expected, and an approved week opening for reading while still printing.",
     "verified_on": "2026-12-22",
-    "verified_at_commit": "c62dc8ddce7f7924d5e907e956227d5ba52f250f",
+    "verified_at_commit": "0e35422f8bf6ec3800ad5e826d8d3da4537caba7",
     "fingerprints": {
       "../backend/app/api/routes/opas.py": "96266c509eebb8f2c7f2741f4884fab0e2bb54844ec7d6f0adca422f53553f4b",
       "../backend/app/api/routes/payroll_reports.py": "f0ca487204b8897d52d268bc5aa5053a1cb0c023997a8d1954bf443e6cc74b95",
-      "../backend/app/core/areas.py": "f260292a94c67b6468fdd8c90ba9ed32eff70060135fb8f762c40ac7c18efcda",
+      "../backend/app/core/areas.py": "cee51875d43cfd82ba021bc58f4a5ce004b07b0cef6a1e6185198b76a4cfac3b",
       "../backend/app/services/opas/capabilities.py": "347a226d5009879b7afbb90fd7ae8a224c93c1ec8f06223daf0208c97765e8ed",
       "../backend/app/services/payroll/week_calendar.py": "c72b454df469c44323d623f535afcb6adc375c736a88259e0eec2dc00cd3a9ba",
       "../backend/app/services/payroll/week_index.py": "75441ece69f7b72f4238dc4c0eb364639f0a50c3b948037a4feac9ede36a33b9",
