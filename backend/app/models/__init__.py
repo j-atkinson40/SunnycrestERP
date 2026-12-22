@@ -540,6 +540,8 @@ from app.models.triage import TriageSession, TriageSnooze
 from app.models.briefing import Briefing, BRIEFING_TYPES
 
 __all__ = [
+    "MessageDraft",
+    "MessageDraftAttachment",
     "ACCEPTING_OUTCOMES",
     "OUTCOMES",
     "SOURCES",
@@ -1001,3 +1003,8 @@ __all__ = [
     "OpasDecision",
     "OpasRule",
 ]
+
+from app.models.message_draft import (  # noqa: E402
+    MessageDraft,
+    MessageDraftAttachment,
+)

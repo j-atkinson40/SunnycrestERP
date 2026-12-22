@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends
 from app.api.area_guard import enforce_area_limit
 
 from app.api.routes import (
+    drafts,
     accounting,
     invites,
     accounting_connection,
@@ -856,6 +857,12 @@ v1_router.include_router(
 v1_router.include_router(
     statements.router, prefix="/statements", tags=["Statements", "area:accounting"]
 )
+# ⚠️ **NO `area:` TAG, AND THAT IS NOT AN OVERSIGHT.** Drafts span areas — a
+# payroll report draft is payroll, an invoice reminder is accounting — so the
+# area is decided PER DRAFT by its subject, not by this router. Declared in
+# `COMPOSED_ROUTES` with the exact method+path where that filtering happens.
+# The same position `tasks` takes.
+v1_router.include_router(drafts.router, prefix="/drafts", tags=["Message Drafts"])
 v1_router.include_router(roles.router, prefix="/roles", tags=["Role Management", "area:settings"])
 v1_router.include_router(
     permissions.router, prefix="/permissions", tags=["Permission Management", "area:settings"]

@@ -263,6 +263,11 @@ PLANNED_ROLE_AREAS: dict[str, tuple[str, ...]] = {
 #:
 #: In the order they matter, which is the order they should be built:
 COMPOSED_SURFACES: tuple[tuple[str, str], ...] = (
+    ("drafts",      "Message drafts — composed by any area, sent by a "
+                    "person. A draft's area is the area of its SUBJECT, not "
+                    "of the router: `about_kind` -> area in "
+                    "`services/drafts/subject_areas.py`. The same position "
+                    "`tasks` takes. BUILT — see COMPOSED_ROUTES."),
     ("note",        "The daily note. First thing after sign-in — the payroll "
                     "user's error page IS this surface refusing."),
     # ⚠️ **[SUPERSEDED 2026-11-17 — NOT NEEDED, AND THE ROUTE IS ALREADY
@@ -580,6 +585,40 @@ def strip_mount_prefix(path: str) -> str:
 #: own areas back — not merely that the route returns 200. A 200 full of
 #: somebody else's work is the failure this is most likely to produce.
 COMPOSED_ROUTES: tuple[tuple[str, str, str], ...] = (
+    (
+        "GET", "/drafts",
+        "Message drafts. A draft's area is the area of its SUBJECT, not of "
+        "this router: a payroll report draft is payroll, an invoice reminder "
+        "is accounting. `services/drafts/subject_areas.py` maps `about_kind` "
+        "-> area and the route drops every draft the caller's grants do not "
+        "admit, so a payroll-limited user sees her week's drafts and no "
+        "invoice ones. ⚠️ An UNMAPPED kind is refused — including for the "
+        "unlimited role — because the permissive default is how a new kind "
+        "would become visible to everybody by nobody mapping it. Held by "
+        "`test_drafts_routes.py::test_a_payroll_only_user_sees_ONLY_payroll_"
+        "drafts`, which asserts the ids returned rather than the status code.",
+    ),
+    (
+        "GET", "/drafts/{draft_id}",
+        "As `GET /drafts`. A draft outside the caller's areas is 404, not "
+        "403 — a 403 would confirm it exists to somebody who may not know "
+        "that, which is the position the tenant check above it already takes.",
+    ),
+    (
+        "PATCH", "/drafts/{draft_id}",
+        "As `GET /drafts/{draft_id}`: the same per-subject filter decides "
+        "whether this draft is reachable at all, before anything is changed.",
+    ),
+    (
+        "POST", "/drafts/{draft_id}/send",
+        "As above, and the only path in the platform that sends a held "
+        "message. Refuses a draft already sent or discarded with 409, so a "
+        "second press is never a second email.",
+    ),
+    (
+        "POST", "/drafts/{draft_id}/discard",
+        "As `PATCH /drafts/{draft_id}`.",
+    ),
     (
         "GET", "/note/today",
         "Payroll 5a. The note composes fragments, and each fragment declares "
