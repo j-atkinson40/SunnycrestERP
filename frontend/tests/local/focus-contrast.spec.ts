@@ -233,6 +233,17 @@ const WHO = {
 
 test.describe.configure({ mode: "serial" })
 
+// ⚠️ **THE BUDGET, RAISED BECAUSE 33s OF 60s IS NOT A MARGIN.** The
+// suite-wide ceiling in `playwright.local.config.ts` is 60 s and is a ceiling
+// on a HANG for every other walk — it should stay tight there. Each contrast
+// case signs in, opens a Focus, waits for the network to settle and then
+// measures EVERY text element one by one; measured 2026-12-21, the fourteen
+// light cases ran 33.1–34.1 s apiece. `books-review (triageQueue) · dark`
+// then took 1.3 m and was killed at 60 s — not a contrast violation, a
+// stopwatch one. Raised per spec rather than globally, same as the register
+// parse in `register-match-walkthrough`.
+test.setTimeout(180_000)
+
 async function signIn(
   page: import("@playwright/test").Page,
   as: keyof typeof WHO,

@@ -22,10 +22,11 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.models.payroll_report import (
+    PayrollCheck,
     PayrollHourCorrection,
     PayrollHoursLine,
     PayrollPunch,
@@ -35,7 +36,8 @@ from app.models.payroll_report import (
     PayrollWeekLine,
 )
 from app.services.payroll import service as payroll_service
-from app.services.payroll.validation import reconcile_roster
+from app.services.payroll import week_files
+from app.services.payroll.validation import quiet_long_unpaid, reconcile_roster
 
 logger = logging.getLogger(__name__)
 
@@ -600,7 +602,19 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
     #: non-members and $85.70, and nothing on any screen stated the population
     #: it was over. A total whose set can shrink or grow unseen is the §11
     #: missing-denominator shape, and this is the denominator.
+    # ⚠️ **THE WEEK'S OWN FILES, IN THE WEEK'S OWN FOCUS.** Before this, an
+    # imported week had no upload control and the only door was the setup
+    # page, which takes the year REGISTER. On 2026-12-21 a 262-page register
+    # went in there, reported success, and touched week 44 not at all.
+    week_file_block = week_files.files_for_week(db, week)
     no_dues: list[dict] = []
+    # ⚠️ **BOUND BEFORE THE `try`, BECAUSE THE `except` BELOW RECOVERS AND THE
+    # PAYLOAD STILL READS IT.** Assigned only inside the try, an approved week
+    # — where `calculate_week` raises `WeekLocked` — reached the except, built
+    # its findings, and then died on a `NameError` in the return dict. The
+    # Focus rendered NOTHING for every approved week. `no_dues` directly above
+    # had the right shape all along.
+    long_unpaid: dict | None = None
     try:
         recomputed = payroll_service.calculate_week(db, week, persist=False)
         flags = list(recomputed.flags or ())
@@ -650,6 +664,37 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             ).first() is not None
         }
         flags.extend(reconcile_roster(with_lines, configured))
+
+        # ⚠️ **SIX QUESTIONS NOBODY CAN ANSWER COST THE ONE THAT MATTERS.**
+        # The rule behind `configured_member_missing_from_export` is
+        # `is_union_member AND active`, and on production all 30 roster rows
+        # carry `payroll_status = NULL` — so six people not paid since spring
+        # were all still "active" and each produced a question asking why an
+        # active member was missing from a week they had no business being in.
+        # A list somebody learns to skip is how Stevenson went unpaid.
+        #
+        # ⚠️ **HELD BACK, COUNTED, AND SAID OUT LOUD** — never silently
+        # dropped. The summary rides in the payload so the screen states what
+        # it is not asking about.
+        #
+        # ⚠️ **AS OF THE WEEK'S END, NEVER `date.today()`.** James,
+        # 2026-12-21: *"a week should always show the same questions, whenever
+        # someone opens it."* Measured on week 44 this quiets five and leaves
+        # Klock — last paid four weeks before that week closed — still asked,
+        # which is correct for that week and is the whole reason the rule
+        # reads the week rather than the calendar.
+        last_paid_by_file_number = dict(
+            db.execute(
+                select(PayrollCheck.emp_id, func.max(PayrollCheck.check_date))
+                .where(PayrollCheck.tenant_id == week.tenant_id)
+                .group_by(PayrollCheck.emp_id)
+            ).all()
+        )
+        flags, long_unpaid = quiet_long_unpaid(
+            flags,
+            last_paid=last_paid_by_file_number,
+            as_of=week.week_end_date,
+        )
 
         # ⚠️ **THE CLOCK-TIME QUESTIONS, TURNED ON 2026-11-23.** `punch_findings`
         # has had all four since Payroll 3 — unpaired punches, early clock-ins,
@@ -805,6 +850,15 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             for c in corrections
         ],
         "findings": findings,
+        # ⚠️ **COMPUTED OUTSIDE THE RECOMPUTE'S `try`, AND THAT IS THE POINT.**
+        # Which files a week was built from is knowable even when the figures
+        # cannot be worked out — and a week whose recompute fails is exactly
+        # when somebody needs to see what went in and replace it.
+        "week_files": week_file_block,
+        # ⚠️ `None` when nobody was held back, so the screen renders NO line
+        # rather than "0 people not asked about" — a sentence somebody must
+        # read before ignoring it, every week.
+        "long_unpaid": long_unpaid,
         # ⚠️ **THE ANSWERS, KEYED BY FINDING, SO THE CARD CAN FIND ITS OWN.**
         # Not merged INTO each finding: findings are recomputed live on every
         # open and a question outlives the recompute — a question about a

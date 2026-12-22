@@ -13,6 +13,8 @@ turned off within a week, and then it would catch nothing at all.
 """
 from __future__ import annotations
 
+from datetime import date  # noqa: F401  (type only)
+
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -155,6 +157,76 @@ def reconcile_roster(
             employee_id=getattr(emp, "id", None),
         ))
     return flags
+
+
+#: How long without a check before "why is this member missing?" stops being a
+#: question worth putting to a person. James, 2026-12-21: *"For people with no
+#: hours who haven't been paid in 8+ weeks, don't raise 'member missing from
+#: the export' as a question."*
+LONG_UNPAID_WEEKS = 8
+
+
+def quiet_long_unpaid(
+    flags: list[ValidationFlag],
+    *,
+    last_paid: dict[str, "date"],
+    as_of: "date",
+    weeks: int = LONG_UNPAID_WEEKS,
+) -> tuple[list[ValidationFlag], dict | None]:
+    """Hold back missing-member questions about people long gone from payroll.
+
+    Returns the surviving flags and, if any were held back, a summary a screen
+    can render as ONE line instead of six questions.
+
+    ⚠️ **THE QUESTION IS STILL TRUE; IT IS NO LONGER WORTH ASKING.** The rule
+    behind `configured_member_missing_from_export` is `is_union_member AND
+    active`, and on production all 30 roster rows carry `payroll_status =
+    NULL`, so six people not paid since spring are all still "active". Each
+    produced a question about why an active member was missing from a week
+    they had no business being in. Six questions that cannot be answered train
+    somebody to skip the list, which costs the one question that matters —
+    Stevenson, who went unpaid because nobody was looking.
+
+    ⚠️ **HELD BACK, NOT DELETED, AND THE COUNT IS SAID OUT LOUD.** A filter
+    that silently drops findings is how a roster of six leavers becomes
+    invisible. The summary names how many and how long, so the screen can say
+    what it is not asking about.
+
+    ⚠️ **MEASURED `as_of` A DATE THE CALLER PASSES, NEVER `date.today()`.** The
+    week's questions must be a function of the week: reopening week 44 next
+    year has to show what week 44 showed. A clock-reading rule would also make
+    every test of this a test of the day it ran.
+    """
+    from datetime import timedelta
+
+    cutoff = as_of - timedelta(weeks=weeks)
+    kept: list[ValidationFlag] = []
+    held: list[tuple[str, "date"]] = []
+    for flag in flags:
+        fn = getattr(flag, "file_number", None)
+        when = last_paid.get(fn) if fn else None
+        if (flag.code == "configured_member_missing_from_export"
+                and when is not None and when < cutoff):
+            held.append((fn, when))
+            continue
+        # ⚠️ Somebody the register has NEVER paid keeps their question. No
+        # check is not the same fact as an old check, and defaulting an
+        # unknown to "long gone" would quiet a genuine new hire.
+        kept.append(flag)
+
+    if not held:
+        return flags, None
+
+    newest = max(when for _, when in held)
+    return kept, {
+        "held_back": len(held),
+        "weeks": weeks,
+        "cutoff": cutoff.isoformat(),
+        # ⚠️ The REAL most-recent date among them, not a season word. "since
+        # spring" reads well and cannot be checked against anything.
+        "newest_last_paid": newest.isoformat(),
+        "file_numbers": sorted(fn for fn, _ in held),
+    }
 
 
 def flag_unmapped_columns(unmapped: tuple | list) -> ValidationFlag | None:

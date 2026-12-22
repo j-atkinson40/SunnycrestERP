@@ -114,6 +114,29 @@ export interface WeekFocus {
    *  vanish the moment its finding stopped firing — taking the answer with it. */
   questions: HoursQuestion[]
   findings: WeekFinding[]
+  /** The week's own Payentry files — §2 of the Focus. */
+  week_files?: {
+    files: {
+      employee_hours: ArrivedFile | null
+      punch_location: ArrivedFile | null
+    }
+    /** False once approved. The server refuses a replacement at the same point. */
+    can_replace: boolean
+    /** Kinds the week needs and does not have. Only the hours file is required. */
+    missing: string[]
+  }
+  /**
+   * Missing-member questions held back because the person has not been paid
+   * for `weeks` as of the WEEK'S END. `null` when nobody was held back, so
+   * the screen renders no line rather than "0 people not asked about".
+   */
+  long_unpaid?: {
+    held_back: number
+    weeks: number
+    cutoff: string
+    newest_last_paid: string
+    file_numbers: string[]
+  } | null
   week_id: string
   week_number: number
   week_end_date: string
@@ -1574,6 +1597,20 @@ export async function addPersonFromRegister(empId: string): Promise<{
   const r = await apiClient.post(
     `${BASE}/people/from-register/${encodeURIComponent(empId)}`)
   return r.data
+}
+
+/** One Payentry file a week was built from. */
+export interface ArrivedFile {
+  kind: string
+  filename: string
+  arrived_at: string
+  rows_parsed: number
+  /** Who sent it, when that is still answerable. */
+  uploaded_by: string | null
+  /** ⚠️ "upload", or null when it cannot be told — NEVER guessed as "email". */
+  how: string | null
+  /** How many earlier files for this week this one replaced. */
+  replaced: number
 }
 
 export async function listPeople() {
