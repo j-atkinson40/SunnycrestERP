@@ -378,3 +378,37 @@ def test_a_file_whose_people_cannot_be_established_says_so_rather_than_zero(db):
     got = files_for_week(db, _week(db, t.company_id))["files"][EMPLOYEE_HOURS]
     assert got["people"] is None, f"got {got['people']!r}, expected None"
     assert got["hours"] is None, f"got {got['hours']!r}, expected None"
+
+
+def test_listed_without_hours_is_a_DICT_on_production_not_a_list(db):
+    """⚠️ **THE REAL SHAPE, READ OFF PRODUCTION ON 2026-12-23.**
+
+    The import stores it as `{file_number: name}`::
+
+        {'38': 'Leopardi, Mariesa', '25': 'Stevenson, Harlan',
+         '29': 'Staring, Sr., Jeffrey', '15': 'Thurston, Thomas', ...}
+
+    The fixtures above pass a LIST, which is what the first version of this
+    code was written against. Iterating a dict yields its KEYS, so the
+    production shape happens to work — **correct by luck, and never checked**.
+    A fixture derived from the author's assumption rather than from the data
+    is the §11 fixtures-modelled-on-the-implementation shape, so the real
+    shape gets its own case and keeps it honest.
+    """
+    t = create_payroll_tenant(db)
+    imp = _imp(db, t.company_id, kind=EMPLOYEE_HOURS, filename="hours.pdf")
+    without = {"38": "Leopardi, Mariesa", "15": "Thurston, Thomas",
+               "29": "Staring, Sr., Jeffrey", "24": "Atkinson, James",
+               "25": "Stevenson, Harlan", "23": "Atkinson, Beth",
+               "17": "Baran-Corgnell, Susan"}
+    # ⚠️ No `emp_ids`, so the union path below is the one under test.
+    imp.report = {"listed_without_hours": without}
+    db.flush()
+    for i in range(1, 19):
+        _line(db, t.company_id, imp, emp_id=f"L{i}", hours="8.00")
+
+    got = files_for_week(db, _week(db, t.company_id))["files"][EMPLOYEE_HOURS]
+    assert got["people"] == 25, (
+        f"reported {got['people']}; 18 with lines plus the 7 keys of the "
+        f"listed_without_hours DICT is 25. If this says 19, the dict was "
+        f"counted as one element instead of iterated.")
