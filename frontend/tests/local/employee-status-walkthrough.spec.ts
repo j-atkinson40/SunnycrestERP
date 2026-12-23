@@ -41,6 +41,8 @@ import { execFileSync } from "node:child_process"
 
 import { expect, test, type Page } from "@playwright/test"
 
+import { step } from "./_steps"
+
 const EMAIL = process.env.PW_WALK_EMAIL ?? "susan.walkthrough@week44.example.com"
 const PASSWORD = process.env.PW_WALK_PASSWORD ?? "WalkThrough123!"
 // ⚠️ **`walk-week44`, NOT `testco` — THIS WALK CONSUMES
@@ -194,6 +196,7 @@ test("1b · a pane still fits its clip — the guard the status row left behind"
   const offsite = pinToLocalhost(page)
   await signIn(page)
   await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await step(page, "checks")
   await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
   await page.locator('[data-testid^="week-row-"]').first().click()
   await expect(page.locator('[data-testid^="payroll-pane-member-"]'))
@@ -349,6 +352,7 @@ test("2b · the timecard pane POINTS AT the person — one owner of the fact", a
   const offsite = pinToLocalhost(page)
   await signIn(page)
   await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await step(page, "checks")
   await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
   await page.locator('[data-testid^="week-row-"]').first().click()
   await expect(page.locator('[data-testid^="payroll-pane-member-"]'))
@@ -377,6 +381,7 @@ test("2b · the timecard pane POINTS AT the person — one owner of the fact", a
 test("2c · the pane's clip, still guarded", async ({ page }) => {
   await signIn(page)
   await page.goto(`/home?focus=weekly-payroll&week_id=${WEEK_ID}`)
+  await step(page, "checks")
   await expect(page.getByTestId("week-table")).toBeVisible({ timeout: 30_000 })
   await page.locator('[data-testid^="week-row-"]').first().click()
   await expect(page.locator('[data-testid^="payroll-pane-member-"]'))

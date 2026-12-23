@@ -26,6 +26,29 @@ function arrival(f: ArrivedFile): string {
   return `arrived ${when}`
 }
 
+/**
+ * What a file covers, in the terms the person reading it checks against.
+ *
+ * ⚠️ **"170 ROWS" MEANT NOTHING TO HER.** James, 2026-12-22, having opened
+ * the card in production: *"'170 rows' means nothing to Susan. '25 people ·
+ * 708.61 hours' is what she'd check against Payentry."* Rows are pay LINES —
+ * one person over seven days is a dozen of them, so the number says more
+ * about Payentry's layout than about the week.
+ *
+ * ⚠️ **AND IT FALLS BACK TO ROWS RATHER THAN SAYING NOTHING.** An older
+ * server sends no `people`/`hours`. Showing the row count then is worse copy
+ * and true; showing "null people" is neither.
+ */
+function covers(f: ArrivedFile): string {
+  const bits: string[] = []
+  if (f.people !== null && f.people !== undefined) {
+    bits.push(`${f.people} ${f.people === 1 ? "person" : "people"}`)
+  }
+  if (f.hours !== null && f.hours !== undefined) bits.push(`${f.hours} hours`)
+  if (bits.length) return bits.join(" · ")
+  return `${f.rows_parsed} ${f.rows_parsed === 1 ? "row" : "rows"}`
+}
+
 export function WeekFilesStep({
   focus,
   readOnly,
@@ -60,8 +83,7 @@ export function WeekFilesStep({
               <>
                 {hours.filename}
                 <span className="block text-caption text-content-muted">
-                  {arrival(hours)} · {hours.rows_parsed}{" "}
-                  {hours.rows_parsed === 1 ? "row" : "rows"}
+                  {arrival(hours)} · {covers(hours)}
                   {/* ⚠️ Said out loud. A replaced file is KEPT — its lines are
                       the only record of what Payentry printed first — so a
                       week that has been re-read should say so. */}
@@ -89,8 +111,7 @@ export function WeekFilesStep({
               <>
                 {punch.filename}
                 <span className="block text-caption text-content-muted">
-                  {arrival(punch)} · {punch.rows_parsed}{" "}
-                  {punch.rows_parsed === 1 ? "row" : "rows"}
+                  {arrival(punch)} · {covers(punch)}
                 </span>
               </>
             ) : (

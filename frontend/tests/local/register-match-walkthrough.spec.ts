@@ -93,6 +93,8 @@ import { execFileSync } from "node:child_process"
 
 import { expect, test, type Page } from "@playwright/test"
 
+import { step } from "./_steps"
+
 // ⚠️ Imported, not retyped. A walk that spelled this class itself would
 // go on passing after the product renamed it.
 import { ANCESTOR_CLASS } from "../../src/lib/payroll/print"
@@ -354,6 +356,10 @@ test.describe("week 44's real register, compared with what Susan approved", () =
   }) => {
     await signIn(page, SUSAN)
     await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    // ⚠️ The register comparison moved onto the CHECKS step on 2026-12-23,
+    // with the week table and approval it belongs beside. Pressed, not
+    // assumed — that press is part of what this walk proves.
+    await step(page, "checks")
 
     const section = page.getByTestId("register-match")
     await expect(section).toBeVisible({ timeout: 60_000 })
@@ -416,6 +422,8 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     expect(focus.dues.no_dues.length).toBeGreaterThan(0)
     expect(focus.dues.on_the_week).toBe(
       detail.totals.row_count + focus.dues.no_dues.length)
+    // ⚠️ The approve step — on CHECKS since 2026-12-23.
+    await step(page, "checks")
     await expect(page.getByTestId("owes-no-dues")).toContainText(
       "not on the roster as a union member")
 
@@ -520,6 +528,8 @@ test.describe("week 44's real register, compared with what Susan approved", () =
 
     await signIn(page, SUSAN)
     await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    // ⚠️ On the CHECKS step since 2026-12-23.
+    await step(page, "checks")
     await expect(page.getByTestId("register-match")).toBeVisible({
       timeout: 60_000,
     })
@@ -644,6 +654,8 @@ test.describe("week 44's real register, compared with what Susan approved", () =
       // member pane starts. His name on the approve step is the only entrance
       // he has, and it did not exist until this walk asked for it.
       await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+      // ⚠️ The approve step — on CHECKS since 2026-12-23.
+      await step(page, "checks")
       await expect(page.getByTestId("owes-no-dues")).toBeVisible({
         timeout: 60_000,
       })
@@ -985,6 +997,7 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     // instead of to the Focus.
     await signIn(page, SUSAN)
     await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+    await step(page, "checks")
     await expect(page.getByTestId("payentry-checklist")).toBeVisible({
       timeout: 60_000,
     })
@@ -1079,6 +1092,8 @@ test.describe("week 44's real register, compared with what Susan approved", () =
     try {
       await signIn(page, SUSAN)
       await page.goto(`/home?focus=weekly-payroll&week_end=${WEEK_END}`)
+      // ⚠️ On the CHECKS step since 2026-12-23.
+      await step(page, "checks")
       await expect(page.getByTestId("register-match")).toBeVisible({
         timeout: 60_000,
       })

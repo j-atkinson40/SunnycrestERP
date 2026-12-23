@@ -2992,7 +2992,34 @@ def get_week_focus(
     company = db.query(Company).filter(Company.id == current_user.company_id).first()
     assert_payroll_data_enabled(company)
     week = _get_week(db, week_id, current_user.company_id)
-    return week_focus.week_focus(db, week)
+
+    # ⚠️ **A WEEK IMPORTED BEFORE AUTOMATIC CALCULATION EXISTED CALCULATES
+    # HERE, ONCE.** Week 44 went in on 2026-11-10; calculation became
+    # automatic on 2026-12-19, so nothing had ever triggered it and the Focus
+    # read "not calculated" over hours that were sitting right there. James,
+    # 2026-12-22: *"A week that's imported but never calculated should
+    # calculate when the Focus opens."*
+    #
+    # ⚠️ The gate is HERE rather than in the service, because this is the
+    # layer that knows what the caller may do. `catch_up` is told; it does not
+    # ask. A `payroll.view` reader triggers no write and is told why.
+    caught_up = autocalculate.catch_up(
+        db, week, may_write=user_has_permission(current_user, db, PAYROLL_WRITE))
+    if caught_up.ran:
+        # ⚠️ Committed HERE and nowhere deeper. `recalculate` deliberately does
+        # not commit — it is normally part of a caller's larger unit of work —
+        # and on this path the catch-up IS the whole unit.
+        db.commit()
+        db.refresh(week)
+
+    payload = week_focus.week_focus(db, week)
+    # ⚠️ Reported rather than silent, both ways. A week that just calculated
+    # should say so, and a week that could NOT should say why instead of
+    # showing zeroes that look like an answer.
+    if caught_up.ran or caught_up.failed_because or (
+            week.status == autocalculate.IMPORTED and week.calculated_at is None):
+        payload["catch_up"] = caught_up.as_dict()
+    return payload
 
 
 @router.get("/weeks/{week_id}/input-sheet")

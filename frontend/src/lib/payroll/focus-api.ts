@@ -108,6 +108,15 @@ export interface TimecardPane {
 }
 
 export interface WeekFocus {
+  /**
+   * When the week's figures were last worked out, or null if never.
+   *
+   * ⚠️ **THE FACT, NOT A CONSEQUENCE OF IT.** The header chip used to infer
+   * "calculated" from the presence of dues ROWS, so a calculated week where
+   * nobody owed anything read "not calculated". A week with no union members
+   * on it is a real week.
+   */
+  calculated_at?: string | null
   /** Every question about this week, in any state. ⚠️ Carried ALONGSIDE
    *  `findings`, not merged into them: findings recompute on every open and a
    *  question outlives them, so a question keyed into the live list would
@@ -477,6 +486,41 @@ export interface WeekFinding {
   file_number: string | null
   employee_id: string | null
   detail: Record<string, unknown>
+  /**
+   * Who the question is about, with what deciding it needs.
+   *
+   * ⚠️ **`null` MEANS THE FINDING NAMES NOBODY, and that is a real case.** A
+   * clock-time finding is about a DAY and lists several people in `detail`;
+   * forcing one subject on it would pick one of them arbitrarily. `undefined`
+   * means an older server that does not send this block at all.
+   *
+   * ⚠️ A file number that matches nobody on the roster is also `null` — that
+   * is the unknown-employee finding, and inventing a stub person would hide
+   * the very thing being asked about.
+   */
+  person?: FindingPerson | null
+}
+
+/** @see WeekFinding.person */
+export interface FindingPerson {
+  employee_id: string
+  file_number: string
+  display_name: string
+  /** `"Stevenson, Harlan · #25"` — the name leads, the number follows. */
+  label: string
+  dept: string | null
+  /** ⚠️ `null` is "nobody recorded one", NOT "active". All 30 production
+   *  roster rows carry null, and conflating the two is what let six
+   *  unanswerable questions crowd out the one that mattered. */
+  payroll_status: string | null
+  active: boolean
+  is_union_member: boolean
+  reg_rate: string | null
+  ot_rate: string | null
+  last_paid: string | null
+  /** The date, or "never paid on the register" — never an empty string. */
+  last_paid_phrase: string
+  recent_weeks: { check_date: string; hours: string; gross: string }[]
 }
 
 /**
@@ -1605,6 +1649,20 @@ export interface ArrivedFile {
   filename: string
   arrived_at: string
   rows_parsed: number
+  /**
+   * People the file covers. ⚠️ On the Employee Hours report this is everyone
+   * PRINTED, not everyone with hours — week 44 prints 25 and gives 18 of them
+   * a line, and the other 7 are precisely the week's questions. On the punch
+   * workbook it is distinct NAMES, because that file carries no employee
+   * number. `null` when it cannot be established, which is not "0 people".
+   */
+  people: number | null
+  /**
+   * ⚠️ NET hours as a STRING, and only on the Employee Hours report. Null on
+   * the punch workbook, which holds clock events. A string because a float
+   * renders 708.6099999999999; the lunch deduction is summed in as printed.
+   */
+  hours: string | null
   /** Who sent it, when that is still answerable. */
   uploaded_by: string | null
   /** ⚠️ "upload", or null when it cannot be told — NEVER guessed as "email". */

@@ -47,6 +47,8 @@ import { execFileSync } from "node:child_process"
 
 import { expect, test, type Page } from "@playwright/test"
 
+import { step } from "./_steps"
+
 const WEEK_ID = process.env.PW_WEEK_ID ?? ""
 // ⚠️ `walk-week44`, not `testco` — the seed writes to its own tenant now, so
 // it stops wiping and committing into the company the tests use. A stale
@@ -157,6 +159,9 @@ async function tokenOf(page: Page): Promise<string> {
 async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: false })
 }
+
+
+
 
 test("week 44, start to finish, as the payroll user", async ({ page }) => {
   // ⚠️ **FAILED REQUESTS ARE RECORDED BY URL, NOT BY CONSOLE TEXT.** The
@@ -318,6 +323,10 @@ test("week 44, start to finish, as the payroll user", async ({ page }) => {
       timeout: 20_000,
     })
   await expect(page.getByRole("heading", { name: /Week 44/ })).toBeVisible()
+  // ⚠️ **THE FOCUS IS STEPS NOW.** It lands on Questions by itself for a week
+  // with something outstanding; clicking it anyway is what proves the step
+  // control works, which is the thing a walk is for.
+  await step(page, "questions")
   await shot(page, "02-focus-opened")
 
   // ── 3. the finding, and the three numbered answers ───────────────────────
@@ -366,6 +375,8 @@ test("week 44, start to finish, as the payroll user", async ({ page }) => {
   await shot(page, "05-after-correction")
 
   // ── 6. the week, and the checks before approving ─────────────────────────
+  // ⚠️ A step away now, and reached by pressing it.
+  await step(page, "checks")
   await expect(page.getByTestId("week-table")).toBeVisible()
   await expect(page.getByTestId("approve-section")).toBeVisible()
   await shot(page, "06-the-week-and-checks")
@@ -482,6 +493,8 @@ test("the REAL Employee Hours PDF, through the Focus, reaches the Payroll 3 pars
                  "X-Company-Slug": SLUG } },
   )).json()
   await page.goto(`/home?focus=weekly-payroll&week_end=${pending.week_end_date}`)
+  // ⚠️ The upload lives on the FILES step now; pressed, not assumed.
+  await step(page, "files")
   await expect(page.getByTestId("upload-card")).toBeVisible({ timeout: 20_000 })
   await page.getByTestId("hours-file").setInputFiles(HOURS_PDF)
   await page.getByTestId("upload-hours").click()
@@ -505,6 +518,8 @@ test("the REAL Employee Hours PDF, through the Focus, reaches the Payroll 3 pars
     + "print(f'{n} week row(s)')"))}`)
 
   await page.goto("/home?focus=weekly-payroll&week_end=2026-10-31")
+  // ⚠️ The upload lives on the FILES step now; pressed, not assumed.
+  await step(page, "files")
   await expect(page.getByTestId("upload-card")).toBeVisible({ timeout: 20_000 })
   await page.getByTestId("hours-file").setInputFiles(HOURS_PDF)
   // ⚠️ **AND THE PUNCH FILE, since 2026-11-23.** It used to be dropped by the

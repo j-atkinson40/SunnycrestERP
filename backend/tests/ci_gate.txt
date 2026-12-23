@@ -908,6 +908,8 @@ tests/test_payroll_register_name_commas.py
 tests/test_migration_r252_commas.py
 tests/test_payroll_quiet_long_unpaid.py
 tests/test_payroll_week_files.py
+tests/test_payroll_calculate_on_open.py
+tests/test_payroll_question_person.py
 tests/test_message_drafts.py
 tests/test_drafts_routes.py
 

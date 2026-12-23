@@ -1,12 +1,28 @@
 /**
  * The weekly payroll Focus — Payroll 5a.
  *
- * One week, in the order Susan works it:
- *   1. no hours yet        → upload Employee Hours (Punch Location optional)
- *   2. what Opas flagged   → one at a time, numbered answers on keys 1/2/3
- *   3. the week            → everyone's hours and dues, then the checks
- *   4. approve             → the list to enter in Payentry
- *   5. after Thursday      → the register, then the items that do not match
+ * One week, in THREE STEPS, in the order Susan works it:
+ *
+ *   Files              → the week's Payentry files, and replacing them
+ *   Questions          → one at a time, "Question 2 of 4", keys 1/2/3,
+ *                        Back, Leave for now, Ask <the answerer>
+ *   Checks and approve → the week table, approval, the Payentry checklist,
+ *                        and the register after Thursday
+ *
+ * ⚠️ **IT WAS ONE LONG SCROLL UNTIL 2026-12-23.** James, reading week 44 in
+ * production: the files card was right, the quiet line was live, and *"the
+ * rest of the screen is the old page."* Everything a week needs was stacked
+ * in one column, so the question that mattered sat between a table and a form
+ * with no more weight than either.
+ *
+ * ⚠️ **THE STEPS DO NOT GATE EACH OTHER.** Checks opens with questions
+ * outstanding, because the answer to a question is often in the week table. A
+ * step that refused to open until the previous one was finished would make
+ * Questions a door rather than a place, and she would start avoiding it.
+ *
+ * ⚠️ **THE REPORTS CAROUSEL ARRIVES IN E** and takes the printing out of
+ * Checks. Until then Checks carries it — stated so the step reads as having a
+ * planned shape rather than being where the leftovers went.
  *
  * ⚠️ **READ-ONLY IS THE LAYER'S ANSWER, NOT THIS COMPONENT'S.** `readOnly`
  * arrives from the dispatcher via `useFocusReadOnly(config)`, keyed on
@@ -27,6 +43,8 @@ import {
 } from "@/lib/payroll/failure"
 import { readableDate } from "@/lib/payroll/figures"
 
+import { QuestionPerson, withName } from "./QuestionPerson"
+import { WeekSteps, openingStep, type StepId } from "./WeekSteps"
 import { WeekFilesStep } from "./WeekFilesStep"
 import { listRegisterImports } from "@/lib/payroll/setup-api"
 import {
@@ -103,7 +121,11 @@ const ANSWERS: Record<string, Answer[]> = {
   // export: Stevenson's case, and the one that must not wait.
   configured_member_missing_from_export: [
     { label: "Enter hours", opensCorrection: true },
-    { label: "He didn't work", outcome: "not_an_issue" },
+    // ⚠️ `{name}` is substituted with the SURNAME at render — see
+    // `withName`. It read "He didn't work": the roster holds no gender, so
+    // that sentence is wrong about somebody eventually, in writing, on a pay
+    // record. James, 2026-12-22: *"Use the name, never 'he'."*
+    { label: "{name} didn't work", outcome: "not_an_issue" },
     { label: "Leave for now", outcome: "asked" },
   ],
   // Paid something with no hours behind it.
@@ -387,6 +409,56 @@ export function WeeklyPayrollCore({
     setPanes((p) => (p.some((q) => q.key === spec.key) ? p : [...p, spec]))
   }, [])
 
+  // ⚠️ **THESE THREE LIVE ABOVE THE EARLY RETURNS, AND THAT IS NOT
+  // STYLE.** The component returns early for four states — no week id,
+  // no week chosen, still loading, failed to load — so a hook declared
+  // below them runs on some renders and not others. React counts hooks
+  // by position: *"Rendered more hooks than during the previous render"*,
+  // which is how this was found, and the Focus rendered NOTHING.
+  /**
+   * Which open question is on screen.
+   *
+   * ⚠️ **AN INDEX, NOT "THE FIRST UNANSWERED ONE".** The screen used to show
+   * `open[0]`, which cannot go BACK: answering question 2 made question 3 the
+   * first open one and there was no way to return to 2 and change the answer.
+   * James asked for Back, and Back needs somewhere to go back to.
+   *
+   * ⚠️ **AND "LEAVE FOR NOW" IS NOT AN ANSWER.** Moving past a question
+   * records nothing. Recording `asked` to get to the next one would put a
+   * decision in the week's history that nobody made — and `asked` means
+   * somebody was asked, which would then be false in writing.
+   */
+  const [qAt, setQAt] = useState(0)
+  /**
+   * Which step is on screen.
+   *
+   * ⚠️ **`null` UNTIL THE WEEK HAS LOADED, so the opening step is chosen from
+   * real figures rather than from an empty Focus.** Defaulting to "files"
+   * and correcting later made the Focus flash Files and jump, which reads as
+   * a bug even when it lands in the right place.
+   */
+  const [step, setStep] = useState<StepId | null>(null)
+  /**
+   * The step this week OPENED on, decided once.
+   *
+   * ⚠️ **FOUND BY THE WALK, NOT BY A TEST.** Deriving the landing step on
+   * every render means it changes when the week changes underneath it:
+   * answering the LAST question emptied the open list, `openingStep` then
+   * said "checks", and the Focus jumped out of Questions on its own — taking
+   * the answered-findings list she had just written off the screen.
+   * `payroll-week44-walkthrough` failed on exactly that, 2026-12-23.
+   *
+   * So the opening step is a decision made once per week, and after that the
+   * only thing that moves her is her own click.
+   */
+  const landedRef = useRef<StepId | null>(null)
+  // ⚠️ Reset when the WEEK changes, not when its contents do. Answering a
+  // question must not move her; opening week 45 should.
+  useEffect(() => {
+    setStep(null); setQAt(0); landedRef.current = null
+  }, [weekId])
+
+
   // ⚠️ **A WEEK WITH NO ROW YET — STEP 1 IS THE UPLOAD, AND IT CREATES THE
   // ROW.** This branch is the path that did not exist on 2026-11-17: with the
   // switch on, a register loaded and a roster reconciled, Susan still could
@@ -526,6 +598,31 @@ export function WeeklyPayrollCore({
   const hoursLoaded = focus.status !== "awaiting_hours"
   const hasDues = dues !== false && dues !== null && dues.members.length > 0
   const hasHours = hoursLoaded || hasDues
+
+  /**
+   * What the header chip says, in the week's own terms.
+   *
+   * ⚠️ **"$0.00" AND "NOT CALCULATED" ARE DIFFERENT FACTS**, and the chip
+   * used to tell them apart by whether there were dues ROWS — so a calculated
+   * week where nobody happened to owe anything read "not calculated".
+   * `calculated_at` is the fact; dues rows are a consequence of it.
+   *
+   * ⚠️ **AND "CALCULATING" IS A REAL STATE WITH A REAL CAUSE.** James,
+   * 2026-12-22: *"The header chip reflects the real state (not calculated /
+   * calculating / dues $X)."* It is true while a write that recalculates is
+   * in flight — answering a question, correcting hours — which is exactly
+   * when somebody is watching the figure to see whether it moved.
+   */
+  const duesChip = recalculating
+    ? "calculating…"
+    : hasDues && focus.dues.total
+      ? `$${focus.dues.total}`
+      // ⚠️ Read from the week, not from the absence of rows.
+      : focus.calculated_at
+        ? "$0.00"
+        : hoursLoaded
+          ? "not calculated"
+          : ""
   /**
    * ⚠️ **AN APPROVED WEEK IS LOCKED EVEN FOR SOMEBODY WHO MAY APPROVE.**
    * `readOnly` is the Focus layer's answer and is about PERMISSION — whether
@@ -546,7 +643,18 @@ export function WeeklyPayrollCore({
   const locked = readOnly || focus.status === "approved"
   const decided = new Set(focus.decisions.map((d) => d.finding_key))
   const open = focus.findings.filter((f) => !decided.has(f.key))
-  const current = open[0] ?? null
+
+  // ⚠️ Clamped rather than reset. Answering the last question shortens the
+  // list under the cursor; snapping to 0 would throw her back to the start of
+  // a list she has just worked through.
+  const at = open.length === 0 ? 0 : Math.min(qAt, open.length - 1)
+  const current = open[at] ?? null
+
+  // ⚠️ Decided on the first render that has real figures, then frozen.
+  if (landedRef.current === null) {
+    landedRef.current = openingStep({ hasHours, openQuestions: open.length })
+  }
+  const landed = step ?? landedRef.current
 
   return (
     <Shell>
@@ -654,12 +762,9 @@ export function WeeklyPayrollCore({
                 rehearsal showed "Union dues · $0.00" on a week with 708.61
                 hours where nobody had a pay rate — which reads as "they owe
                 nothing" and meant "this could not be worked out". */}
-            Union dues
-            {hasDues && focus.dues.total
-              ? ` · $${focus.dues.total}`
-              : hoursLoaded
-                ? " · not calculated"
-                : ""}
+            <span data-testid="dues-chip">
+              Union dues{duesChip ? ` · ${duesChip}` : ""}
+            </span>
           </button>
         </header>
 
@@ -673,223 +778,324 @@ export function WeeklyPayrollCore({
           </p>
         ) : null}
 
-        {/* ── 1. the week's own files ──────────────────────────────────── */}
-        {/* ⚠️ **§2 OF THE FOCUS: THE WEEK'S FILES LIVE IN THE WEEK.** Before
-            this, the upload card appeared ONLY while the week was empty — so
-            an imported week that needed its hours re-read had no door, and
-            the setup page (which takes the year REGISTER) had a wide one. On
-            2026-12-21 a 262-page register went in there, reported success,
-            and changed nothing about week 44. */}
-        <WeekFilesStep
-          focus={focus}
-          readOnly={locked}
-          onReplace={() => setReplacing(true)}
-        />
+        {/* ⚠️ **THREE STEPS, NOT ONE SCROLL.** James, 2026-12-22, reading
+            week 44 in production: the files card was right and *"the rest of
+            the screen is the old page."* The question that mattered sat
+            between a table and a form with no more weight than either. */}
+        <WeekSteps
+          active={landed}
+          onPick={setStep}
+          steps={[
+            {
+              id: "files",
+              label: "Files",
+              note: focus.week_files?.missing?.length ? "hours not loaded" : undefined,
+              wants: Boolean(focus.week_files?.missing?.length),
+            },
+            {
+              id: "questions",
+              label: "Questions",
+              // ⚠️ The count IS the signal — a noun phrase, not a badge.
+              note:
+                open.length > 0
+                  ? `${open.length} to answer`
+                  : focus.findings.length > 0
+                    ? "all answered"
+                    : "none",
+              wants: open.length > 0,
+            },
+            { id: "checks", label: "Checks and approve" },
+          ]}
+        >
+        {landed === "files" ? (
+          <>
+            {/* ── 1. the week's own files ──────────────────────────────────── */}
+            {/* ⚠️ **§2 OF THE FOCUS: THE WEEK'S FILES LIVE IN THE WEEK.** Before
+                this, the upload card appeared ONLY while the week was empty — so
+                an imported week that needed its hours re-read had no door, and
+                the setup page (which takes the year REGISTER) had a wide one. On
+                2026-12-21 a 262-page register went in there, reported success,
+                and changed nothing about week 44. */}
+            <WeekFilesStep
+              focus={focus}
+              readOnly={locked}
+              onReplace={() => setReplacing(true)}
+            />
 
-        {/* ⚠️ The card is shown when there are no hours yet, OR when somebody
-            asked to replace them. `replacing` is reset by `reload()` below,
-            so a completed upload closes it rather than leaving it open over
-            the result it just produced. */}
-        {!hasHours || replacing ? (
-          <UploadCard
-            onRecalculated={setRecalc}
-            weekNumber={focus.week_number}
-            weekEndDate={focus.week_end_date}
-            readOnly={locked}
-            busy={busy}
-            onDone={async (msg, ok) => {
-              setError(msg)
-              setNoticeOk(Boolean(ok))
-              // ⚠️ Closed on SUCCESS only. A refused upload must leave the
-              // card open over its own error, or the message lands on a
-              // screen with nothing to act on.
-              if (ok) setReplacing(false)
-              await reload()
-            }}
-            setBusy={setBusy}
-          />
+            {/* ⚠️ The card is shown when there are no hours yet, OR when somebody
+                asked to replace them. `replacing` is reset by `reload()` below,
+                so a completed upload closes it rather than leaving it open over
+                the result it just produced. */}
+            {!hasHours || replacing ? (
+              <UploadCard
+                onRecalculated={setRecalc}
+                weekNumber={focus.week_number}
+                weekEndDate={focus.week_end_date}
+                readOnly={locked}
+                busy={busy}
+                onDone={async (msg, ok) => {
+                  setError(msg)
+                  setNoticeOk(Boolean(ok))
+                  // ⚠️ Closed on SUCCESS only. A refused upload must leave the
+                  // card open over its own error, or the message lands on a
+                  // screen with nothing to act on.
+                  if (ok) setReplacing(false)
+                  await reload()
+                }}
+                setBusy={setBusy}
+              />
+            ) : null}
+
+          </>
         ) : null}
 
-        {/* ── 2. what Opas flagged, one at a time ─────────────────────── */}
-        <section aria-label="What Opas flagged" data-testid="findings">
-          {/* ⚠️ **ONE LINE INSTEAD OF SIX QUESTIONS NOBODY CAN ANSWER.** The
-              rule behind the missing-member finding is `is_union_member AND
-              active`, and every production roster row has `payroll_status =
-              NULL` — so six people not paid since spring each produced a
-              question about why an active member was missing from a week they
-              had no business being in. A list somebody learns to skip is how
-              Stevenson went unpaid.
+        {landed === "questions" ? (
+          <>
+            {/* ── 2. what Opas flagged, one at a time ─────────────────────── */}
+            <section aria-label="What Opas flagged" data-testid="findings">
+              {/* ⚠️ **ONE LINE INSTEAD OF SIX QUESTIONS NOBODY CAN ANSWER.** The
+                  rule behind the missing-member finding is `is_union_member AND
+                  active`, and every production roster row has `payroll_status =
+                  NULL` — so six people not paid since spring each produced a
+                  question about why an active member was missing from a week they
+                  had no business being in. A list somebody learns to skip is how
+                  Stevenson went unpaid.
 
-              ⚠️ Said, never silently dropped: the count and the date are both
-              here, so what is NOT being asked is on the screen. */}
-          {focus.long_unpaid ? (
-            <p className="mb-2 text-caption text-content-muted"
-               data-testid="long-unpaid-note">
-              {focus.long_unpaid.held_back}{" "}
-              {focus.long_unpaid.held_back === 1 ? "person" : "people"} on the
-              roster {focus.long_unpaid.held_back === 1 ? "has" : "have"} not
-              been paid since{" "}
-              {readableDate(focus.long_unpaid.newest_last_paid)} — not asked
-              about.
-            </p>
-          ) : null}
-          <SectionHead
-            title="What Opas flagged"
-            right={
-              open.length > 0
-                ? `${open.length} to answer`
-                : focus.findings.length > 0
-                  ? "all answered"
-                  : undefined
-            }
-          />
-          {current ? (
-            <FindingCard
-              finding={current}
-              outcomes={focus.decision_outcomes}
+                  ⚠️ Said, never silently dropped: the count and the date are both
+                  here, so what is NOT being asked is on the screen. */}
+              {focus.long_unpaid ? (
+                <p className="mb-2 text-caption text-content-muted"
+                   data-testid="long-unpaid-note">
+                  {focus.long_unpaid.held_back}{" "}
+                  {focus.long_unpaid.held_back === 1 ? "person" : "people"} on the
+                  roster {focus.long_unpaid.held_back === 1 ? "has" : "have"} not
+                  been paid since{" "}
+                  {readableDate(focus.long_unpaid.newest_last_paid)} — not asked
+                  about.
+                </p>
+              ) : null}
+              <SectionHead
+                title="What Opas flagged"
+                right={
+                  /* ⚠️ **"QUESTION 2 OF 4", NOT "4 TO ANSWER".** James,
+                     2026-12-22, asked for "1 of 4" on the questions step. The
+                     count alone says how much is left; the position says
+                     where she IS, which is what makes Back mean something
+                     and what tells her the list is finite. */
+                  open.length > 0
+                    ? `Question ${at + 1} of ${open.length}`
+                    : focus.findings.length > 0
+                      ? "all answered"
+                      : undefined
+                }
+              />
+              {current ? (
+                <>
+                <FindingCard
+                  finding={current}
+                  outcomes={focus.decision_outcomes}
+                  readOnly={locked}
+                  weekId={weekId}
+                  onAnswered={reload}
+                  onError={setError}
+                  withRecalc={withRecalc}
+                  openTimecard={(empId) =>
+                    openPane({
+                      key: `timecard-${empId}`,
+                      title: `Timecard · ${empId}`,
+                      subtitle: `week ${focus.week_number}`,
+                      body: (
+                        <TimecardPaneBody
+                          weekId={weekId}
+                          empId={empId}
+                          corrections={focus.corrections.filter(
+                            (c) => c.emp_id === empId,
+                          )}
+                        />
+                      ),
+                    })
+                  }
+                />
+                {/* ⚠️ **NEITHER OF THESE RECORDS ANYTHING.** "Leave for now"
+                    moves past a question without answering it; writing
+                    `asked` to get to the next one would put a decision in the
+                    week's history that nobody made, and `asked` means
+                    somebody WAS asked — false, in writing, on a pay week. */}
+                <div className="mt-2 flex items-center gap-2"
+                     data-testid="question-nav">
+                  <button
+                    type="button"
+                    data-testid="question-back"
+                    disabled={at === 0}
+                    onClick={() => setQAt((i) => Math.max(0, i - 1))}
+                    className="rounded-base border border-border-subtle px-2.5
+                               py-1 text-body-sm text-content-base
+                               disabled:cursor-not-allowed
+                               disabled:text-content-subtle
+                               hover:bg-surface-raised"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="question-leave"
+                    disabled={at >= open.length - 1}
+                    onClick={() =>
+                      setQAt((i) => Math.min(open.length - 1, i + 1))}
+                    className="rounded-base border border-border-subtle px-2.5
+                               py-1 text-body-sm text-content-base
+                               disabled:cursor-not-allowed
+                               disabled:text-content-subtle
+                               hover:bg-surface-raised"
+                  >
+                    Leave for now
+                  </button>
+                </div>
+                </>
+              ) : focus.findings.length === 0 ? (
+                <Empty>
+                  Nothing flagged on week {focus.week_number}. Opas checked the
+                  hours against the register and the roster and found nothing to
+                  ask about.
+                </Empty>
+              ) : (
+                <Empty>
+                  Every finding has an answer. They stay listed below so the week
+                  can be read back later.
+                </Empty>
+              )}
+              {focus.decisions.length > 0 ? (
+                <ul className="mt-3 space-y-1" data-testid="answered-findings">
+                  {focus.decisions.map((d) => (
+                    <li
+                      key={d.finding_key}
+                      className="flex items-baseline justify-between gap-3 text-caption text-content-muted"
+                    >
+                      <span className="truncate">{d.finding_key}</span>
+                      <span className="text-content-strong">
+                        {focus.decision_outcomes[d.outcome] ?? d.outcome}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </section>
+
+          </>
+        ) : null}
+
+        {landed === "checks" ? (
+          <>
+            {/* ── 3. the week ─────────────────────────────────────────────── */}
+            <section aria-label="The week" data-testid="the-week">
+              <SectionHead title="The week" right={focus.status} />
+              {dues === false || dues === null ? (
+                <Empty>
+                  The week&rsquo;s figures are not available yet. They appear once
+                  the hours have been loaded and the week calculated.
+                </Empty>
+              ) : dues.members.length === 0 ? (
+                /* ⚠️ **"UPLOAD THE FILE ABOVE" UNDER A FILE THAT IS CLEARLY
+                   THERE.** James, 2026-12-22, reading week 44 in production. The
+                   sentence was written for an empty week and never asked whether
+                   the week had a file; week 44 has 170 pay lines and was being
+                   told to go and get some. What "no dues rows" actually means
+                   with hours present is that nobody on the week owes any — which
+                   is a fact about the union, not about the upload. */
+                hasHours ? (
+                  <Empty>
+                    Nobody on week {focus.week_number} owes dues. The people on
+                    the week are in Checks.
+                  </Empty>
+                ) : (
+                  <Empty>
+                    No people on week {focus.week_number} yet. Load the Employee
+                    Hours file to start the week.
+                  </Empty>
+                )
+              ) : (
+                <WeekTable
+                  dues={dues}
+                  onOpenMember={(empId, name) =>
+                    openPane({
+                      key: `member-${empId}`,
+                      title: name ?? empId,
+                      subtitle: `week ${focus.week_number} · union member`,
+                      body: (
+                        <UnionMemberPaneBody
+                          weekId={weekId}
+                          employeeId={empId}
+                          onOpenVacation={() =>
+                            openPane({
+                              key: `vacation-${empId}`,
+                              title: `Vacation · ${name ?? empId}`,
+                              subtitle: "allowance, picks and pay",
+                              body: (
+                                <VacationPaneBody
+                                  employeeId={empId}
+                                  readOnly={locked}
+                                  onOpenPay={(vid) =>
+                                    navigate(
+                                      `/home?focus=vacation-pay&vacation_id=${vid}`,
+                                    )
+                                  }
+                                />
+                              ),
+                            })
+                          }
+                          onOpenTimecard={() =>
+                            openPane({
+                              key: `timecard-${empId}`,
+                              title: `Timecard · ${name ?? empId}`,
+                              subtitle: `week ${focus.week_number}`,
+                              body: (
+                                <TimecardPaneBody
+                                  weekId={weekId}
+                                  empId={empId}
+                                  corrections={focus.corrections.filter(
+                                    (c) => c.emp_id === empId,
+                                  )}
+                                />
+                              ),
+                            })
+                          }
+                        />
+                      ),
+                    })
+                  }
+                />
+              )}
+            </section>
+
+            {/* ── 4. approve, then what to enter in Payentry ──────────────── */}
+            <ApproveSection
+              focus={focus}
+              dues={dues === false ? null : dues}
               readOnly={locked}
-              weekId={weekId}
-              onAnswered={reload}
+              openFindings={open.length}
+              busy={busy}
+              setBusy={setBusy}
               onError={setError}
-              withRecalc={withRecalc}
-              openTimecard={(empId) =>
-                openPane({
-                  key: `timecard-${empId}`,
-                  title: `Timecard · ${empId}`,
-                  subtitle: `week ${focus.week_number}`,
-                  body: (
-                    <TimecardPaneBody
-                      weekId={weekId}
-                      empId={empId}
-                      corrections={focus.corrections.filter(
-                        (c) => c.emp_id === empId,
-                      )}
-                    />
-                  ),
-                })
-              }
+              onApproved={reload}
+              navigate={navigate}
             />
-          ) : focus.findings.length === 0 ? (
-            <Empty>
-              Nothing flagged on week {focus.week_number}. Opas checked the
-              hours against the register and the roster and found nothing to
-              ask about.
-            </Empty>
-          ) : (
-            <Empty>
-              Every finding has an answer. They stay listed below so the week
-              can be read back later.
-            </Empty>
-          )}
-          {focus.decisions.length > 0 ? (
-            <ul className="mt-3 space-y-1" data-testid="answered-findings">
-              {focus.decisions.map((d) => (
-                <li
-                  key={d.finding_key}
-                  className="flex items-baseline justify-between gap-3 text-caption text-content-muted"
-                >
-                  <span className="truncate">{d.finding_key}</span>
-                  <span className="text-content-strong">
-                    {focus.decision_outcomes[d.outcome] ?? d.outcome}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-        </section>
 
-        {/* ── 3. the week ─────────────────────────────────────────────── */}
-        <section aria-label="The week" data-testid="the-week">
-          <SectionHead title="The week" right={focus.status} />
-          {dues === false || dues === null ? (
-            <Empty>
-              The week&rsquo;s figures are not available yet. They appear once
-              the hours have been loaded and the week calculated.
-            </Empty>
-          ) : dues.members.length === 0 ? (
-            <Empty>
-              No people on week {focus.week_number} yet. Upload the Employee
-              Hours file above to start the week.
-            </Empty>
-          ) : (
-            <WeekTable
-              dues={dues}
-              onOpenMember={(empId, name) =>
-                openPane({
-                  key: `member-${empId}`,
-                  title: name ?? empId,
-                  subtitle: `week ${focus.week_number} · union member`,
-                  body: (
-                    <UnionMemberPaneBody
-                      weekId={weekId}
-                      employeeId={empId}
-                      onOpenVacation={() =>
-                        openPane({
-                          key: `vacation-${empId}`,
-                          title: `Vacation · ${name ?? empId}`,
-                          subtitle: "allowance, picks and pay",
-                          body: (
-                            <VacationPaneBody
-                              employeeId={empId}
-                              readOnly={locked}
-                              onOpenPay={(vid) =>
-                                navigate(
-                                  `/home?focus=vacation-pay&vacation_id=${vid}`,
-                                )
-                              }
-                            />
-                          ),
-                        })
-                      }
-                      onOpenTimecard={() =>
-                        openPane({
-                          key: `timecard-${empId}`,
-                          title: `Timecard · ${name ?? empId}`,
-                          subtitle: `week ${focus.week_number}`,
-                          body: (
-                            <TimecardPaneBody
-                              weekId={weekId}
-                              empId={empId}
-                              corrections={focus.corrections.filter(
-                                (c) => c.emp_id === empId,
-                              )}
-                            />
-                          ),
-                        })
-                      }
-                    />
-                  ),
-                })
-              }
+            {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
+            <PayentryChecklist
+              weekId={weekId}
+              items={focus.payentry_checklist ?? []}
+              readOnly={locked}
+              onError={setError}
+              onApplied={reload}
             />
-          )}
-        </section>
 
-        {/* ── 4. approve, then what to enter in Payentry ──────────────── */}
-        <ApproveSection
-          focus={focus}
-          dues={dues === false ? null : dues}
-          readOnly={locked}
-          openFindings={open.length}
-          busy={busy}
-          setBusy={setBusy}
-          onError={setError}
-          onApproved={reload}
-          navigate={navigate}
-        />
+            {/* ── 6. after Thursday ──────────────────────────────────────── */}
+            <RegisterSection weekId={weekId} readOnly={locked} busy={busy}
+                             setBusy={setBusy} onError={setError} />
 
-        {/* ── 5. what to change in Payentry, by hand ─────────────────── */}
-        <PayentryChecklist
-          weekId={weekId}
-          items={focus.payentry_checklist ?? []}
-          readOnly={locked}
-          onError={setError}
-          onApplied={reload}
-        />
-
-        {/* ── 6. after Thursday ──────────────────────────────────────── */}
-        <RegisterSection weekId={weekId} readOnly={locked} busy={busy}
-                         setBusy={setBusy} onError={setError} />
+          </>
+        ) : null}
+        </WeekSteps>
 
       </div>
 
@@ -1155,7 +1361,10 @@ function FindingCard({
       try {
         const outcome = a.outcome
         await withRecalc(() =>
-          postWeekDecision(weekId, finding.key, outcome, a.label))
+          // ⚠️ The label RECORDED is the one she read. Posting the raw
+          // "{name} didn't work" would put a template in the week's history.
+          postWeekDecision(weekId, finding.key, outcome,
+                           withName(a.label, finding.person)))
         onError(null)
         await onAnswered()
       } catch (err) {
@@ -1220,6 +1429,10 @@ function FindingCard({
       data-testid={`finding-${finding.code}`}
       className="rounded-xl border border-border-subtle bg-surface-elevated px-4 py-3"
     >
+      {/* ⚠️ **THE PERSON FIRST, THEN THE QUESTION.** The subject of the
+          sentence was a file number; now the card opens with who it is about
+          and the facts the decision needs. */}
+      <QuestionPerson person={finding.person} />
       <p className="text-body text-content-strong">{finding.message}</p>
       {WHY[finding.code] ? (
         <p className="mt-1 text-caption text-content-muted">
@@ -1233,7 +1446,8 @@ function FindingCard({
           className="mt-2 text-caption text-steel underline-offset-2 hover:underline"
           onClick={() => openTimecard(empId)}
         >
-          Open {empId}&rsquo;s timecard
+          {/* ⚠️ Was "Open 25's timecard". A file number is not a person. */}
+          Open {withName("{name}", finding.person)}&rsquo;s timecard
         </button>
       ) : null}
 
@@ -1304,7 +1518,7 @@ function FindingCard({
                 <kbd className="rounded border border-border-subtle bg-surface-raised px-1.5 font-mono text-micro">
                   {i + 1}
                 </kbd>
-                {a.label}
+                {withName(a.label, finding.person)}
               </button>
             </li>
           ))}
