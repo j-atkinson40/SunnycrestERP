@@ -17,6 +17,10 @@ const HOURS = {
   filename: "Payentry_Employee_Hours_2026-10-25_to_10-31.pdf",
   arrived_at: "2026-12-19T13:13:30Z",
   rows_parsed: 170,
+  // ⚠️ The real week-44 export, measured with the app's own parser on
+  // 2026-12-23: 170 pay lines, 25 people PRINTED (18 with hours), net 708.61.
+  people: 25,
+  hours: "708.61",
   uploaded_by: "Susan Walkthrough",
   how: "upload",
   replaced: 0,
@@ -39,7 +43,11 @@ describe("the week's files", () => {
     const row = screen.getByTestId("week-file-employee_hours")
     expect(row).toHaveTextContent("Payentry_Employee_Hours_2026-10-25_to_10-31.pdf")
     expect(row).toHaveTextContent("uploaded by Susan Walkthrough on Dec 19, 2026")
-    expect(row).toHaveTextContent("170 rows")
+    expect(row).toHaveTextContent("25 people · 708.61 hours")
+    // ⚠️ James, 2026-12-22: *"'170 rows' means nothing to Susan."* Rows are
+    // pay LINES — Payentry's layout, not the week. Asserting its ABSENCE,
+    // because the figure being replaced is the whole point of the change.
+    expect(row).not.toHaveTextContent("170 rows")
   })
 
   it("⚠️ says 'arrived' rather than 'uploaded by' when it cannot tell", () => {
@@ -120,5 +128,42 @@ describe("the week's files", () => {
     // no files would be worse than no step.
     render(<WeekFilesStep focus={{} as never} readOnly={false} />)
     expect(screen.queryByTestId("week-files")).toBeNull()
+  })
+})
+
+describe("what the file covers", () => {
+  it("⚠️ falls back to rows when an older server sends no people or hours", () => {
+    // Worse copy and true beats "null people". A payload cached mid-deploy,
+    // or a server one release behind, carries neither field.
+    const old = { ...HOURS, people: undefined, hours: undefined } as never
+    render(<WeekFilesStep readOnly={false} focus={focus({
+      files: { employee_hours: old, punch_location: null },
+    })} />)
+    expect(screen.getByTestId("week-file-employee_hours"))
+      .toHaveTextContent("170 rows")
+  })
+
+  it("⚠️ the punch workbook shows people and NO hours", () => {
+    // It holds clock events. "0.00 hours" on a file full of punches would be
+    // a figure nobody can act on, and would read as a broken week.
+    render(<WeekFilesStep readOnly={false} focus={focus({
+      files: {
+        employee_hours: HOURS,
+        punch_location: { ...HOURS, kind: "punch_location",
+                          filename: "punches.xlsx", people: 23, hours: null },
+      },
+    })} />)
+    const row = screen.getByTestId("week-file-punch_location")
+    expect(row).toHaveTextContent("23 people")
+    expect(row).not.toHaveTextContent("hours")
+  })
+
+  it("says 'person' for one, not '1 people'", () => {
+    render(<WeekFilesStep readOnly={false} focus={focus({
+      files: { employee_hours: { ...HOURS, people: 1, hours: "8.00" },
+               punch_location: null },
+    })} />)
+    expect(screen.getByTestId("week-file-employee_hours"))
+      .toHaveTextContent("1 person · 8.00 hours")
   })
 })

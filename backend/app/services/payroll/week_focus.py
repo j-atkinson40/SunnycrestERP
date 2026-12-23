@@ -36,6 +36,7 @@ from app.models.payroll_report import (
     PayrollWeekLine,
 )
 from app.services.payroll import service as payroll_service
+from app.services.payroll import question_person
 from app.services.payroll import week_files
 from app.services.payroll.validation import quiet_long_unpaid, reconcile_roster
 
@@ -805,6 +806,18 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
             "file_number": None, "employee_id": None, "detail": {},
         }]
 
+    # ⚠️ **EVERY QUESTION NAMES ITS PERSON, OUTSIDE THE `try`.** James,
+    # 2026-12-22: *"'Open 25's timecard' / 'He didn't work' shows an id and
+    # assumes a 'he'."* Outside, so the `findings_unavailable` branch passes
+    # through it too — that finding names nobody and `attach` leaves it alone,
+    # which is the behaviour, not an accident of placement. And a failure to
+    # describe somebody must not take the whole Focus down the way the
+    # `long_unpaid` NameError did: see the note above the `try`.
+    try:
+        question_person.attach(db, tenant_id=week.tenant_id, findings=findings)
+    except Exception:  # noqa: BLE001
+        logger.exception("could not attach person context for week %s", week.id)
+
     return {
         "week_id": week.id,
         "week_number": week.week_number,
@@ -812,6 +825,12 @@ def week_focus(db: Session, week: PayrollWeek) -> dict:
         "check_date": week.check_date.isoformat(),
         "status": week.status,
         "approved_at": week.approved_at.isoformat() if week.approved_at else None,
+        # ⚠️ **THE FACT, RATHER THAN A CONSEQUENCE OF IT.** The header chip
+        # used to decide "calculated" from whether there were dues ROWS, so a
+        # calculated week where nobody happened to owe anything read "not
+        # calculated". A week with no union members is a real week.
+        "calculated_at": (week.calculated_at.isoformat()
+                          if week.calculated_at else None),
         "dues": {
             "total": dues["total_dues"],
             "members_paying": dues["members_paying"],

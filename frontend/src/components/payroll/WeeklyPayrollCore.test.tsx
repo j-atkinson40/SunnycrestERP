@@ -73,6 +73,27 @@ const FOCUS = {
       file_number: "12008",
       employee_id: "emp-12008",
       detail: {},
+      // ⚠️ The server attaches this to every finding that names somebody.
+      // Without it the card falls back to "This person", which is correct
+      // and is NOT the path that matters — the whole change is that the
+      // question says who it is about.
+      person: {
+        employee_id: "emp-12008",
+        file_number: "12008",
+        display_name: "Stevenson, Harlan",
+        label: "Stevenson, Harlan · #12008",
+        dept: "106",
+        payroll_status: null,
+        active: true,
+        is_union_member: true,
+        reg_rate: "30.00",
+        ot_rate: "45.00",
+        last_paid: "2026-10-29",
+        last_paid_phrase: "2026-10-29",
+        recent_weeks: [
+          { check_date: "2026-10-29", hours: "40.00", gross: "1200.00" },
+        ],
+      },
     },
   ],
   decision_outcomes: {
@@ -380,6 +401,22 @@ beforeEach(() => {
 })
 
 
+/**
+ * Open a step the way Susan does — by clicking it.
+ *
+ * ⚠️ **THROUGH THE CONTROL, NEVER BY SETTING STATE.** A test that reached
+ * into the component to choose a step would keep passing if the step buttons
+ * stopped working, which is the one thing about a stepped Focus that has to
+ * keep working. James's walk rule, applied to the component tests: *"a walk
+ * reaches every state only through controls a person has."*
+ */
+async function goTo(step: "files" | "questions" | "checks") {
+  const tab = await screen.findByTestId(`step-${step}`)
+  await userEvent.click(tab)
+  await waitFor(() =>
+    expect(tab).toHaveAttribute("data-active", "yes"))
+}
+
 describe("scope", () => {
   it("says so when no week was passed, rather than rendering an empty week", async () => {
     renderCore({ scope: {} })
@@ -397,7 +434,12 @@ describe("findings, one at a time", () => {
     // The "why", keyed on the code rather than buried in the server message.
     expect(screen.getByText(/unpaid week is the one mistake/i)).toBeInTheDocument()
     expect(screen.getByTestId("answer-1")).toHaveTextContent("Enter hours")
-    expect(screen.getByTestId("answer-2")).toHaveTextContent("He didn't work")
+    // ⚠️ **THE NAME, NEVER "HE".** James, 2026-12-22: the roster holds no
+    // gender, so that sentence is wrong about somebody eventually, in
+    // writing, on a pay record. Asserting the absence too, because the
+    // replaced wording is the point of the change.
+    expect(screen.getByTestId("answer-2")).toHaveTextContent("Stevenson didn't work")
+    expect(screen.getByTestId("answer-2")).not.toHaveTextContent("He didn't")
     expect(screen.getByTestId("answer-3")).toHaveTextContent("Leave for now")
   })
 
@@ -411,7 +453,8 @@ describe("findings, one at a time", () => {
         WEEK_ID,
         "configured_member_missing_from_export:12008:",
         "not_an_issue",
-        "He didn't work",
+        // ⚠️ The label RECORDED is the one she read, not the template.
+        "Stevenson didn't work",
       ),
     )
   })
@@ -486,6 +529,7 @@ describe("findings, one at a time", () => {
   it("says nothing was flagged rather than showing a blank section", async () => {
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: [] })
     renderCore()
+    await goTo("questions")
     expect(await screen.findByText(/Nothing flagged on week 44/i)).toBeInTheDocument()
   })
 })
@@ -609,6 +653,7 @@ describe("the week and the panes", () => {
       union_member: true,
     })
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("week-table")
     await user.click(screen.getByTestId("week-row-9001"))
     expect(await screen.findByTestId("payroll-pane-member-emp-1")).toBeInTheDocument()
@@ -627,6 +672,7 @@ describe("the week and the panes", () => {
   it("opening the same pane twice does not stack a duplicate", async () => {
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("week-table")
     await user.click(screen.getByTestId("open-dues-pane"))
     await screen.findByTestId("payroll-pane-union-dues")
@@ -647,6 +693,7 @@ describe("the upload card", () => {
     api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [], members_total: 0 })
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "awaiting_hours" })
     renderCore()
+    await goTo("files")
     expect(await screen.findByTestId("upload-card")).toBeInTheDocument()
     expect(screen.getByText(/No hours for week 44 yet/i)).toBeInTheDocument()
   })
@@ -656,7 +703,10 @@ describe("the upload card", () => {
     api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [], members_total: 0 })
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "imported" })
     renderCore()
-    await screen.findByTestId("findings")
+    // ⚠️ The Focus is steps now, and this claim is about the FILES step —
+    // waiting on "findings" would wait on a step that is no longer rendered
+    // beside it.
+    await goTo("files")
     expect(screen.queryByText(/No hours for week 44 yet/i)).not.toBeInTheDocument()
     // ⚠️ AND THE DUES CHIP SAYS SO RATHER THAN "$0.00", which reads as "they
     // owe nothing" and means "this could not be worked out".
@@ -665,7 +715,11 @@ describe("the upload card", () => {
 
   it("is absent once there are people", async () => {
     renderCore()
-    await screen.findByTestId("week-table")
+    // ⚠️ **THE CARD'S ABSENCE IS A FACT ABOUT THE FILES STEP**, so it is
+    // checked there. This used to wait on `week-table` as a readiness signal
+    // and then assert about a card on a different part of the page; with
+    // steps those are two places and the table is not one of them.
+    await goTo("files")
     expect(screen.queryByTestId("upload-card")).not.toBeInTheDocument()
   })
 
@@ -683,6 +737,7 @@ describe("the upload card", () => {
       flags: [{ code: "unknown_emp_id", severity: "error", message: "12008 is not on the roster." }],
     })
     renderCore()
+    await goTo("files")
     await screen.findByTestId("upload-card")
     const file = new File(["%PDF-1.4"], "hours.pdf", { type: "application/pdf" })
     await user.upload(screen.getByTestId("hours-file"), file)
@@ -699,6 +754,7 @@ describe("approve, then Payentry", () => {
   it("shows the checks before approving, and approves", async () => {
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("approve-section")
     expect(screen.getByText(/Findings still open/i)).toBeInTheDocument()
     await user.click(screen.getByTestId("approve-week"))
@@ -721,6 +777,7 @@ describe("approve, then Payentry", () => {
       ],
     })
     renderCore()
+    await goTo("checks")
     expect(await screen.findByTestId("deduction-list")).toBeInTheDocument()
     expect(screen.getByTestId("copy-deductions")).toHaveTextContent("Copy all 1")
     // The corrections are listed as things to enter in Payentry too — a
@@ -895,6 +952,7 @@ describe("a write whose reply never arrived", () => {
     api.uploadRegister.mockRejectedValue(NO_REPLY)
     setupApi.listRegisterImports.mockResolvedValue({ imports: [], count: 0 })
     renderCore()
+    await goTo("checks")
     const sec = await screen.findByTestId("register-section")
     await user.upload(
       sec.querySelector('[data-testid="register-file"]') as HTMLInputElement,
@@ -914,6 +972,7 @@ describe("a write whose reply never arrived", () => {
                   checks_failed: 0, created_at: null, report: {} }],
     })
     renderCore()
+    await goTo("checks")
     const sec = await screen.findByTestId("register-section")
     await user.upload(
       sec.querySelector('[data-testid="register-file"]') as HTMLInputElement,
@@ -1018,12 +1077,14 @@ describe("opening the Focus on a week END rather than an id", () => {
     )
     await user.click(screen.getByTestId("upload-hours"))
     // The real Focus, read by id.
+    await goTo("checks")
     expect(await screen.findByTestId("the-week")).toBeInTheDocument()
     expect(api.getWeekFocus).toHaveBeenCalledWith(WEEK_ID)
   })
 
   it("an id still wins over a week end, so existing links are unchanged", async () => {
     renderPending({ week_id: WEEK_ID })
+    await goTo("checks")
     expect(await screen.findByTestId("the-week")).toBeInTheDocument()
     expect(screen.queryByTestId("pending-week")).not.toBeInTheDocument()
     expect(api.getCurrentWeek).not.toHaveBeenCalled()
@@ -1131,6 +1192,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     const accept = await screen.findByTestId("finding-accept-answer")
     expect(accept).toHaveTextContent("Tom Dalton: they left on their own")
@@ -1168,6 +1230,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(await screen.findByTestId("finding-answered-by")).toHaveTextContent(
       "Tom Dalton: They were let go early — Pay to the end of the shift.",
@@ -1191,6 +1254,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(
       await screen.findByTestId("finding-answer-needs-you"),
@@ -1211,6 +1275,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(await screen.findByTestId("finding-answered-by")).toHaveTextContent(
       "Compressor went, I sent them home.",
@@ -1235,6 +1300,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     const button = await screen.findByTestId("finding-enter-hours")
     expect(button).toHaveTextContent(
@@ -1278,6 +1344,7 @@ describe("Tom's answer in Susan's Focus", () => {
       punch_changes: [],
     })
     renderCore()
+    await goTo("questions")
 
     fireEvent.click(await screen.findByTestId("finding-enter-hours"))
     await waitFor(() =>
@@ -1310,6 +1377,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(await screen.findByTestId("computed-correction-skipped"))
       .toHaveTextContent(
@@ -1346,6 +1414,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(await screen.findByTestId("computed-correction-instruction"))
       .toHaveTextContent("add a 15:30 clock-out on Wed 02 Dec")
@@ -1368,6 +1437,7 @@ describe("Tom's answer in Susan's Focus", () => {
       punch_changes: [],
     })
     renderCore()
+    await goTo("questions")
     await screen.findByTestId("finding-enter-hours")
 
     const field = document.createElement("textarea")
@@ -1395,6 +1465,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
     await screen.findByTestId("finding-answer-needs-you")
 
     fireEvent.keyDown(window, { key: "e" })
@@ -1440,6 +1511,7 @@ describe("Tom's answer in Susan's Focus", () => {
       ],
     })
     renderCore()
+    await goTo("checks")
 
     const list = await screen.findByTestId("payentry-checklist")
     expect(list).toHaveTextContent("Enter in Payentry")
@@ -1473,6 +1545,7 @@ describe("Tom's answer in Susan's Focus", () => {
       payentry_checklist: [line({ ticked: true, state: "matches" })],
     })
     renderCore()
+    await goTo("checks")
 
     expect(await screen.findByTestId("payentry-checklist-headline"))
       .toHaveTextContent("Everything is entered")
@@ -1494,6 +1567,7 @@ describe("Tom's answer in Susan's Focus", () => {
       payentry_checklist: [line({ ticked: true })],
     })
     renderCore()
+    await goTo("checks")
 
     fireEvent.click(await screen.findByTestId("payentry-checklist-tick"))
     await waitFor(() =>
@@ -1516,6 +1590,7 @@ describe("Tom's answer in Susan's Focus", () => {
       payentry_checklist: [line()],
     })
     renderCore({ readOnly: true })
+    await goTo("checks")
 
     expect(await screen.findByTestId("payentry-checklist-tick")).toBeDisabled()
   })
@@ -1535,6 +1610,7 @@ describe("Tom's answer in Susan's Focus", () => {
       ],
     })
     renderCore()
+    await goTo("checks")
 
     expect(await screen.findByTestId("payentry-checklist-sentence"))
       .toHaveTextContent("the rule expected 8.00 REG + 1.00 OT")
@@ -1548,6 +1624,7 @@ describe("Tom's answer in Susan's Focus", () => {
        same reason, never as an empty list. */
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, payentry_checklist: [] })
     renderCore()
+    await goTo("checks")
 
     const list = await screen.findByTestId("payentry-checklist")
     expect(list).toHaveTextContent(/Nothing to change by hand/i)
@@ -1565,6 +1642,7 @@ describe("Tom's answer in Susan's Focus", () => {
       })],
     })
     renderCore()
+    await goTo("checks")
 
     const item = await screen.findByTestId("payentry-checklist-item")
     expect(item).toHaveAttribute("data-state", "cannot_tell")
@@ -1582,6 +1660,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
 
     expect(await screen.findByTestId("finding-asked")).toHaveTextContent(
       "Waiting on Tom Dalton",
@@ -1598,6 +1677,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: null, name: null, can_answer: false },
     })
     renderCore()
+    await goTo("questions")
 
     fireEvent.click(await screen.findByTestId("finding-ask-button"))
     expect(await screen.findByTestId("finding-ask-nobody")).toHaveTextContent(
@@ -1615,6 +1695,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
     await screen.findByTestId("finding-accept-answer")
 
     fireEvent.keyDown(window, { key: "a" })
@@ -1638,6 +1719,7 @@ describe("Tom's answer in Susan's Focus", () => {
       default_answerer: { user_id: "u-tom", name: "Tom Dalton", can_answer: true },
     })
     renderCore()
+    await goTo("questions")
     await screen.findByTestId("finding-accept-answer")
 
     const field = document.createElement("textarea")
@@ -1663,6 +1745,7 @@ describe("Tom's answer in Susan's Focus", () => {
 describe("the register match", () => {
   it("shows the comparison and drops the old no-endpoint note", async () => {
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-match")
     expect(screen.getByTestId("register-match-sentence").textContent).toContain(
       "Payentry deducted the workbook's figures",
@@ -1676,6 +1759,7 @@ describe("the register match", () => {
 
   it("counts matching members and lists none of them", async () => {
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-match")
     expect(screen.getAllByTestId(/^register-difference-/)).toHaveLength(2)
     expect(screen.queryByTestId("register-difference-E04")).toBeNull()
@@ -1685,6 +1769,7 @@ describe("the register match", () => {
 
   it("offers no answers at all on a workbook week", async () => {
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-match")
     // ⚠️ **THE RULING.** Payentry deducted figures typed from the workbook, so
     // the differences are expected. Three buttons per member would be asking
@@ -1708,6 +1793,7 @@ describe("the register match", () => {
       answers: MATCH_BRIDGEABLE.answers,
     })
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-match")
     expect(screen.queryByTestId("register-match-group")).toBeNull()
     expect(screen.queryAllByTestId(/^register-group-answer-/)).toHaveLength(0)
@@ -1716,6 +1802,7 @@ describe("the register match", () => {
 
   it("states the declared cause flatly on a workbook week", async () => {
     renderCore()
+    await goTo("checks")
     const row = await screen.findByTestId("register-difference-E02")
     expect(row.textContent).toContain("18.84")
     expect(row.textContent).toContain("18.68")
@@ -1731,6 +1818,7 @@ describe("the register match", () => {
   it("makes the week one decision once Bridgeable's list is the source", async () => {
     api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
+    await goTo("checks")
     const group = await screen.findByTestId("register-match-group")
     expect(group.textContent).toContain(
       "2 deductions don't match what you approved",
@@ -1744,6 +1832,7 @@ describe("the register match", () => {
     const user = userEvent.setup()
     api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-match-group")
     await user.click(screen.getByTestId("register-group-answer-catch_up"))
     await waitFor(() =>
@@ -1762,6 +1851,7 @@ describe("the register match", () => {
     const user = userEvent.setup()
     api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("register-difference-E02")
     await user.click(screen.getByTestId("register-answer-E02-payentry_is_right"))
     await waitFor(() =>
@@ -1777,6 +1867,7 @@ describe("the register match", () => {
   it("says a difference is real when there is no cause", async () => {
     api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore()
+    await goTo("checks")
     const row = await screen.findByTestId("register-difference-E02")
     expect(row.textContent).toContain(
       "Payentry deducted what you approved, so this is a real difference",
@@ -1786,6 +1877,7 @@ describe("the register match", () => {
   it("offers no answers to a reader who cannot approve", async () => {
     api.getRegisterMatch.mockResolvedValue(MATCH_BRIDGEABLE)
     renderCore({ readOnly: true })
+    await goTo("checks")
     await screen.findByTestId("register-difference-E02")
     expect(screen.queryByTestId("register-group-answer-catch_up")).toBeNull()
     expect(screen.queryByTestId("register-answer-E02-catch_up")).toBeNull()
@@ -1795,6 +1887,7 @@ describe("the register match", () => {
 
   it("groups the members it cannot compare by reason, said once each", async () => {
     renderCore()
+    await goTo("checks")
     // ⚠️ Six identical sentences was the shape the walk's screenshot showed.
     // Grouping on the REASON CODE rather than the text is what lets the
     // server word it once.
@@ -1813,6 +1906,7 @@ describe("the register match", () => {
   it("says the comparison could not be read rather than showing nothing", async () => {
     api.getRegisterMatch.mockRejectedValue(new Error("down"))
     renderCore()
+    await goTo("checks")
     const said = await screen.findByTestId("register-match-unread")
     expect(said.textContent).toMatch(/not the same as/i)
     expect(screen.queryByTestId("register-match")).toBeNull()
@@ -1830,6 +1924,7 @@ describe("the register match", () => {
         "No register check dated 2026-11-05 has been imported, so there is nothing to check our figures against yet.",
     })
     renderCore()
+    await goTo("checks")
     const sentence = await screen.findByTestId("register-match-sentence")
     expect(sentence.textContent).toContain("has been imported")
     expect(screen.queryByTestId("register-match-differences")).toBeNull()
@@ -1869,6 +1964,7 @@ describe("the weekly-overtime move on the Payentry list", () => {
 
   it("shows the arithmetic and what the hours become", async () => {
     renderCore()
+    await goTo("checks")
     const item = await screen.findByTestId("payentry-checklist-item")
     expect(item.textContent).toContain("Move 2 hours from REG to OT")
     expect(item.textContent).toContain("42 − 40 = 2 overtime")
@@ -1880,6 +1976,7 @@ describe("the weekly-overtime move on the Payentry list", () => {
     // INTO Payentry until somebody presses it, so there is nothing to have
     // entered.
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("payentry-checklist-item")
     expect(
       screen.getByTestId("payentry-checklist-tick").hasAttribute("disabled"),
@@ -1892,6 +1989,7 @@ describe("the weekly-overtime move on the Payentry list", () => {
     // the week rather than move them.
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("payentry-checklist-item")
     await user.click(screen.getByTestId("payentry-apply-14"))
     await waitFor(() =>
@@ -1911,6 +2009,7 @@ describe("the weekly-overtime move on the Payentry list", () => {
 
   it("offers no button to a reader who cannot approve", async () => {
     renderCore({ readOnly: true })
+    await goTo("checks")
     const item = await screen.findByTestId("payentry-checklist-item")
     expect(screen.queryByTestId("payentry-apply-14")).toBeNull()
     expect(item.textContent).toContain("payroll.approve")
@@ -1920,6 +2019,7 @@ describe("the weekly-overtime move on the Payentry list", () => {
 describe("the population the dues total is over", () => {
   it("says how many on the week owe no dues, and why, before she approves", async () => {
     renderCore()
+    await goTo("checks")
     const row = await screen.findByTestId("owes-no-dues")
     // ⚠️ **THE DENOMINATOR.** Until 2026-12-15 the dues total covered
     // everybody with hours and a rate, union or not — six non-members and
@@ -1946,6 +2046,7 @@ describe("the population the dues total is over", () => {
       },
     })
     renderCore()
+    await goTo("checks")
     const row = await screen.findByTestId("owes-no-dues")
     expect(row.textContent).toContain("4 of 17")
     expect(
@@ -1969,6 +2070,7 @@ describe("the population the dues total is over", () => {
     // name now opens the PERSON, which needs no week and owns the controls.
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("owes-no-dues")
     await user.click(screen.getByTestId("no-dues-9101"))
     await waitFor(() =>
@@ -1983,6 +2085,7 @@ describe("the population the dues total is over", () => {
       dues: { ...FOCUS.dues, on_the_week: 13, no_dues: [] },
     })
     renderCore()
+    await goTo("checks")
     const row = await screen.findByTestId("owes-no-dues")
     expect(row.textContent).toContain("none")
   })
@@ -1991,6 +2094,7 @@ describe("the population the dues total is over", () => {
 describe("where this week's deductions came from", () => {
   it("asks on the approve step, with the workbook pre-selected", async () => {
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("dues-source")
     expect(
       screen.getByTestId("dues-source-workbook").getAttribute("aria-pressed"),
@@ -2003,6 +2107,7 @@ describe("where this week's deductions came from", () => {
   it("says what each answer means for Thursday", async () => {
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     const card = await screen.findByTestId("dues-source")
     expect(card.textContent).toContain("differences are expected")
     await user.click(screen.getByTestId("dues-source-bridgeable_list"))
@@ -2012,6 +2117,7 @@ describe("where this week's deductions came from", () => {
   it("sends the answer with the approval", async () => {
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("dues-source")
     await user.click(screen.getByTestId("dues-source-bridgeable_list"))
     await user.click(screen.getByTestId("approve-week"))
@@ -2023,6 +2129,7 @@ describe("where this week's deductions came from", () => {
   it("sends the pre-selected answer when she does not change it", async () => {
     const user = userEvent.setup()
     renderCore()
+    await goTo("checks")
     await screen.findByTestId("dues-source")
     await user.click(screen.getByTestId("approve-week"))
     await waitFor(() =>
@@ -2035,6 +2142,7 @@ describe("where this week's deductions came from", () => {
 
   it("does not offer the question to a reader who cannot approve", async () => {
     renderCore({ readOnly: true })
+    await goTo("checks")
     await screen.findByTestId("dues-source")
     expect(
       screen.getByTestId("dues-source-workbook").hasAttribute("disabled"),
@@ -2197,6 +2305,7 @@ describe("the week's files, inside the week's Focus", () => {
   it("the step is rendered by the Focus", async () => {
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, week_files: FILES })
     renderCore()
+    await goTo("files")
     expect(await screen.findByTestId("week-files")).toHaveTextContent("hours.pdf")
   })
 
@@ -2207,6 +2316,7 @@ describe("the week's files, inside the week's Focus", () => {
     const user = userEvent.setup()
     api.getWeekFocus.mockResolvedValue({ ...FOCUS, week_files: FILES })
     renderCore()
+    await goTo("files")
     await screen.findByTestId("week-files")
     // No upload card until asked for — the week has its hours.
     expect(screen.queryByTestId("upload-card")).toBeNull()
@@ -2220,8 +2330,269 @@ describe("the week's files, inside the week's Focus", () => {
       week_files: { ...FILES, can_replace: false },
     })
     renderCore()
+    await goTo("files")
     await screen.findByTestId("week-files")
     expect(screen.queryByTestId("replace-hours")).toBeNull()
     expect(screen.getByTestId("replace-hours-locked")).toBeInTheDocument()
+  })
+})
+
+describe("the question says who it is about", () => {
+  it("⚠️ names the person instead of showing a file number", async () => {
+    // James, 2026-12-22, on the live screen: *"'Open 25's timecard' / 'He
+    // didn't work' shows an id and assumes a 'he'. #25 is Stevenson, the one
+    // person whose question really matters here."*
+    renderCore()
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+    expect(screen.getByTestId("question-person-label"))
+      .toHaveTextContent("Stevenson, Harlan · #12008")
+  })
+
+  it("⚠️ the timecard link names the person, not the number", async () => {
+    renderCore()
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+    const link = screen.getByTestId("finding-open-timecard")
+    expect(link).toHaveTextContent("Open Stevenson’s timecard")
+    expect(link).not.toHaveTextContent("Open 12008")
+  })
+
+  it("carries the facts the decision needs, without a navigation", async () => {
+    renderCore()
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+    const box = screen.getByTestId("question-person")
+    expect(box).toHaveTextContent("Oct 29, 2026")
+    expect(box).toHaveTextContent("40.00")
+    expect(box).toHaveTextContent("no status recorded")
+    expect(box).toHaveTextContent("member")
+  })
+})
+
+describe("the header chip states the week's real state", () => {
+  it("⚠️ a calculated week where nobody owes dues says $0.00, not 'not calculated'", async () => {
+    // The chip used to infer "calculated" from the presence of dues ROWS, so
+    // a week with no union members on it read as never calculated. A week
+    // with no members is a real week.
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS, status: "calculated", calculated_at: "2026-12-23T10:00:00Z",
+      dues: { ...FOCUS.dues, total: null },
+    })
+    api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [] })
+    renderCore()
+    const chip = await screen.findByTestId("dues-chip")
+    expect(chip).toHaveTextContent("$0.00")
+    expect(chip).not.toHaveTextContent("not calculated")
+  })
+
+  it("an imported week that has never been calculated says so", async () => {
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS, status: "imported", calculated_at: null,
+      dues: { ...FOCUS.dues, total: null },
+    })
+    api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [] })
+    renderCore()
+    expect(await screen.findByTestId("dues-chip"))
+      .toHaveTextContent("not calculated")
+  })
+
+  it("shows the figure when there is one", async () => {
+    renderCore()
+    expect(await screen.findByTestId("dues-chip")).toHaveTextContent("$")
+  })
+})
+
+describe("the week with a file on it", () => {
+  it("⚠️ never says 'Upload the file above' under a file that is there", async () => {
+    // James, 2026-12-22, reading week 44 in production: the sentence was
+    // written for an empty week and never asked whether the week had a file.
+    // Week 44 has 170 pay lines and was being told to go and get some.
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "calculated" })
+    api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [] })
+    renderCore()
+    await goTo("checks")
+    const week = await screen.findByTestId("the-week")
+    expect(week).not.toHaveTextContent(/Upload the Employee\s+Hours file above/i)
+    expect(week).toHaveTextContent(/owes dues/i)
+  })
+
+  it("still tells an empty week to load its hours", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "awaiting_hours" })
+    api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [] })
+    renderCore()
+    await goTo("checks")
+    expect(await screen.findByTestId("the-week"))
+      .toHaveTextContent(/Load the Employee\s+Hours file/i)
+  })
+})
+
+describe("the week in steps", () => {
+  it("shows three steps, and only the open one's content", async () => {
+    renderCore()
+    await screen.findByTestId("week-steps")
+    expect(screen.getByTestId("step-files")).toBeInTheDocument()
+    expect(screen.getByTestId("step-questions")).toBeInTheDocument()
+    expect(screen.getByTestId("step-checks")).toBeInTheDocument()
+    // ⚠️ The point of steps. The fixture has an open question, so Questions
+    // is where it lands — and the week table is NOT also on screen.
+    expect(screen.getByTestId("findings")).toBeInTheDocument()
+    expect(screen.queryByTestId("the-week")).not.toBeInTheDocument()
+  })
+
+  it("⚠️ opens on the first step that wants something, not always on Files", async () => {
+    // Landing on Files every time puts a settled card in front of somebody
+    // whose week has questions waiting — one click of friction, every open.
+    renderCore()
+    await waitFor(() =>
+      expect(screen.getByTestId("step-questions"))
+        .toHaveAttribute("data-active", "yes"))
+  })
+
+  it("a week with no hours opens on Files", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, status: "awaiting_hours" })
+    api.getUnionDuesPane.mockResolvedValue({ ...DUES, members: [] })
+    renderCore()
+    await waitFor(() =>
+      expect(screen.getByTestId("step-files"))
+        .toHaveAttribute("data-active", "yes"))
+  })
+
+  it("a week with nothing outstanding opens on Checks", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: [] })
+    renderCore()
+    await waitFor(() =>
+      expect(screen.getByTestId("step-checks"))
+        .toHaveAttribute("data-active", "yes"))
+  })
+
+  it("⚠️ does NOT gate: Checks opens with questions outstanding", async () => {
+    // The answer to a question is often IN the week table. A step that
+    // refused to open until the questions were done would make Questions a
+    // door rather than a place, and she would start avoiding it.
+    renderCore()
+    await goTo("checks")
+    expect(screen.getByTestId("the-week")).toBeInTheDocument()
+  })
+
+  it("the Questions step carries the count of what it is NOT asking", async () => {
+    // The quiet line belongs at the top of Questions — it is the denominator
+    // of the list she is working through.
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      long_unpaid: { held_back: 5, weeks: 8, cutoff: "2026-08-31",
+                     newest_last_paid: "2026-05-15" },
+    })
+    renderCore()
+    await goTo("questions")
+    expect(screen.getByTestId("long-unpaid-note")).toBeInTheDocument()
+  })
+})
+
+describe("one question at a time, with a way back", () => {
+  const THREE = [
+    FOCUS.findings[0],
+    { ...FOCUS.findings[0], key: "k2", message: "Second question.",
+      file_number: "2", person: null },
+    { ...FOCUS.findings[0], key: "k3", message: "Third question.",
+      file_number: "3", person: null },
+  ]
+
+  it("says where she is, not only how much is left", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    expect(await screen.findByText("Question 1 of 3")).toBeInTheDocument()
+  })
+
+  it("⚠️ 'Leave for now' moves on and records NOTHING", async () => {
+    // Writing `asked` to reach the next question would put a decision in the
+    // week's history that nobody made — and `asked` means somebody WAS
+    // asked, which would then be false in writing on a pay week.
+    const user = userEvent.setup()
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    await user.click(await screen.findByTestId("question-leave"))
+    expect(await screen.findByText("Question 2 of 3")).toBeInTheDocument()
+    expect(api.postWeekDecision).not.toHaveBeenCalled()
+  })
+
+  it("⚠️ Back returns to a question already passed", async () => {
+    // `open[0]` could not do this: answering question 2 made 3 the first
+    // open one and there was no way to return to 2 and change the answer.
+    const user = userEvent.setup()
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    await user.click(await screen.findByTestId("question-leave"))
+    await screen.findByText("Question 2 of 3")
+    await user.click(screen.getByTestId("question-back"))
+    expect(await screen.findByText("Question 1 of 3")).toBeInTheDocument()
+    expect(api.postWeekDecision).not.toHaveBeenCalled()
+  })
+
+  it("Back is unavailable on the first question", async () => {
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    expect(await screen.findByTestId("question-back")).toBeDisabled()
+  })
+
+  it("Leave for now is unavailable on the last one", async () => {
+    const user = userEvent.setup()
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    await user.click(await screen.findByTestId("question-leave"))
+    await user.click(screen.getByTestId("question-leave"))
+    await screen.findByText("Question 3 of 3")
+    expect(screen.getByTestId("question-leave")).toBeDisabled()
+  })
+
+  it("⚠️ the number keys still answer the question she is LOOKING at", async () => {
+    // The keys used to answer `open[0]`. With a cursor they have to follow
+    // it, or "2" answers a question that is not on screen.
+    const user = userEvent.setup()
+    api.getWeekFocus.mockResolvedValue({ ...FOCUS, findings: THREE })
+    renderCore()
+    await goTo("questions")
+    await user.click(await screen.findByTestId("question-leave"))
+    await screen.findByText("Question 2 of 3")
+    await user.keyboard("2")
+    await waitFor(() =>
+      expect(api.postWeekDecision).toHaveBeenCalledWith(
+        WEEK_ID, "k2", expect.anything(), expect.anything()))
+  })
+})
+
+describe("the Focus does not move under her", () => {
+  it("⚠️ answering the LAST question leaves her on Questions", async () => {
+    // Found by payroll-week44-walkthrough on 2026-12-23, not by a test.
+    // The landing step was derived on every render, so emptying the open
+    // list made `openingStep` say "checks" and the Focus jumped out of
+    // Questions on its own — taking the answered list she had just written
+    // off the screen with it.
+    const user = userEvent.setup()
+    renderCore()
+    // ⚠️ **NO `goTo` HERE, AND THAT IS THE WHOLE TEST.** Clicking the step
+    // sets it explicitly, so `landed` reads the click and the derivation is
+    // never consulted — the first version of this test did exactly that and
+    // stayed green under the broken code. Caught by running the break, not
+    // by reading it. The fixture LANDS on Questions; leave it there.
+    await waitFor(() =>
+      expect(screen.getByTestId("step-questions"))
+        .toHaveAttribute("data-active", "yes"))
+    await screen.findByTestId("finding-configured_member_missing_from_export")
+
+    // Answer the only open question, and let the Focus reload.
+    api.getWeekFocus.mockResolvedValue({
+      ...FOCUS,
+      decisions: [{ finding_key: FOCUS.findings[0].key, outcome: "not_an_issue",
+                    note: null, decided_at: "2026-12-23T10:00:00Z" }],
+    })
+    await user.click(screen.getByTestId("answer-2"))
+
+    await waitFor(() =>
+      expect(screen.getByTestId("step-questions"))
+        .toHaveAttribute("data-active", "yes"))
+    expect(screen.getByTestId("answered-findings")).toBeInTheDocument()
   })
 })

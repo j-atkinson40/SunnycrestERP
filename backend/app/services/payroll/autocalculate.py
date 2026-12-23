@@ -127,6 +127,82 @@ def recalculate(db: Session, week: PayrollWeek | None) -> Recalculation:
                          members=len(result.rows))
 
 
+
+#: ⚠️ A week is "never calculated" only when BOTH say so. `status` alone would
+#: catch a week mid-write, and `calculated_at` alone would miss a week whose
+#: status was rolled back. Read from the model, not assumed:
+#: `status IN ('imported','calculated','approved')` is the table's own CHECK.
+IMPORTED = "imported"
+
+
+def catch_up(db: Session, week: PayrollWeek | None, *,
+             may_write: bool) -> Recalculation:
+    """Calculate a week that was imported before calculation was automatic.
+
+    ⚠️ **WEEK 44 IS THE REASON AND IT IS A ONE-TIME CLASS, NOT A FEATURE.**
+    Automatic calculation shipped on 2026-12-19. Week 44 went in before it,
+    so nothing has ever triggered it: `status='imported'`,
+    `calculated_at IS NULL`, zero result rows, dues `$0.00`, and a header chip
+    reading *"not calculated"* on a week whose hours were sitting right there.
+    James, 2026-12-22: *"A week that's imported but never calculated should
+    calculate when the Focus opens."*
+
+    ⚠️ **SELF-LIMITING BY CONSTRUCTION.** The first run sets `calculated_at`,
+    so the condition is false forever after. This is a backfill with a human
+    as its trigger, not a recompute-on-every-read — `week_focus` already
+    recomputes read-only on every open and deliberately does not persist.
+
+    ⚠️ **A GET THAT WRITES, SAID OUT LOUD.** That is normally wrong and it is
+    accepted here for exactly one transition, because the alternative is a
+    button Susan has to know to press — which is the *unprovisioned entrance*
+    this module was created to close. It is bounded three ways: the condition
+    can only be true once, `may_write` keeps a view-only reader from writing
+    anything at all, and the row is locked so two opens cannot both calculate.
+
+    ⚠️ **`may_write` IS PASSED IN, NEVER DERIVED HERE.** The service layer has
+    no business reading permissions — a second opinion about what a user may
+    do is how two gates come to disagree. The route holds the gate.
+    """
+    if week is None:
+        return Recalculation(ran=False, status="none",
+                             skipped_because="there is no week yet")
+    if week.status != IMPORTED or week.calculated_at is not None:
+        return Recalculation(ran=False, status=week.status,
+                             skipped_because="the week has been calculated")
+    if not may_write:
+        # ⚠️ Honest rather than silent: a read-only reader sees an uncalculated
+        # week and is told why, instead of the screen implying the figures are
+        # simply zero.
+        return Recalculation(
+            ran=False, status=week.status,
+            skipped_because="this week has never been calculated, and you may "
+                            "only view payroll")
+
+    # ⚠️ **RE-READ UNDER A ROW LOCK AND RE-CHECK.** Two people opening week 44
+    # at the same moment would otherwise both pass the condition above and both
+    # write result rows. The second blocks here, then finds `calculated_at` set
+    # and skips. Cheap because the condition is true at most once per week.
+    locked = db.execute(
+        select(PayrollWeek)
+        .where(PayrollWeek.id == week.id)
+        .with_for_update()
+    ).scalar_one_or_none()
+    if locked is None:
+        return Recalculation(ran=False, status=week.status,
+                             skipped_because="the week went away")
+    # ⚠️ **DELIBERATELY THE SAME CHECK AS ABOVE, AND NOT DEAD CODE.** Breaking
+    # either one alone leaves the behaviour correct, which is exactly how a
+    # redundant guard gets deleted as redundant. The first check avoids taking
+    # a lock on every open; THIS one is the one that is actually load-bearing,
+    # because only it runs after the lock is held. Measured 2026-12-23:
+    # breaking the first alone turned no test red; breaking both turned two red.
+    if locked.status != IMPORTED or locked.calculated_at is not None:
+        return Recalculation(ran=False, status=locked.status,
+                             skipped_because="another open calculated it first")
+
+    return recalculate(db, locked)
+
+
 def recalculate_open_weeks(db: Session, *, tenant_id: str) -> list[Recalculation]:
     """Recompute every week that is still open, after a ROSTER change.
 
@@ -163,5 +239,6 @@ def summarise(outcomes: list[Recalculation]) -> dict:
     }
 
 
-__all__ = ["APPROVED", "Recalculation", "recalculate",
+__all__ = ["APPROVED", "IMPORTED", "Recalculation", "catch_up",
+           "recalculate",
            "recalculate_open_weeks", "summarise"]
