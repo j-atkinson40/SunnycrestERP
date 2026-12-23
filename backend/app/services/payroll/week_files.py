@@ -120,6 +120,11 @@ def _people_on_hours(db: Session, imp: PayrollHoursImport) -> int | None:
     """
     report = imp.report if isinstance(imp.report, dict) else {}
     printed = {str(e) for e in (report.get("emp_ids") or [])}
+    # ⚠️ **A DICT ON PRODUCTION — `{file_number: name}`** — read off the real
+    # week-44 import 2026-12-23. Iterating it yields the KEYS, which is what
+    # is wanted; this line was written against a list and was correct by luck
+    # until somebody looked. `test_listed_without_hours_is_a_DICT_on_
+    # production_not_a_list` holds the real shape.
     printed |= {str(e) for e in (report.get("listed_without_hours") or [])}
 
     with_lines = {
